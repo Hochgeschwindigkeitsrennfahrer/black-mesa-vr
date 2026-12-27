@@ -692,6 +692,10 @@ void VR::UpdatePickupTargets(const Vector& body)
         if (VectorNormalize(f) < 0.01f)
             continue;
         const int prev = m_PickupTarget[s].load(std::memory_order_relaxed);
+        // Touching what the other hand carries: that one is meant, to join in or take it over. Any further off, what is lit
+        // is what comes (user 2026-12-27: a hand 25 cm away, pointed at another prop, took hold of the carried one).
+        if (HandOnHeldProp(hand, prev ? 2.5f : 3.5f))
+            continue;
         struct Scored
         {
             const PickupCand* c;

@@ -504,6 +504,15 @@ bool VR::HeldPropAtHand(int h, float reach) const
     return !ServerPropBox(m_Game->ServerEntityByIndex(CarriedNow().index), box) || Gap(hand, box) <= reach;   // no box: a flare
 }
 
+bool VR::HandOnHeldProp(int h, float reach) const
+{
+    PropBox box;
+    M34 room;
+    const int index = HeldIn(1 - h).index;
+    return index && m_Game && ServerPropBox(m_Game->ServerEntityByIndex(index), box) && HeavyHandRoom(h, room)
+        && Gap(HeavyToWorld(room).Origin(), box) <= reach;
+}
+
 // Both hands had it, `keep` still has: from where it is drawn it comes back to that hand.
 void VR::PropBackToOneHand(int keep)
 {
@@ -533,7 +542,8 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
             QAngle a{};
             int index = 0;
             M34 room[2];
-            if (!press[h] || H.hand[h].mute || !PropTakesSecondHand(h)
+            // Something else lit for that hand: that is what the press is for (user 2026-12-27).
+            if (!press[h] || H.hand[h].mute || m_PickupTarget[(h == 0) != bmvr::g_LeftHanded ? 0 : 1].load(std::memory_order_acquire) || !PropTakesSecondHand(h)
                 || !HeavyHandRoom(0, room[0]) || !HeavyHandRoom(1, room[1]) || !CarryDrawPoseOf(carried.left ? 0 : 1, index, o, a))
                 continue;
             const int f = 1 - h;

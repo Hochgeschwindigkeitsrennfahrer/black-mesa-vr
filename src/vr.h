@@ -2758,6 +2758,7 @@ public:
     // Whether hand h takes it now, from where it is.
     enum class PropAsk { Lit, StaysLit, Grip, Second };   // the highlight; one already lit; the grip; a second prop
     bool HandTakesProp(int h, int index, PropAsk ask) const;
+    bool HandOnHeldProp(int h, float reach) const;   // touching what the other hand carries
     bool PropMayBeUsed(int h, int index) const;   // only what is lit is picked up
     static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
