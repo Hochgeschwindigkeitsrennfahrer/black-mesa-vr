@@ -222,6 +222,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_VrClipHandSnap, nullptr },
             { "bmvr_grip_approach", "VR: the off hand goes onto the gun's grips and moving parts as it comes near them (0 = only once it holds them)",
               Kind::Bool, 0.f, 1.f, &g_GripApproach, nullptr },
+            { "bmvr_pistol_auto_grip", "VR: a free hand at a pistol's grip holds it without a squeeze (0 = squeeze to hold it)",
+              Kind::Bool, 0.f, 1.f, &g_PistolAutoGrip, nullptr },
             { "bmvr_clip_hand_rpg", "VR: the RPG rocket in the hand runs through a closed left fist (along the knuckle line)",
               Kind::Bool, 0.f, 1.f, &g_VrClipHandRpg, nullptr },
             { "bmvr_clip_hand_rpg_flip", "VR: the RPG rocket in the fist with its tail out of the pinky side (off = out of the thumb side)",

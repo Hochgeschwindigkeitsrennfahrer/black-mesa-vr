@@ -591,6 +591,8 @@ namespace
             { "Toggle grip", RowKind::Toggle, "TwoHandGripToggle", &bmvr::g_TwoHandGripToggle, nullptr, 0, 0, 0, nullptr },
             // The off hand goes onto the part a squeeze would take (vr_grip_approach.h); off = only once it holds it.
             { "Hand moves to grips", RowKind::Toggle, "GripApproach", &bmvr::g_GripApproach, nullptr, 0, 0, 0, nullptr },
+            // Pistols: takes hold there without a squeeze (user 2026-12-27: as in Alyx; not to everyone's taste, so the setup asks).
+            { "Auto-attach pistol grip (Alyx style)", RowKind::Toggle, "PistolAutoGrip", &bmvr::g_PistolAutoGrip, nullptr, 0, 0, 0, nullptr },
             { "Grip area scale", RowKind::Number, "TwoHandGripScale", nullptr, &bmvr::g_TwoHandGripScale, 0.1f, 0.5f, 3.f, "%.1fx" },
             // Developer rows (user 2026-12-22, headset feel test), vr_virtual_stock.h.
             { "Virtual stock", RowKind::Choice, "VirtualStock", nullptr, &bmvr::g_VirtualStock, 1.f, 0.f, 2.f, "Off|Light|Strong" },
@@ -2896,6 +2898,7 @@ namespace
         { kWizHands, "ValvesBy", "By hand: grip a valve wheel and turn it.", "valves" },
         { kWizHands, "ButtonsBy", "By hand: push buttons with your index finger.", "buttons" },
         { kWizHands, "LaddersBy", "By hand: grip the rungs and climb.\nStick: climb with the stick, as in a flat game.", "ladders" },
+        { kWizHands, "PistolAutoGrip", "On: your free hand attaches to a pistol's grip when it gets\nclose. Off: squeeze the grip button to hold it.", "pistolgrip" },
         { kWizControls, "Preset", "Ready-made button layouts." },
     };
     // Choice cards; `lines` split at '\n'.

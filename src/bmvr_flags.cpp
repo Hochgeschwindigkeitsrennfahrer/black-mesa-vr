@@ -694,6 +694,7 @@ namespace bmvr
     bool g_VrClipHandPose = true;
     bool g_VrClipHandSnap = true;
     bool g_GripApproach = true;
+    bool g_PistolAutoGrip = true;
     bool g_VrClipHandRpg = true;
     bool g_VrClipHandRpgFlip = true;
     bool g_VrMagDiscard = false;     // off in every preset, player opt-in (user 2026-12-15; Simulation had it 2026-12-08)
@@ -1130,6 +1131,7 @@ namespace bmvr
     // FlashlightOnSquare / SettingsTriangleHold / CrouchStickHold were in
     // config.txt (turned into Bind.* mappings once, see InitFromDisk).
     static bool g_LegacyBindKeysSeen = false;
+    static bool s_pistolAutoSeen = false;
 
     const char* UserConfigHeaderMarker() { return "# Black Mesa VR: only the settings you changed"; }
     const char* UserConfigHeader()
@@ -2701,7 +2703,16 @@ namespace bmvr
             else if (std::strcmp(n, "VrClipHandSnap") == 0)
                 g_VrClipHandSnap = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GripApproach") == 0)
+            {
                 g_GripApproach = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                if (!s_pistolAutoSeen)
+                    g_PistolAutoGrip = g_GripApproach;   // one switch before PistolAutoGrip: off stays off
+            }
+            else if (std::strcmp(n, "PistolAutoGrip") == 0)
+            {
+                s_pistolAutoSeen = true;
+                g_PistolAutoGrip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            }
             else if (std::strcmp(n, "VrClipHandRpg") == 0)
                 g_VrClipHandRpg = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrClipHandRpgFlip") == 0)

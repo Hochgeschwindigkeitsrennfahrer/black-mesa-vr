@@ -665,7 +665,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         carryOk = (carryOk && !holding && !m_GrabUseEntityHeld);
         for (int s = 0; s < 2; ++s)
             carryFor[s] = carryOk || HandMayTakeSecond((s == 0) != bmvr::g_LeftHanded ? 0 : 1);   // or one in the other hand only
-        eligible[0] = base && valid[0] && !m_TwoHandActive && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
+        eligible[0] = base && valid[0] && !TwoHandGripSqueezed() && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
         eligible[1] = base && valid[1] && (m_EmptyHands || !m_HasHeldWeapon) && !(holding && m_GrabHandLeft == bmvr::g_LeftHanded);
     }
     for (int s = 0; s < 2; ++s)

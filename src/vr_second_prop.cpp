@@ -377,7 +377,7 @@ void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
         const bool free = !handsOwned && !ladder && !s_handle[h] && !m_ValvePin[h].valid && !m_LadderPin[h].valid
             && !m_LadderTouch[h].load(std::memory_order_acquire) && !m_ValveTouch[h].load(std::memory_order_acquire)
             && !m_ZoneTakesGrip[off ? 0 : 1] && !m_WeaponMenuOpen && !m_SettingsOpen
-            && (off ? !m_TwoHandActive && !m_SupportNearGun.load(std::memory_order_acquire) && !MagReload::OffHandSqueezeIsGuns()
+            && (off ? !TwoHandGripSqueezed() && !m_SupportNearGun.load(std::memory_order_acquire) && !MagReload::OffHandSqueezeIsGuns()
                     && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kInHand && !SatchelHandsActive()
                 : m_EmptyHands || !m_HasHeldWeapon);
         if (!free)

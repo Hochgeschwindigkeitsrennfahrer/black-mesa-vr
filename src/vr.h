@@ -3333,6 +3333,9 @@ public:
     bool GameArmsShown() const { return m_GameArmsShown.load(std::memory_order_relaxed); }
     void UpdateGameArms();
     bool TwoHandGripActive() const { return m_TwoHandActive; }
+    // ... by a squeeze: a hand that only rests on a pistol's grip (g_PistolAutoGrip) is free to take something else.
+    bool TwoHandGripSqueezed() const { return m_TwoHandActive && !m_TwoHandResting; }
+    bool TwoHandGripResting() const { return m_TwoHandActive && m_TwoHandResting; }
     // The support hand while it holds the gun (two-hand grip), else Invalid:
     // shots and wall contact are felt through both hands.
     vr::ETrackedControllerRole SupportHandRole() const
@@ -3645,6 +3648,8 @@ private:
     Vector m_ZoneRight{ 0.f, -1.f, 0.f };
     bool ResolveOffhandGripLocal(float& gx, float& gy, float& gz) const;
     bool m_TwoHandActive = false;
+    Vector m_TwoHandRestF{}, m_TwoHandRestU{};   // the gun in the hand's frame as it came to rest
+    bool m_TwoHandResting = false;   // m_TwoHandActive without a squeeze (g_PistolAutoGrip)
     // Debug tab "Show grip zones": the support-hand grab zones as boxes in
     // tracking space (8 corners each), written by ApplyTwoHandWeaponAim, drawn
     // by DrawIndependentHandMarkers. Box 1 = pistol under-grip spot.

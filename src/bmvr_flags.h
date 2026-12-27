@@ -1308,6 +1308,8 @@ namespace bmvr
     extern bool g_VrClipHandSnap;
     // The off hand goes onto the grips and moving parts of the gun as it comes near them (vr_grip_approach.h).
     extern bool g_GripApproach;
+    // Pistols: a free hand at the grip holds it without a squeeze, a two-hand hold in every way (VR::ApplyTwoHandWeaponAim).
+    extern bool g_PistolAutoGrip;
     // RPG rocket held through a closed left fist (along the knuckle line).
     extern bool g_VrClipHandRpg;
     // That rocket's tail out of the pinky side (default, user 2026-11-19); off = thumb side.

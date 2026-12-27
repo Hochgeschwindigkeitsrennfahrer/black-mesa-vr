@@ -19696,6 +19696,7 @@ void VR::NoteViewmodelModel(const char* modelName)
         if (m_TwoHandActive)
             Game::logMsg("Two-hand off (weapon changed)");
         m_TwoHandActive = false;
+        m_TwoHandResting = false;
         m_TwoHandDrawValid = false;
         m_TwoHandSmoothValid = false;
         uint32_t flags = 0;
@@ -20495,6 +20496,7 @@ void VR::ApplyTwoHandWeaponAim()
         if (m_TwoHandActive)
             Game::logMsg("Two-hand off (%s)", reason ? reason : "?");
         m_TwoHandActive = false;
+        m_TwoHandResting = false;
         m_TwoHandDrawValid = false;
         m_TwoHandSmoothValid = false;
         m_TwoHandHudValid = false;
@@ -20586,7 +20588,7 @@ void VR::ApplyTwoHandWeaponAim()
     }
     // Pistols latch beside the grip or under it (cupping, user 2026-11-18);
     // while held, distances are to the point that was taken.
-    if (m_VmClass.offhandPistol && m_TwoHandActive)
+    if (m_VmClass.offhandPistol && TwoHandGripSqueezed())
     {
         gx = m_TwoHandGrabGx;
         gy = m_TwoHandGrabGy;
@@ -20602,7 +20604,7 @@ void VR::ApplyTwoHandWeaponAim()
     // undrooped gun would be (user 2026-12-11: left-hand grabs felt off with
     // droop). The two-hand aim below keeps the hands' basis (F0 R0 U0).
     Vector ZF = F0, ZR = R0, ZU = U0;
-    if (!m_TwoHandActive && m_GunWeightSim && m_GunWeightKey == m_VmClass.numpadKey
+    if (!TwoHandGripSqueezed() && m_GunWeightSim && m_GunWeightKey == m_VmClass.numpadKey
         && m_GunWeightLive.load(std::memory_order_relaxed))
     {
         Vector Z[3] = { m_GunWeightBasis[0], m_GunWeightBasis[1], m_GunWeightBasis[2] };
@@ -20697,13 +20699,13 @@ void VR::ApplyTwoHandWeaponAim()
     // The off hand is drawn on a pistol grip near its spots (vr_grip_approach.h): a squeeze takes it there too.
     const float gripOutCm = (supScore - 1.f) * enterR / cmS, underOutCm = (distUnder - underR) / cmS;
     float gripReach = 0.f, underReach = 0.f;   // cm outside the grab zones
-    if (pistol && !xenHandle)
+    if (pistol && !xenHandle && bmvr::g_PistolAutoGrip)
     {
         const float gripCm = enterR / cmS, underCm = underR / cmS;
         const GripApproach::PistolSpots& spots = GripApproach::kPistolSpots;
         supportOut.pistol = (std::min)(supScore * gripCm - spots.grip, distUnder / cmS - spots.under);
         // Not where the hand is nearer to the slide.
-        if (bmvr::g_GripApproach && (MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponGlock
+        if ((MagReload::g_Weapon.load(std::memory_order_relaxed) != MagReload::kWeaponGlock
                 || supportOut.v < MagReload::g_BoltScore.load(std::memory_order_relaxed)))
         {
             gripReach = (std::max)(0.f, spots.grip + GripApproach::kPistolGrab - gripCm);
@@ -20761,8 +20763,26 @@ void VR::ApplyTwoHandWeaponAim()
         }
     }
 
-    const bool was = m_TwoHandActive;
-    if (m_TwoHandActive && bmvr::g_TwoHandGripToggle)
+    const bool was = m_TwoHandActive, wasResting = TwoHandGripResting();
+    // Pistols (g_PistolAutoGrip): the hand drawn on the grip holds it, for the ammo panel, recoil, spread and gun weight
+    // too (user 2026-12-27: it only looked held). Until it is drawn off it again, or a squeeze takes the grip or a part.
+    auto mayRest = [&] {
+        return supportOut.pistol <= GripApproach::kPistolKeep && !squeezing && !MagReload::PalmOnMag()
+            && !MagReload::g_BoltGrab.load(std::memory_order_relaxed);
+    };
+    if (wasResting)
+    {
+        Vector sF, sR, sU;
+        QAngle::AngleVectors(leftHanded ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs, &sF, &sR, &sU);
+        // Turned away by over 70 degrees: off it, as the drawn hand (GripApproach::kTurnFull is between the poses).
+        const bool turned = F0.Dot(sF * m_TwoHandRestF.x + sR * m_TwoHandRestF.y + sU * m_TwoHandRestF.z) < 0.35f
+            || U0.Dot(sF * m_TwoHandRestU.x + sR * m_TwoHandRestU.y + sU * m_TwoHandRestU.z) < 0.35f;
+        if (squeezeRecent || turned || !mayRest())
+            m_TwoHandActive = m_TwoHandResting = false;   // a squeeze: decided below, as from a free hand
+    }
+    if (m_TwoHandActive && m_TwoHandResting)
+        ;
+    else if (m_TwoHandActive && bmvr::g_TwoHandGripToggle)
     {
         // Latched: only a new squeeze lets go (or a weapon/menu change),
         // however far the support hand moves (user 2026-12-07: that is what
@@ -20867,8 +20887,32 @@ void VR::ApplyTwoHandWeaponAim()
     // a hold on the seated magazine went over to the grip (user 2026-12-03).
     if (m_TwoHandActive && (MagReload::g_MagHold.load(std::memory_order_relaxed)
             || MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand))
-        m_TwoHandActive = false;
-    if (m_TwoHandActive != was)
+        m_TwoHandActive = m_TwoHandResting = false;
+    // Drawn on the grip, or the squeeze just opened there.
+    else if (!m_TwoHandActive && supportOut.pistol < 98.f && mayRest())
+    {
+        const unsigned onMs = GripApproach::g_PistolOnMs.load(std::memory_order_relaxed);
+        if ((onMs && GetTickCount() - onMs < 100 && !wasResting) || (was && !wasResting && !bmvr::g_TwoHandGripToggle))
+        {
+            m_TwoHandActive = m_TwoHandResting = true;
+            const bool under = underOutCm < gripOutCm;
+            m_TwoHandGrabGx = under ? underX : gx;
+            m_TwoHandGrabGy = under ? underY : gy;
+            m_TwoHandGrabGz = under ? underZ : gz;
+            Vector sF, sR, sU;
+            QAngle::AngleVectors(leftHanded ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs, &sF, &sR, &sU);
+            m_TwoHandRestF = Vector(F0.Dot(sF), F0.Dot(sR), F0.Dot(sU));
+            m_TwoHandRestU = Vector(U0.Dot(sF), U0.Dot(sR), U0.Dot(sU));
+        }
+    }
+    static int s_restLogs = 0;
+    if (m_TwoHandActive != was && (m_TwoHandResting || wasResting))
+    {
+        if (s_restLogs++ < 60)
+            Game::logMsg("Two-hand %s: the hand %s the pistol's grip (%.1f cm outside, grip %.2f)", m_TwoHandActive ? "on" : "off",
+                m_TwoHandActive ? "is on" : "left", supportOut.pistol, gripVal);
+    }
+    else if (m_TwoHandActive != was)
         Game::logMsg("Two-hand %s dist=%.1f lat=%.1f along=%.1f rail=%.1f grip=%.2f bone=%d gx=%.1f,%.1f,%.1f",
             m_TwoHandActive ? "on" : "off", distToGrip, lat, along, railHu, gripVal,
             m_OffhandGripBoneValid ? 1 : 0, gx, gy, gz);
@@ -21997,7 +22041,7 @@ bool VR::UpdateShoulderGestures(bool paused)
                 || m_LadderPin[0].valid || m_LadderPin[1].valid);
         // The gun's handle / bolt / magazine takes the squeeze first
         // (MagReload::OffHandSqueezeIsGuns), so no slot arms there.
-        const bool in = leftOn(z) && OffHandTrackingValid() && !m_TwoHandActive && !ladderBlocked
+        const bool in = leftOn(z) && OffHandTrackingValid() && !TwoHandGripSqueezed() && !ladderBlocked
             && !MagReload::OffHandSqueezeIsGuns() && LeftHandInSlotZone(z);
         leftAny = leftAny || in;
         leftTakes = leftTakes || (in && (a != bmvr::kGestureAmmo || m_AmmoGrabReady));
@@ -22176,7 +22220,7 @@ bool VR::UpdateShoulderGestures(bool paused)
     // Not while both hands hold the gun. Weapon zones arm at once (a buzz on
     // entry): the grip squeeze is needed anyway, and a wait lost hurried grabs.
     // Nor at a lever, valve or knob: the squeeze grabs that (a low one is at the hip: it drew the crowbar too).
-    const bool rightOk = GunHandPhysTrackingValid() && !m_TwoHandActive
+    const bool rightOk = GunHandPhysTrackingValid() && !TwoHandGripSqueezed()
         && !m_ValveTouch[GunHandIsLeft() ? 0 : 1].load(std::memory_order_acquire);
     const float rightGrip = PhysicalGripValue(GunHandIsLeft() ? 0 : 1);
     bool anyRightIn = false;
@@ -31705,7 +31749,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // it comes out: g_MagPulled from the draw code).
     else if (magPullable && !boltGrab && gripRecent
         && (w.mag == kLoaded || w.mag == kDry) && !g_MagHold.load() && bmvr::g_ActionGrabAnyTime && MagWins()
-        && !TwoHandGripActive())
+        && !TwoHandGripSqueezed())
     {
         s_gripEdgeMs = 0;
         g_SqueezeSpent.store(true);
@@ -31727,7 +31771,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     // Blue Shift's crossbow: its handle too, with no bolt on (user
     // 2026-12-04: to play with it); it then does not stay back (below).
     else if (!boltGrab && gripRecent && w.mag != kInHand
-        && (slideReadyNow() || weapon == kWeaponGlock || (def.singleShot && StringDrawn(def))) && !TwoHandGripActive()
+        && (slideReadyNow() || weapon == kWeaponGlock || (def.singleShot && StringDrawn(def))) && !TwoHandGripSqueezed()
         && !(StringDrawn(def) && w.chambered)
         // Off (developer row): not on a chambered gun, the reload does not need it.
         && (w.chambered ? (bmvr::g_ActionGrabAnyTime && BoltWins())

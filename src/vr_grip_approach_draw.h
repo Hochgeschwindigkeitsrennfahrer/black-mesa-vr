@@ -319,7 +319,9 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
 {
     namespace G = GripApproach;
     G::State& st = t_Approach;
-    if (!bmvr::g_GripApproach)
+    const float pistolOut = G::g_PistolOut.load(std::memory_order_relaxed);
+    const bool pistolGun = pistolOut < 98.f;   // g_PistolAutoGrip, which works without g_GripApproach too
+    if (!bmvr::g_GripApproach && !pistolGun)
     {
         st = G::State{};
         t_ApproachHeldMs = 0;
@@ -386,11 +388,15 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
         held = G::kPin;
     else if (support && vr->TwoHandGripActive())
         held = G::kSupport;
+    if (!bmvr::g_GripApproach && held != G::kNone && held != G::kSupport)
+    {
+        st = G::State{};
+        t_ApproachHeldMs = 0;
+        return false;
+    }
 
     const G::Part partWas = st.part;
     const float unitsPerCm = (vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f) * 0.01f;
-    const float pistolOut = G::g_PistolOut.load(std::memory_order_relaxed);
-    const bool pistolGun = pistolOut < 98.f;
     G::Way way{ 1.f, 1.f };
     auto leanOf = [&](G::Part p) -> const G::Lean& {
         if (p == G::kPin)
@@ -439,7 +445,7 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
         st.closed = false;
         st.fist = 0.f;
         // Toggle grip: the squeeze that lets go leaves the hand at the part; it is let go of all the same.
-        st.away = bmvr::g_TwoHandGripToggle && held == G::kSupport;
+        st.away = bmvr::g_TwoHandGripToggle && held == G::kSupport && !vr->TwoHandGripResting();
     }
     else
     {
@@ -489,11 +495,13 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
             const G::Part part = G::Pick(sc, score);
             if (part == G::kNone)
                 st.away = false;
-            else if (!st.away && GripOnPart(part, hdr, bones, nBones, vmScale, own, stock, on, grip))
+            else if (!st.away && (bmvr::g_GripApproach || part == G::kSupport) && GripOnPart(part, hdr, bones, nBones, vmScale, own, stock, on, grip))
             {
                 const bool pistolGrip = pistolGun && part == G::kSupport;
                 st.closed = pistolGrip && st.part == part && (st.closed ? st.share > 0.5f : st.share > 0.99f);
                 want = G::Share(pistolGrip, leanOf(part), score, pistolOut - (st.closed ? G::kPistolKeep : 0.f), own, on, unitsPerCm);
+                if (st.closed && want > 0.99f)
+                    G::g_PistolOnMs.store((std::max)(1u, static_cast<unsigned>(GetTickCount())), std::memory_order_relaxed);
             }
             if (want > 0.f && part != st.part)
             {

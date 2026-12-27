@@ -64,6 +64,9 @@ namespace GripApproach
     inline std::atomic<float> g_Grip{ 0.f };
     // How far outside the pistol grip's spots (PistolSpots) the off hand is (cm, negative inside; same way). 99 = none.
     inline std::atomic<float> g_PistolOut{ 99.f };
+    // When the hand was last drawn fully on a pistol's grip (GetTickCount, 0 = never): it holds it from there on
+    // (VR::ApplyTwoHandWeaponAim), so what is drawn and what counts agree.
+    inline std::atomic<unsigned> g_PistolOnMs{ 0 };
 
     // A left hand: its wrist (rotation + place), game units per model unit, and its finger joints in the wrist's frame
     // (model units, as ClipHandPose::Pose::fingers).
