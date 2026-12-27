@@ -2869,6 +2869,8 @@ public:
     Vector m_OffGunLocal[2]{};
     bool m_OffGunValid[2]{};
     bool m_OffGunInside[2]{};
+    Vector m_OffGunWorld[2]{};      // m_OffGunLocal in the world, last time
+    Vector m_OffGunCarried[2]{};    // how far that spot on the gun went since (HandGlide)
     // Moves the free off hand's proxy (world) so it does not enter the gun;
     // true = held at the gun this frame.
     bool StepOffhandAgainstGun(int hnd, const Vector& body, const HandShape& hand, Vector& proxy, bool ammoInHand);

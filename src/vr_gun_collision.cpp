@@ -2346,6 +2346,7 @@ void VR::UpdateFreeHandsSolid()
         unsigned stiff = 0;
         const bool fingers = !atRecess && !atButton && FingersGiveWay(hnd, solid, stiff);
         bool fingersTouch = false;
+        Vector carried{};   // by the gun
         if (atRecess)
         {
             const Vector& t = recess[hnd].tipLocal;
@@ -2364,7 +2365,10 @@ void VR::UpdateFreeHandsSolid()
         {
             const bool ammo = MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand;
             if (StepOffhandAgainstGun(hnd, body, hand, m_FreeHandProxy[hnd].p, ammo))
+            {
                 blocked = true;
+                carried = m_OffGunCarried[hnd];
+            }
         }
         else
             m_OffGunValid[hnd] = false;
@@ -2429,7 +2433,7 @@ void VR::UpdateFreeHandsSolid()
             static LONGLONG s_last[2];
             const float dt = qpcF.QuadPart ? static_cast<float>(static_cast<double>(qpc1.QuadPart - s_last[hnd]) / qpcF.QuadPart) : 1.f;
             s_last[hnd] = qpc1.QuadPart;
-            drawn = m_FreeHandGlide[hnd].Step(drawn, ctrl, dt, scale);
+            drawn = m_FreeHandGlide[hnd].Step(drawn, ctrl, dt, scale, carried);
         }
         Vector d = drawn - ctrl;
         {
@@ -2627,6 +2631,9 @@ bool VR::StepOffhandAgainstGun(int hnd, const Vector& body, const HandShape& han
         return best;
     };
     const Vector target = loc(proxy - ctrl);
+    auto world = [&](const Vector& p) { return ctrl + cf * p.x + cr * p.y + cu * p.z; };
+    m_OffGunCarried[hnd] = m_OffGunValid[hnd] ? world(m_OffGunLocal[hnd]) - m_OffGunWorld[hnd] : Vector{};
+    m_OffGunWorld[hnd] = proxy;   // the hand's place, unless the gun holds it (below)
     if (!m_OffGunValid[hnd] || (target - m_OffGunLocal[hnd]).Length() > 60.f)
     {
         m_OffGunValid[hnd] = true;
@@ -2706,7 +2713,7 @@ bool VR::StepOffhandAgainstGun(int hnd, const Vector& body, const HandShape& han
     m_OffGunLocal[hnd] = p;
     if (!blocked)
         return false;
-    proxy = ctrl + cf * p.x + cr * p.y + cu * p.z;
+    proxy = m_OffGunWorld[hnd] = world(p);
     static DWORD s_logMs;
     if (now - s_logMs > 5000)
     {

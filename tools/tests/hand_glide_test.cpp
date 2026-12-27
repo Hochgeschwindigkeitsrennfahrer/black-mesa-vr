@@ -58,6 +58,26 @@ int main()
     const float left = run([](int i) { return Vector(0.f, 0.f, i < 20 ? 15.f : 0.f); }, rest, 80, off, step);
     Check("jump of 15 u: step", step, 0.5f, 1.2f);
     Check("jump of 15 u: left after 0.65 s", left, 0.f, 0.1f);
+    // At rest, the other hand's gun pushes it along at 60 u/s: with the gun at once, without it eased (it sank in 3 u).
+    const auto pushed = [&](bool told) {
+        HandGlide g;
+        float most = 0.f;
+        for (int i = 0; i < 40; ++i)
+        {
+            const float x = std::max(0, i - 10) / 1.5f;
+            const Vector d = g.Step(Vector(x, 0.f, 0.f), Vector{}, kDt, kScale, told && i > 10 ? Vector(1.f / 1.5f, 0.f, 0.f) : Vector{});
+            most = std::max(most, (d - Vector(x, 0.f, 0.f)).Length());
+        }
+        return most;
+    };
+    Check("pushed by the gun: behind", pushed(true), 0.f, 0.01f);
+    Check("pushed by something else: behind", pushed(false), 1.f, 4.f);
+    // The gun goes by, the hand jumps the other way: still eased.
+    {
+        HandGlide g;
+        g.Step(Vector{}, Vector{}, kDt, kScale);
+        Check("jump against the gun's way: step", g.Step(Vector(-15.f, 0.f, 0.f), Vector{}, kDt, kScale, Vector(1.f, 0.f, 0.f)).Length(), 0.5f, 1.2f);
+    }
     // Teleport.
     const Path tele = [](int i) { return Vector(i < 20 ? 0.f : 5000.f, 0.f, 0.f); };
     run(tele, tele, 40, off, step);

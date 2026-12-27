@@ -5895,7 +5895,8 @@ bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, floa
         {
             if (IDirect3DPixelShader9* ps = MenuBackdropShader(device))
             {
-                const float k[4] = { maxDarkAlpha < 0.f ? 0.f : maxDarkAlpha, 1.f - 1.5f / static_cast<float>(td.Height), 0.f, 0.f };
+                const float k[4] = { maxDarkAlpha < 0.f ? 0.f : maxDarkAlpha, 1.f - 1.5f / static_cast<float>(td.Height),
+                    uiH / 1080.f / td.Width, uiH / 1080.f / td.Height };
                 device->SetPixelShader(ps);
                 device->SetPixelShaderConstantF(0, k, 1);
             }
@@ -27502,7 +27503,7 @@ struct LayerShaderCache
 };
 
 static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, LayerShaderCache& cache,
-    const char* src, size_t srcLen, const char* name)
+    const char* src, size_t srcLen, const char* name, const char* profile = "ps_2_0")
 {
     IDirect3DPixelShader9*& s_ps = cache.ps;
     if (cache.device == device && (s_ps || cache.failed))
@@ -27521,7 +27522,7 @@ static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, Layer
     }
     ID3DBlob* code = nullptr;
     ID3DBlob* err = nullptr;
-    if (SUCCEEDED(compile(src, srcLen, name, nullptr, nullptr, "main", "ps_2_0", 0, 0, &code, &err)) && code)
+    if (SUCCEEDED(compile(src, srcLen, name, nullptr, nullptr, "main", profile, 0, 0, &code, &err)) && code)
     {
         if (SUCCEEDED(device->CreatePixelShader(static_cast<const DWORD*>(code->GetBufferPointer()), &s_ps)))
             cache.failed = false;
@@ -27537,7 +27538,8 @@ static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, Layer
 // Main menu over the background map (MenuBackdropOpacity): the game's backdrop is one see-through layer behind the
 // whole page, its colour changing only from left to right (2026-12-27: alpha 0.59 all over). The page's top row has it
 // alone (c0.y), so it can be taken out from under everything else, which keeps its own colour, soft edges and shadows;
-// c0.x of it stays. A page with an opaque top row has none and is left as it is. Keying on dark colour (f3e9ada)
+// c0.x of it stays. Text and buttons get a soft dark edge instead (c0.zw = a 1080th of the page): without the backdrop
+// the orange entry was hard to read on background12's red rock (2026-12-27). A page with an opaque top row has none and is left as it is. Keying on dark colour (f3e9ada)
 // made the black in save thumbnails see-through (user).
 static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
 {
@@ -27545,15 +27547,26 @@ static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
     static const char kSrc[] =
         "sampler2D s : register(s0);\n"
         "float4 k : register(c0);\n"
+        "float ring(float2 uv, float r, int n, float turn) {\n"
+        "  float a = 0.0;\n"
+        "  [unroll] for (int i = 0; i < n; i++) {\n"
+        "    float t = 6.28318 * (i + turn) / n;\n"
+        "    a += tex2D(s, uv + float2(cos(t), sin(t)) * r * k.zw).a;\n"
+        "  }\n"
+        "  return a / n;\n"
+        "}\n"
         "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
         "  float4 c = tex2D(s, uv);\n"
         "  float4 b = tex2D(s, float2(uv.x, k.y));\n"
         "  if (b.a > 0.95) return c;\n"
         "  float own = saturate((c.a - b.a - 0.006) / (0.994 - b.a));\n"
-        "  float a = own + (1.0 - own) * k.x;\n"
+        "  float near = ring(uv, 2.0, 6, 0.0) * 0.4 + ring(uv, 4.5, 10, 0.5) * 0.35 + ring(uv, 7.5, 16, 0.0) * 0.25;\n"
+        "  float dark = saturate((near - b.a - 0.006) / (0.994 - b.a) * 2.0) * 0.65;\n"
+        "  float under = k.x * b.a;\n"
+        "  float a = own + (1.0 - own) * (under + (1.0 - under) * dark);\n"
         "  return float4(saturate((c.rgb - (1.0 - own) * (1.0 - k.x) * b.rgb) / max(a, 0.004)), a);\n"
         "}\n";
-    return CompileLayerShader(device, s_cache, kSrc, sizeof(kSrc) - 1, "menu_backdrop.hlsl");
+    return CompileLayerShader(device, s_cache, kSrc, sizeof(kSrc) - 1, "menu_backdrop.hlsl", "ps_2_b");   // 32 samples: with ten, copies of the letters showed
 }
 
 static IDirect3DPixelShader9* PauseAlphaFromColourShader(IDirect3DDevice9* device)

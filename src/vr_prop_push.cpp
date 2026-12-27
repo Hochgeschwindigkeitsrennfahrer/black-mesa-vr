@@ -264,6 +264,9 @@ bool VR::TakesBothHands(int index, const void* server, float mass) const
     const auto it = s_known.find(index);
     if (it != s_known.end() && it->second.server == server && it->second.mass == mass && now - it->second.ms < 1000)
         return it->second.both;
+    // Stood on, it never counts as one (IsHeavyProp): that answer is not kept, or a touch right after stepping off throws it.
+    if (index == m_PushGroundIndex)
+        return false;
     PropBox box;
     PropWeight::What what;
     const bool both = IsHeavyProp(index, box, what);
