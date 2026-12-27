@@ -404,6 +404,7 @@ float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame), w 
 float4 gAxis2 : register(c4);  // xyz = its second axis
 float4 gHot : register(c5);    // rgb = the hot core colour, w = scanline strength (0 = plain fill)
 float4 gOutside : register(c6); // plane in the part's frame: only where xyz . p + w > 0 (0 0 0 1 = everywhere)
+float4 gDash : register(c7);    // xy = the prop's centre in pixels, z = dashes round it (0 = a whole outline)
 
 // The weapon wheel's hologram (vr_weapon_menu.cpp kWheelPs) on a gun part,
 // (user 2026-12-12: the same treatment, kept to the guide's own outline
@@ -446,6 +447,10 @@ float TapeGlitch(float t, float nearness, float s)
 float4 main(PS_INPUT i) : COLOR0
 {
     clip(dot(i.localPos, gOutside.xyz) + gOutside.w);
+    // Dashes by the angle round the prop's centre: every layer of the shell at a pixel agrees, and so do both eyes.
+    float2 fromCentre = i.vpos.xy + 0.5 - gDash.xy;
+    float dash = frac(atan2(fromCentre.y, fromCentre.x + 1e-4) * 0.15915494 * gDash.z);
+    clip(gDash.z > 0.0 ? 0.6 - dash : 1.0);
     float t = gEye.w;
     float g = TapeGlitch(t, saturate(gParams.x), gAxis.w);
     float seed = fmod(floor(t * 24.0), 89.0) * 2.11 + 0.5;
@@ -1487,6 +1492,21 @@ bool VrHandRendererD3D9::DrawGhost(
     // as drawn, so the second pass only fills what the first left.
     static const float kEverywhere[4] = { 0.f, 0.f, 0.f, 1.f };
     device->SetPixelShaderConstantF(6, kEverywhere, 1);
+    float dash[4] = {};
+    if (params.dashed)
+    {
+        float clipPos[4];
+        for (int r = 0; r < 4; ++r)
+            clipPos[r] = wvpRows[r * 4] * params.dashCentre[0] + wvpRows[r * 4 + 1] * params.dashCentre[1]
+                + wvpRows[r * 4 + 2] * params.dashCentre[2] + wvpRows[r * 4 + 3];
+        if (clipPos[3] > 1.f)
+        {
+            dash[0] = vp.X + (0.5f + 0.5f * clipPos[0] / clipPos[3]) * vp.Width;
+            dash[1] = vp.Y + (0.5f - 0.5f * clipPos[1] / clipPos[3]) * vp.Height;
+            dash[2] = 18.f;
+        }
+    }
+    device->SetPixelShaderConstantF(7, dash, 1);
     auto layer = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
         if (depthDim)
         {

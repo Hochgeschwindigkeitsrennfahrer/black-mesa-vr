@@ -52,6 +52,11 @@ namespace
     constexpr float kFlyTurnDeg = 200.f;
     constexpr float kFlyEndScale = 0.3f;    // in the palm
 
+    std::atomic<int> g_LastLit[2]{};        // per role: what it had lit last, and when
+    std::atomic<DWORD> g_LastLitMs[2]{};
+    std::atomic<bool> g_LastLitCarry[2]{};
+    constexpr DWORD kLitGraceMs = 250;      // a prop lit until just before the press: the squeeze moved the aim
+
     // Line of sight: the world and its brush entities (doors, glass, crates of brushes; user 2026-12-23: items glowed
     // behind them). Props and other items do not hide it.
     class BrushOnlyFilter : public CTraceFilter
@@ -674,7 +679,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     const uint32_t needs = player && m_PickupLeftIndex ? PlayerNeeds(player) + m_MagOutGun.load(std::memory_order_relaxed) : 0;
     if (player && m_PickupLeftIndex && needs != m_PickupLeftPlayer)
         m_PickupLeftIndex = 0;
-    int target[2]{}, refused[2]{};
+    int target[2]{}, refused[2]{}, tooFar[2]{};
     bool carry[2]{};
     float nearness[2]{};
     for (int s = 0; s < 2; ++s)
@@ -687,6 +692,10 @@ void VR::UpdatePickupTargets(const Vector& body)
         if (VectorNormalize(f) < 0.01f)
             continue;
         const int prev = m_PickupTarget[s].load(std::memory_order_relaxed);
+        // Touching what the other hand carries: that one is meant, to join in or take it over. Any further off, what is lit
+        // is what comes (user 2026-12-27: a hand 25 cm away, pointed at another prop, took hold of the carried one).
+        if (HandOnHeldProp(hand, prev ? 2.5f : 3.5f))
+            continue;
         struct Scored
         {
             const PickupCand* c;
@@ -705,7 +714,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             // The one already lit stays lit a little past the edge of the reach
             // and the cone (user 2026-12-13: at the edge it went off and on,
             // fading in each time: it pulsed).
-            const bool lit = c.index == prev || (!prev && c.index == m_PickupRefused[s]);
+            const bool lit = c.index == prev || (!prev && (c.index == m_PickupRefused[s] || c.index == m_PickupTooFar[s].load(std::memory_order_relaxed)));
             const Vector d = c.centre - pos[s];
             const float dist = d.Length();
             if (dist > ((c.carry ? kCarryReach : reach) + c.radius) * (lit ? kKeepLit : 1.f))
@@ -717,7 +726,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             if (!touch && (along < 0.f || perp > allowed))
                 continue;
             float score = touch ? dist * 0.01f : perp / allowed + dist / reach * 0.5f;
-            if (c.index == prev)
+            if (c.index == prev || (!prev && c.index == m_PickupTooFar[s].load(std::memory_order_relaxed)))
                 score *= 0.7f;   // keep the item already lit against a neighbour
             const Scored sc{ &c, score, dist };
             if (nb < 8)
@@ -736,14 +745,22 @@ void VR::UpdatePickupTargets(const Vector& body)
         {
             const PickupCand& c = *best[i].c;
             // Only what a press takes from here: a barrel for both hands lit from afar and was refused (user 2026-12-26).
-            if (c.carry && !HandTakesProp(hand, c.index, c.index == prev ? PropAsk::StaysLit : PropAsk::Lit))
+            // ... but shown, dashed, when nothing else can be taken there: the press seemed to do nothing (user 2026-12-27).
+            PropBox box;
+            const bool far_ = c.carry && !HandTakesProp(hand, c.index, c.index == prev ? PropAsk::StaysLit : PropAsk::Lit);
+            if (far_ && (tooFar[s] || HeavyProps::CarriedNow().index || (c.index == HeavyPropGripped() && HeavyPropInHand(hand == 0))
+                || PropHandsFor(c.index, box) != PropHands::Both))
                 continue;
             ++seen;
-            PropBox box;
             const bool boxed = ServerPropBox(c.server, box);
             if (!Sees(m_Game, sight, c.centre, boxed ? &box : nullptr, c.centre, c.radius)
                 && !(boxed && Sees(m_Game, sight, AimedPoint(box, pos[s], f, c.centre), &box, c.centre, c.radius)))
                 continue;
+            if (far_)
+            {
+                tooFar[s] = c.index;
+                continue;
+            }
             if (!c.carry)
             {
                 const void* map = DataMapOf(c.server);
@@ -767,15 +784,25 @@ void VR::UpdatePickupTargets(const Vector& body)
             break;
         }
     }
-    // One item lit once: both hands on it = the off hand's.
-    if (target[0] && target[0] == target[1])
-        target[1] = 0;
+    // Both hands on one: either can take it, it is only drawn once. (It was the off hand's alone: the other hand's press
+    // did nothing on a prop that was lit, user 2026-12-27.)
+    const bool same = target[0] && target[0] == target[1];
     // Shown in red, only where nothing can be taken.
     for (int s = 0; s < 2; ++s)
         if (target[s] || refused[s] == target[1 - s])
             refused[s] = 0;
     if (refused[0] == refused[1])
         refused[1] = 0;
+    for (int s = 0; s < 2; ++s)
+    {
+        if (target[s] || refused[s])
+            tooFar[s] = 0;
+        m_PickupTooFar[s].store(tooFar[s], std::memory_order_relaxed);
+    }
+    // Drawn once, and whole when the other hand is at it.
+    for (int s = 0; s < 2; ++s)
+        if (tooFar[s] == target[1 - s] || (s == 1 && tooFar[1] == tooFar[0]))
+            tooFar[s] = 0;
     for (int s = 0; s < 2; ++s)
         if (static int s_logs = 0; refused[s] != std::exchange(m_PickupRefused[s], refused[s]) && refused[s] && s_logs++ < 40)
         {
@@ -818,8 +845,16 @@ void VR::UpdatePickupTargets(const Vector& body)
     {
         m_PickupTargetCarry[s].store(target[s] && carry[s], std::memory_order_relaxed);
         m_PickupTarget[s].store(target[s], std::memory_order_release);
-        const int shown = target[s] ? target[s] : flying[s] ? flying[s] : refused[s];
-        if (!shown || (!target[s] && shown != refused[s] && m_PickupFlight[s].state != PickupFlight::kOut))
+        if (target[s])
+        {
+            g_LastLit[s].store(target[s], std::memory_order_relaxed);
+            g_LastLitMs[s].store(now, std::memory_order_relaxed);
+            g_LastLitCarry[s].store(carry[s], std::memory_order_relaxed);
+        }
+        if (s == 1 && same)
+            continue;
+        const int shown = target[s] ? target[s] : flying[s] ? flying[s] : refused[s] ? refused[s] : tooFar[s];
+        if (!shown || (!target[s] && shown != refused[s] && shown != tooFar[s] && m_PickupFlight[s].state != PickupFlight::kOut))
             continue;
         hide[s] = shown != flying[s] && trails(s, shown);
         if (hide[s])
@@ -856,7 +891,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             std::memcpy(g.bone, s_bones, sizeof(g.bone));
             g.bones = PickupGlow::kBones;
         }
-        if (!target[s] && shown != refused[s])
+        if (!target[s] && shown != refused[s] && shown != tooFar[s])
         {
             // On its way: the glow goes with it.
             const float* mv = m_PickupFlight[s].move;
@@ -877,7 +912,11 @@ void VR::UpdatePickupTargets(const Vector& body)
         g.active = true;
         g.index = shown;
         g.nearness = nearness[s];
-        g.carry = carry[s];
+        g.tooFar = !target[s] && shown == tooFar[s];
+        g.centre[0] = c->centre.x;
+        g.centre[1] = c->centre.y;
+        g.centre[2] = c->centre.z;
+        g.carry = carry[s] || g.tooFar;
         g.refused = !target[s] && shown == refused[s];
         PropBox box;
         g.bothHands = g.carry && PropHandsFor(shown, box) == PropHands::Both;
@@ -940,6 +979,19 @@ void VR::EndPickupGlowNow(int hand)
     m_PickupGlow[hand].offMs = 0;
 }
 
+// The game's Use finds a prop by its own, wider aim: one that was not lit came to the hand too (user 2026-12-27). True: lit
+// for the press, or not one that can be lit (the game's then), or the hand is at it.
+bool VR::PropMayBeUsed(int h, int index) const
+{
+    if (!bmvr::PickupGrabOn() || !bmvr::g_PickupCarryGlow || index == HeavyPropGripped())
+        return true;
+    if (m_CarryRequestIndex.load(std::memory_order_relaxed) == index
+        && GetTickCount() - m_CarryRequestMs.load(std::memory_order_relaxed) < 1000)
+        return true;
+    const bool canBeLit = std::any_of(m_PickupCands.begin(), m_PickupCands.end(), [&](const PickupCand& c) { return c.carry && c.index == index; });
+    return !canBeLit || HandTakesProp(h, index, PropAsk::Grip);
+}
+
 bool VR::PickupOnUsePress(bool left)
 {
     if (!bmvr::PickupGrabOn())
@@ -953,11 +1005,39 @@ bool VR::PickupOnUsePress(bool left)
         s = 1 - s;
         index = m_PickupTarget[s].load(std::memory_order_acquire);
     }
+    bool carry = m_PickupTargetCarry[s].load(std::memory_order_relaxed);
+    if (const int own = off ? 0 : 1, last = g_LastLit[own].load(std::memory_order_relaxed); !index && last
+        && g_LastLitCarry[own].load(std::memory_order_relaxed)
+        && GetTickCount() - g_LastLitMs[own].load(std::memory_order_relaxed) <= kLitGraceMs
+        && HandTakesProp(left ? 0 : 1, last, PropAsk::Lit))
+    {
+        s = own;
+        index = last;
+        carry = true;
+    }
     if (!index)
+    {
+        // "It was lit and did not come" (user 2026-12-27): what this hand had lit last, and how long ago.
+        static int s_missLogs;
+        if (const int own = off ? 0 : 1; s_missLogs < 80 && g_LastLit[own].load(std::memory_order_relaxed))
+        {
+            ++s_missLogs;
+            Game::logMsg("Pickup by pointing: press with nothing lit (%s hand): last lit entity %d, %lu ms ago; other hand's %d",
+                off ? "off" : "gun", g_LastLit[own].load(std::memory_order_relaxed),
+                static_cast<unsigned long>(GetTickCount() - g_LastLitMs[own].load(std::memory_order_relaxed)),
+                m_PickupTarget[1 - own].load(std::memory_order_relaxed));
+        }
         return false;
+    }
+    // The other hand had it lit too: this one has it now.
+    if (m_PickupTarget[1 - s].load(std::memory_order_acquire) == index)
+    {
+        m_PickupTarget[1 - s].store(0, std::memory_order_release);
+        EndPickupGlowNow(1 - s);
+    }
     m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
-    if (m_PickupTargetCarry[s].load(std::memory_order_relaxed))
+    if (carry)
     {
         EndPickupGlowNow(s);
         // A prop: the press stays the game's Use (its carry, its latch and
@@ -1143,8 +1223,7 @@ bool VR::StashOnUsePress(int h)
 {
     int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
     int index = m_PickupTarget[s].load(std::memory_order_acquire);
-    // With both hands at it, it is lit for the off hand only. The hand that presses gets it: it flew to the other one and
-    // was used at once, never brought to the chest (user 2026-12-26).
+    // Lit for the other hand only: the hand that presses gets it (user 2026-12-26: it flew to the other one and was used).
     if (!index && (s == 0 || m_EmptyHands || !m_HasHeldWeapon) && !HandsNow().Full(h))
     {
         s = 1 - s;
@@ -1196,6 +1275,11 @@ bool VR::StashOnUsePress(int h)
     }
     m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
+    if (m_PickupTarget[1 - s].load(std::memory_order_acquire) == index)
+    {
+        m_PickupTarget[1 - s].store(0, std::memory_order_release);
+        EndPickupGlowNow(1 - s);
+    }
     EndPickupGlowNow(s);
     if (place == StashPlace::Chest)
         ShowUsageHint(UsageHint::StashHealth, "PUT AWAY AT YOUR CHEST");

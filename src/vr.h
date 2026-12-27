@@ -547,7 +547,7 @@ public:
     bool OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const;
     // The physical left (false) / right (true) controller's world pose, from
     // the same sample as the gloves and the gun.
-    bool HandWorldPoseForDraw(bool rightPhysical, Vector& pos, QAngle& ang) const;
+    bool HandWorldPoseForDraw(bool rightPhysical, Vector& pos, QAngle& ang, bool wanted = false) const;
     bool ViewmodelIsShotgun() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagShotgun) != 0; }
     bool ViewmodelIsCrossbow() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagCrossbow) != 0; }
     bool ViewmodelIs357() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlag357) != 0; }
@@ -1669,14 +1669,14 @@ public:
     bool HeavyPropInHand(bool physLeft) const;
     // Gripped by the other hand only, not lifted: for this one and its weapon a prop like those lying around.
     bool HeavyPropSolidFor(bool physLeft) const;
-    bool HeavyPropPose(int index, Vector& origin, QAngle& angles) const;   // lifted by both hands: where it is
+    bool HeavyPropPose(int index, Vector& origin, QAngle& angles, bool drawn) const;   // lifted by both hands: where it is
     // Once per controller pose update (m_ControllerMutex held): the weight's play.
     void StepPropWeight();
     // The two props held, one in each hand, stop at each other (vr_held_touch.cpp). True: body.to of both was changed.
     bool HeldPropsMeet(HeavyProps::InHand prop[2], float dt);
     // The drawn hand with what it holds: on the heavy prop it grips, or behind the controller by the weight. Tracking
     // position, world angles; m_ControllerMutex held.
-    void LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang) const;
+    void LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang, bool wanted = false) const;
     bool HeavyHandRoom(int h, FingerFit::M34& room) const;
     FingerFit::M34 HeavyToWorld(const FingerFit::M34& room) const;
     FingerFit::M34 HeavyToRoom(const FingerFit::M34& world, const FingerFit::M34& near_) const;   // near_: a place in it
@@ -1687,7 +1687,7 @@ public:
     void UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& leftUse, bool& rightUse);
     void PropBackToOneHand(int keep);
     void HeavyLetGo(int h, bool mute);
-    void HeavyHint(int h, bool miss = true);
+    void HeavyHint(int h, bool miss = true, bool tooFar = false);
     // That hand holds a prop, or its side of a heavy one.
     bool HandHoldsProp(bool physLeft) const { return CarryPropInHand(physLeft); }
     // The grip takes what the hand is at, as the trigger does (vr_second_prop.cpp). Physical hands, [0] left.
@@ -1711,7 +1711,7 @@ public:
     void CarryThrowRelease();
     void CarryThrowEnd();
     std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
-    bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
+    bool CarryHandPose(bool left, Vector& origin, QAngle& angles, bool wanted = false) const;   // wanted: as the prop is to follow it, not held up by what that is against
     // Any other prop carried in that hand (the glove closes round it, vr_prop_grip_game.h).
     bool CarryPropInHand(bool physicalLeft) const;
     // Game thread, once a frame: the prop's shape for the glove, while a new carry waits for it.
@@ -2610,6 +2610,8 @@ public:
         bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
         bool refused = false;       // an item the player has no room or need for now: red (user 2026-12-26: dark looked like a bug)
         bool bothHands = false;     // a prop that is lifted with both hands: orange (user 2026-12-27)
+        bool tooFar = false;        // ... the hand has to get to it first: dashed (user 2026-12-27)
+        float centre[3]{};
         DWORD sinceMs = 0;          // lit since (fade in)
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };
@@ -2711,6 +2713,7 @@ public:
     mutable std::mutex m_PickupMutex;
     PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
     int m_PickupRefused[2]{};               // pointed at, cannot be taken now; no target
+    std::atomic<int> m_PickupTooFar[2]{};   // a prop for both hands pointed at from too far away; no target
     std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
     std::atomic<bool> m_PickupTargetCarry[2]{};   // that target is a carriable prop
     // Taken with Use: that one is not lit again for a moment and its glow ends
@@ -2755,6 +2758,8 @@ public:
     // Whether hand h takes it now, from where it is.
     enum class PropAsk { Lit, StaysLit, Grip, Second };   // the highlight; one already lit; the grip; a second prop
     bool HandTakesProp(int h, int index, PropAsk ask) const;
+    bool HandOnHeldProp(int h, float reach) const;   // touching what the other hand carries
+    bool PropMayBeUsed(int h, int index) const;   // only what is lit is picked up
     static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but

@@ -544,8 +544,9 @@ void VR::UpdateHeldProps(bool& leftUse, bool& rightUse)
         const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
         int index = m_PickupTarget[s].load(std::memory_order_acquire);
         const bool item = index && !m_PickupTargetCarry[s].load(std::memory_order_relaxed);
-        if (!index)
-            index = HandAimEntityIndex(h == 0, nullptr);
+        const bool lit = index != 0, litOnly = bmvr::PickupGrabOn() && bmvr::g_PickupCarryGlow;
+        if (!lit && !litOnly)
+            index = HandAimEntityIndex(h == 0, nullptr);   // else only what is lit (user 2026-12-27)
         PropBox box, other;
         M34 room;
         void* server = index > 0 ? m_Game->ServerEntityByIndex(index) : nullptr;
@@ -554,17 +555,21 @@ void VR::UpdateHeldProps(bool& leftUse, bool& rightUse)
         {
             const V3 hand = HeavyToWorld(room).Origin();
             // At the prop in the other hand as well: that one is meant when it is clearly nearer (to join or take it over).
-            const bool that = (join || near_) && ServerPropBox(m_Game->ServerEntityByIndex(HeldIn(1 - h).index), other)
+            const bool that = !litOnly && (join || near_) && ServerPropBox(m_Game->ServerEntityByIndex(HeldIn(1 - h).index), other)
                 && Gap(hand, other) <= 0.6f * Gap(hand, box);
             if (!that && CarryTake(h == 0, index, true))
             {
                 S.slot[h] = Hands::Slot{};
                 use[h] = false;
+                // A flare lights in its own Use, which this pickup goes without (CProp_Flare, server.dll).
+                char cls[64];
+                if (std::strcmp(ServerItemClass(server, cls), "prop_flare") == 0)
+                    SendEntityInput(server, "TurnOn", PlayerOf(m_Game));
                 Buzz(bmvr::haptics::Ev::Pickup, Role(h));
                 continue;
             }
         }
-        if (!item && near_ && !join)
+        if (!lit && near_ && !join)
             PhysicalCarryHandOver(h == 0);
     }
     for (int h = 0; h < 2; ++h)

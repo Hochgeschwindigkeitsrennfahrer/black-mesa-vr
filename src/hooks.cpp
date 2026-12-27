@@ -2,6 +2,7 @@
 #include "vr_mag_palm.h"
 #include "vr_pulled_mag_fit.h"
 #include "vr_carry_weapon.h"
+#include "vr_glass_sound.h"
 #include "vr_pickup_signal.h"
 #include "vr_glock_slide_grips.h"
 #include "vr_crowbar_hand_pose.h"
@@ -15173,6 +15174,8 @@ namespace
             void** vt = *reinterpret_cast<void***>(thinkable);
             if (reinterpret_cast<uintptr_t>(vt[1]) == s_fn)
             {
+                if (!*(reinterpret_cast<const unsigned char*>(ent) + Offsets::kC_PropFlare_Active))
+                    return false;   // unlit or burnt out: the think would light it up without a fire
                 InvalidateBoneCache(ent);   // the attachment from the snapped pose
                 reinterpret_cast<tClientThink>(s_fn)(thinkable);
                 return true;
@@ -24132,6 +24135,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         &dBmPlayerUse, "server BM PlayerUse", IfMoved::Skip,
         "pointed carry and free-hand Use off");
     CarryWeapon::Install(server);
+    GlassSound::Install(server);
     PickupSignal::Install(server);
     // Physical valves / levers without the Use button (ValvesBy / LeversBy 0):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).

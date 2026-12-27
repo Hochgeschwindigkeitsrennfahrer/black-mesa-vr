@@ -30,6 +30,7 @@
 #include "vr_crate_smack.h"
 #include "in_buttons.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -132,6 +133,80 @@ namespace
             localRot.c[c] = Vector(m.m[0][c], m.m[1][c], m.m[2][c]);
         localPos = Vector(m.m[0][3], m.m[1][3], m.m[2][3]);
     }
+
+    // A prop taken from further away is drawn on its way from where it lay to the hand. The server's is slower (it must not ram
+    // what is in between), so its distance only counts once it has had the time to get there.
+    struct Reach
+    {
+        PropGrip::M34 from;   // where it lay, in the world
+        double t0 = 0.0, until = 0.0;
+        float sec = 0.f;      // 0 = it was at the hand already
+        void Begin(const PropGrip::M34& lay, float dist, double now)
+        {
+            from = lay;
+            t0 = now;
+            sec = dist > 0.5f ? std::clamp(dist / 500.f, 0.03f, 0.09f) : 0.f;
+            until = sec > 0.f ? now + 0.1 + dist / 300.f : 0.0;   // 300 u/s: CarryTick's kMostCatchUp
+        }
+        bool ServerOnItsWay(double now) const { return now < until; }
+        PropGrip::M34 At(const PropGrip::M34& held, double now) const
+        {
+            if (sec <= 0.f || now >= t0 + sec)
+                return held;
+            const float left = 1.f - std::clamp(static_cast<float>((now - t0) / sec), 0.f, 1.f);
+            return PropGrip::Between(from, held, 1.f - left * left);   // off at once, slower at the hand
+        }
+    };
+
+    // Something is in the way of a held prop (a railing): it is pressed against it softly instead of driven into it at
+    // full speed every tick, which made it bounce (user 2026-12-27, a barrel in both hands). Along it, it still moves freely.
+    struct InTheWay
+    {
+        static constexpr float kPress = 15.f, kFull = 300.f;   // u/s into it
+        Vector dir{};          // into what blocks it
+        float press = kFull;   // how fast it may go that way now
+        int behind = 0;        // ticks in a row it did not get where it was sent
+        Vector sent{}, was{};
+        bool have = false;
+        bool Blocked() const { return press < kFull; }
+        void Moved(const Vector& o, float dt)
+        {
+            if (have && dt > 0.f && dt < 0.1f)
+            {
+                const Vector went = o - was;
+                const float t = (std::min)(dt, 1.f / 60.f);   // it moves by the tick, dt is the clock's
+                if (Blocked())
+                {
+                    const float wanted = sent.Dot(dir) * t;
+                    if (wanted < 0.05f * t || went.Dot(dir) > 0.5f * wanted)
+                        press = (std::min)(press * 2.f, kFull);   // free again, or turned away from it
+                    else
+                        press = kPress;
+                }
+                else if (const float s = sent.Length(); s > 40.f)
+                {
+                    behind = went.Dot(sent) < 0.4f * s * s * t ? behind + 1 : 0;
+                    if (behind >= 2)
+                    {
+                        const Vector miss = sent * t - went;
+                        dir = miss * (1.f / (std::max)(miss.Length(), 0.001f));
+                        press = kPress;
+                        behind = 0;
+                    }
+                }
+                else
+                    behind = 0;
+            }
+            was = o;
+            have = true;
+        }
+        void Limit(Vector& v)
+        {
+            if (const float into = v.Dot(dir); Blocked() && into > press)
+                v = v - dir * (into - press);
+            sent = v;
+        }
+    };
 
     // Server fields, resolved once per datamap.
     struct PlayerFields
@@ -304,6 +379,11 @@ namespace
         Vector localPos{};
         Mat3 localRot{};
         PropGrip::Eased fit;
+        Reach reach;
+        InTheWay way;
+        bool arrived = false;   // it has been in the hand: from then on the glove stays on it
+        double nearT = 0.0;     // last within kDrawMaxErr: a hard swing leaves it further behind for a moment
+        PropGrip::M34 at;    // where the server has it
         Vector target{};
         bool kit = false;   // a health kit (KitPose)
         float err = 0.f;
@@ -963,6 +1043,9 @@ namespace
         Vector localPos{};
         Mat3 localRot{};
         PropGrip::Eased fit;
+        Reach reach;
+        bool blocked = false, arrived = false;
+        PropGrip::M34 at;
         PropWeight::What weight;
         PropGrip::V3 boxCentre, boxSize;
         bool kit = false;
@@ -989,6 +1072,10 @@ namespace
         sh.localPos = hold.localPos;
         sh.localRot = hold.localRot;
         sh.fit = hold.fit;
+        sh.reach = hold.reach;
+        sh.arrived = hold.arrived;
+        sh.blocked = hold.arrived && (hold.way.Blocked() || hold.tickT - hold.nearT > 0.15);
+        sh.at = hold.at;
         sh.weight = hold.weight;
         sh.boxCentre = hold.boxCentre;
         sh.boxSize = hold.boxSize;
@@ -1030,6 +1117,13 @@ namespace HeavyProps
         c.hold = GripPose(pos, rot);
         return c;
     }
+    bool HeldBlocked(int h, M34& at)
+    {
+        Shared& sh = g_Shared[h ? 1 : 0];
+        std::lock_guard<std::mutex> lock(sh.lock);
+        at = sh.at;
+        return sh.active && sh.blocked;
+    }
     Carried HeldIn(int h) { return NowOf(g_Shared[h ? 1 : 0]); }
     // The one taken first and the other one.
     static int FirstHand()
@@ -1054,11 +1148,11 @@ namespace HeavyProps
     }
 }
 
-bool VR::CarryHandPose(bool left, Vector& origin, QAngle& angles) const
+bool VR::CarryHandPose(bool left, Vector& origin, QAngle& angles, bool wanted) const
 {
     // Where that glove is drawn (the bare controller point sat a hand's width
     // beside the drawn left glove, headless 2026-12-07).
-    if (!HandWorldPoseForDraw(!left, origin, angles))
+    if (!HandWorldPoseForDraw(!left, origin, angles, wanted))
         return false;
     return origin.LengthSqr() > 1.f;
 }
@@ -1186,33 +1280,49 @@ float VR::HeldPropMass(void* phys) const
     return 0.f;
 }
 
+// The time the held props are drawn for: one for the whole frame, else a moving one is not at the same place in both eyes.
+static std::atomic<double> g_DrawT{ 0.0 };
+static double DrawNow()
+{
+    const double now = NowSec(), frame = g_DrawT.load(std::memory_order_relaxed);
+    return now - frame < 0.05 ? frame : now;
+}
+
 bool VR::CarryDrawPoseOf(int which, int& index, Vector& origin, QAngle& angles) const
 {
+    const double now = DrawNow();
     Shared& sh = g_Shared[which];
     bool left = false;
     Vector localPos{};
     Mat3 localRot{};
     PropGrip::Eased fit;
+    Reach reach;
     {
         std::lock_guard<std::mutex> lock(sh.lock);
-        if (!sh.active || sh.err > kDrawMaxErr)
+        if (!sh.active)
             return false;
         index = sh.index;
+    }
+    if (which < 2 && HeavyPropPose(index, origin, angles, true))   // in both hands: it knows what is in the way
+        return true;
+    {
+        std::lock_guard<std::mutex> lock(sh.lock);
+        // Held up: the glove is drawn on it (StepPropWeight). One that never got to the hand, or a gun: where the server has it.
+        if (!sh.active || sh.index != index || (sh.err > kDrawMaxErr && !sh.reach.ServerOnItsWay(now) && (which == 2 || !sh.arrived)))
+            return false;
+        reach = sh.reach;
         left = sh.left;
         localPos = sh.localPos;
         localRot = sh.localRot;
         fit = sh.fit;
     }
-    if (which < 2 && HeavyPropPose(index, origin, angles))
-        return true;
-    HeldPose(fit, NowSec(), localPos, localRot);
+    HeldPose(fit, now, localPos, localRot);
     Vector hand{};
     QAngle handAng{};
     if (!CarryHandPose(left, hand, handAng))
         return false;
     const Mat3 handRot = FromAngles(handAng);
-    origin = hand + Apply(handRot, localPos);
-    angles = ToAngles(Mul(handRot, localRot));
+    HeavyProps::Unpose(reach.At(GripPose(hand + Apply(handRot, localPos), Mul(handRot, localRot)), now), origin, angles);
     return true;
 }
 
@@ -1272,6 +1382,7 @@ bool VR::CarryPropInHand(bool physicalLeft) const
 
 void VR::CarryCollectGrip(void (*invalidateBones)(void* clientEnt))
 {
+    g_DrawT.store(NowSec(), std::memory_order_relaxed);   // once per frame, before the props are placed
     for (const bool left : { true, false })
     {
         if (!PropGrip::Collecting(left))
@@ -1335,6 +1446,8 @@ void VR::PhysicalCarryHandOver(bool left, const FingerFit::M34* as, const PropGr
     g_H[from] = Carry{};
     c.left = left;
     c.target = Vector(0.f, 0.f, 0.f);
+    c.reach = Reach{};
+    c.way = InTheWay{};
     float pulled = 0.f;
     if (as && fit)
     {
@@ -1527,7 +1640,9 @@ bool VR::CarryTake(bool left, int index, bool tell, bool gun)
     if (!both)
         PropGrip::Ask(left, byGrip ? GripPose(gunPos, gunRot) : GripPose(ApplyT(handRot, o - hand), MulT(handRot, rot)), { mins.x, mins.y, mins.z },
             { maxs.x, maxs.y, maxs.z });
+    const PropGrip::M34 lay = GripPose(o, rot);
     const float pulled = both ? 0.f : byGrip ? (hand + Apply(handRot, gunPos) - o).Length() : PullIn(o, o + Apply(rot, mid), size, rot, hand);
+    T.reach.Begin(lay, pulled, T.t0);
     T.localPos = byGrip ? gunPos : ApplyT(handRot, o - hand);
     T.localRot = byGrip ? gunRot : MulT(handRot, rot);
     T.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);
@@ -1571,6 +1686,13 @@ bool VR::CarryFromGame(void* prop)
         return false;
     int h = m_GrabLatched ? (m_GrabHandLeft ? 0 : 1) : m_FreeUseHeld.load(std::memory_order_acquire)
         ? (m_FreeUseLeft.load(std::memory_order_relaxed) ? 0 : 1) : m_LastGrabHandLeft ? 0 : 1;
+    if (!PropMayBeUsed(h, index))
+    {
+        static int s_logs;
+        if (s_logs++ < 60)
+            Game::logMsg("Physical carry: entity %d not taken, it was not lit (%s hand)", index, h == 0 ? "left" : "right");
+        return true;
+    }
     if (!HeavyPropMayBeCarried(index, h))
         return true;
     if (g_H[h].active || CarryOwnsServerEntity(prop))
@@ -1604,7 +1726,7 @@ void VR::CarryTick(void* player, int which)
     Mat3 body = FromAngles(a);
     if (T.kit && !KitPose(phys, o, a, body))
         return;
-    if (!CarryHandPose(T.left, hand, ha))
+    if (!CarryHandPose(T.left, hand, ha, true))
         return;
     if (PropGrip::M34 hold; PropGrip::Answer(T.left, hold))
         T.fit.Add(hold, now);
@@ -1614,13 +1736,22 @@ void VR::CarryTick(void* player, int which)
     const Mat3 handRot = FromAngles(ha), cur = FromAngles(a);
     pos = hand + Apply(handRot, pos);
     rot = Mul(handRot, rot);
-    if (Vector p{}; which < 2 && HeavyPropPose(T.index, p, ha))   // in both hands
+    const float mostBehind = T.arrived && which < 2 ? 30.f : 45.f;   // the glove is drawn on it: sooner too far
+    if (Vector p{}; which < 2 && HeavyPropPose(T.index, p, ha, false))   // in both hands
     {
         pos = p;
         rot = FromAngles(ha);
     }
+    const bool wasBlocked = T.way.Blocked();
+    T.way.Moved(o, dt);
+    if (T.way.Blocked() != wasBlocked)
+    {
+        static int s_logs;
+        if (s_logs++ < 60)
+            Game::logMsg("Physical carry: entity %d %s, %.1f u behind the hand", T.index, wasBlocked ? "free again" : "against something", T.err);
+    }
     // The hand's own speed, and what is left of the way within a few ticks.
-    constexpr float kTau = 0.035f, kMost = 700.f, kMostCatchUp = 300.f, kMostTurn = 1200.f, kBlockedU = 45.f;
+    constexpr float kTau = 0.035f, kMost = 700.f, kMostCatchUp = 300.f, kMostTurn = 1200.f;
     constexpr double kBlockedSec = 0.5;
     Vector v = (pos - o) * (1.f / kTau);
     if (const float s = v.Length(); s > kMostCatchUp)
@@ -1633,13 +1764,19 @@ void VR::CarryTick(void* player, int which)
     }
     if (const float s = v.Length(); s > kMost)
         v = v * (kMost / s);
+    T.way.Limit(v);
     const PropWeight::V3 turn = PropWeight::TurnBetween(GripPose(o, cur), GripPose(o, rot));
     Vector w = ApplyT(body, Vector(turn.x, turn.y, turn.z)) * RAD2DEG(1.f / kTau);
-    if (const float s = w.Length(); s > kMostTurn)
-        w = w * (kMostTurn / s);
+    const float mostTurn = T.way.Blocked() ? 120.f : kMostTurn;   // nor turned into it with force
+    if (const float s = w.Length(); s > mostTurn)
+        w = w * (mostTurn / s);
     T.err = T.target.LengthSqr() > 0.f ? (o - T.target).Length() : (o - pos).Length();
     T.target = pos;
-    if (T.err < kBlockedU)
+    T.at = GripPose(o, body);
+    T.arrived = T.arrived || T.err < 6.f;
+    if (T.err < kDrawMaxErr || T.nearT <= 0.0)
+        T.nearT = now;
+    if (T.err < mostBehind)
         T.winT = now;
     if (!std::isfinite(v.x + v.y + v.z + w.x + w.y + w.z) || (T.winT > 0.0 && now - T.winT > kBlockedSec))
     {

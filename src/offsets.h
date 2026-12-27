@@ -1233,6 +1233,9 @@ public:
     // + light sat at the interpolated server pose. Called again after the snap.
     // Bytes: 55 8B EC 83 EC 18 56 57 8B F9 8B 97 20 0A 00 00.
     static inline uint32_t kC_PropFlare_ClientThink = 0x21C380; // beta 27526170 (was 0x21B710)
+    // client.dll C_Prop_Flare m_bActive (bool; RecvProp "m_bActive", 0x21C1A0): it burns. OnDataChanged starts the think and
+    // takes the light away by it; the think itself makes the light without asking.
+    static constexpr int kC_PropFlare_Active = 0xA29;
     // C_BaseAnimating::BuildTransformations (6 args, ret 0x18): runs only when
     // bones are really recomputed.
     static inline uint32_t kClientBuildTransformationsRva = 0x855D0; // beta 27526170 (was 0x853B0)
