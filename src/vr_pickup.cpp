@@ -130,18 +130,44 @@ namespace
         return Vector(q.x, q.y, q.z);
     }
 
+    int IntField(void* ent, const void* map, const char* name, int fallback)
+    {
+        int v = 0;
+        return ReadAt(ent, map ? FindField(map, name, kFieldInteger) : -1, v) ? v : fallback;
+    }
+
+    // What a prop is seen as: itself, or for an unseen box of the map's own (model "*N") the model that hangs on it. A power
+    // plug is a func_physbox with the plug as its child: it could be taken and never lit (user 2026-12-27, bm_c4a1a1).
+    const void* SeenAs(Game* game, void* server, const void* client)
+    {
+        const char* own = game->GetEntityModelName(static_cast<C_BaseEntity*>(const_cast<void*>(client)));
+        if (!own || own[0] != '*')
+            return client;
+        const void* map = DataMapOf(server);
+        std::uint32_t h = 0xFFFFFFFFu;
+        if (!map || !ReadAt(server, FindField(map, "m_hMoveChild", kFieldEHandle), h))
+            return client;
+        for (int n = 0; n < 16 && h != 0xFFFFFFFFu && h != 0; ++n)
+        {
+            const int index = static_cast<int>(h & Offsets::kEHandleEntryMask);
+            void* child = game->ServerEntityByIndex(index);
+            C_BaseEntity* drawn = child ? game->GetClientEntity(index) : nullptr;
+            const char* mdl = drawn ? game->GetEntityModelName(drawn) : nullptr;
+            const void* cm = child ? DataMapOf(child) : nullptr;
+            if (mdl && std::strstr(mdl, ".mdl") && !(IntField(child, cm, "m_fEffects", 0) & Offsets::kEF_NODRAW))
+                return drawn;
+            if (!cm || !ReadAt(child, FindField(cm, "m_hMovePeer", kFieldEHandle), h))
+                break;
+        }
+        return client;
+    }
+
     double NowMs()
     {
         LARGE_INTEGER t{}, f{};
         QueryPerformanceCounter(&t);
         QueryPerformanceFrequency(&f);
         return f.QuadPart ? 1000.0 * static_cast<double>(t.QuadPart) / static_cast<double>(f.QuadPart) : 0.0;
-    }
-
-    int IntField(void* ent, const void* map, const char* name, int fallback)
-    {
-        int v = 0;
-        return ReadAt(ent, map ? FindField(map, name, kFieldInteger) : -1, v) ? v : fallback;
     }
 
     // Where the call or jump at p goes, 0 when it is no E8 call.
@@ -866,14 +892,15 @@ void VR::UpdatePickupTargets(const Vector& body)
         if (!c)
             continue;
         PickupGlow& g = glow[s];
-        const char* mdl = m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(const_cast<void*>(c->client)));
+        const void* seenAs = SeenAs(m_Game, c->server, c->client);
+        const char* mdl = m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(const_cast<void*>(seenAs)));
         Vector o{};
         QAngle a{};
         float scale = 1.f;
         if (!mdl || !mdl[0] || std::strlen(mdl) >= sizeof(g.model)
-            || !ReadAt(c->client, Offsets::kCBaseEntity_AbsOrigin, o) || !ReadAt(c->client, Offsets::kCBaseEntity_AbsAngles, a))
+            || !ReadAt(seenAs, Offsets::kCBaseEntity_AbsOrigin, o) || !ReadAt(seenAs, Offsets::kCBaseEntity_AbsAngles, a))
             continue;
-        if (!ReadAt(c->client, Offsets::kC_BaseAnimating_ModelScale, scale) || !(scale > 0.05f && scale < 20.f))
+        if (!ReadAt(seenAs, Offsets::kC_BaseAnimating_ModelScale, scale) || !(scale > 0.05f && scale < 20.f))
             scale = 1.f;
         Vector fw, rt, up;
         QAngle::AngleVectors(a, &fw, &rt, &up);
@@ -886,7 +913,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         // outline was off; a dropped health kit is a limp ragdoll).
         static float s_bones[Offsets::kMaxStudioBones][12];
         static_assert(PickupGlow::kBones <= Offsets::kMaxStudioBones, "glow bones");
-        if (m_Game->ClientSetupBones(c->client, s_bones))
+        if (m_Game->ClientSetupBones(const_cast<void*>(seenAs), s_bones))
         {
             std::memcpy(g.bone, s_bones, sizeof(g.bone));
             g.bones = PickupGlow::kBones;
@@ -942,9 +969,11 @@ void VR::UpdatePickupTargets(const Vector& body)
         else if (cur.active)
         {
             // Items fade out where they were (the draw), for a moment; props
-            // go at once (no fade, user 2026-12-18).
+            // go at once (no fade, user 2026-12-18), and what a hand has now: one there was no need for, lit red, comes by the
+            // game's Use and left its glow on the floor (user 2026-12-27).
+            const bool inHand = hands.Has(cur.index) || std::find(std::begin(holds), std::end(holds), cur.index) != std::end(holds);
             cur.active = false;
-            cur.offMs = cur.carry || hide[s] || m_PickupFlight[s].state != PickupFlight::kNone ? 0 : now;
+            cur.offMs = cur.carry || inHand || hide[s] || m_PickupFlight[s].state != PickupFlight::kNone ? 0 : now;
         }
     }
     static int s_last[2] = { -1, -1 };
