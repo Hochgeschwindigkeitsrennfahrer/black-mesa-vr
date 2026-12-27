@@ -33,7 +33,7 @@ namespace PropWeight
             { "book0", .8f, 1 }, { "books_", 4.f, 1 }, { "wideognomes", .5f, 1 }, { "paper_box", 7.f, 0 }, { "woodpaperfile", 2.f, 1 }, { "file_box_bottom", 1.f, 1 }, { "computer_keyboard", .9f, 1 },
             { "bim_keyboard", .9f, 1 }, { "computer01_keyboard", .9f, 1 }, { "computer_mouse", .12f, 1 }, { "stapler", .3f, 1 }, { "holepunch", .5f, 1 }, { "scissors", .15f, 1 }, { "newspaper", .3f, 1 }, { "chumplush", .8f, 1 }, { "mugmat", .05f, 1 }, { "office_phone", 1.2f, 1 }, { "calculator", .15f, 1 }, { "pencil", .02f, 1 },
             { "nameplaque", .4f, 1 }, { "computer_monitor04", 8.f, 2 }, { "computer_monitor", 13.f, 0 }, { "macmonitor", 11.f, 0 }, { "bim_screen", 11.f, 0 },
-            { "computer_desktop", 9.f, 0 }, { "bim_processor", 9.f, 0 }, { "open_laptop", 2.5f, 1 }, { "cd_drive", .9f, 1 }, { "vcr", 4.f, 1 }, { "videocassettes", 1.f, 1 }, { "videocassette", .25f, 1 },
+            { "computer_desktop", 9.f, 2 }, { "bim_processor", 9.f, 2 }, { "open_laptop", 2.5f, 1 }, { "cd_drive", .9f, 1 }, { "vcr", 4.f, 1 }, { "videocassettes", 1.f, 1 }, { "videocassette", .25f, 1 },
             { "tv_small", 13.f, 2 }, { "desklamp", 1.8f, 1 }, { "lamp_floor", 6.f, 1 }, { "pictureframe01", .4f, 1 }, { "pictureframe", 2.f, 1 },
             { "office_chair", 12.f, 2 }, { "chair_office", 12.f, 2 }, { "stackingchair", 4.5f, 1 }, { "lab_stool", 6.f, 1 }, { "chair", 6.f, 1 },
             { "metalbin", 2.5f, 1 }, { "canteenbin", 7.f, 0 }, { "trashbin", 9.f, 0 }, { "plant_office", 14.f, 2 }, { "partition_", 16.f, 2 }, { "furniture_table", 17.f, 2 },
