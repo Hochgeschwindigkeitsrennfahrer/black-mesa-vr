@@ -12,6 +12,7 @@
 #include "vr_mag_reload.h"
 #include "vr_clip_hand_poses.h"
 #include "vr_pulled_mag_fit.h"
+#include "vr_shell_bundle.h"
 #include "vr.h"
 
 #include <chrono>
@@ -57,6 +58,7 @@ namespace PropGrip
             V3 lo, hi;
             bool boxOnly = false;   // only the triangles in lo..hi
             Hold known;             // ok: held so, nothing to fit
+            int shells = 0;         // this many shells are drawn in the item's place (vr_shell_bundle.h)
             Clock::time_point asked;
             float gameMs = 0.f;        // what collecting it cost the game thread
         };
@@ -300,12 +302,29 @@ namespace PropGrip
 
         void Work(const Job& j)
         {
-            const std::string name = j.parts.empty() ? "brush prop" : j.parts[0].model;
+            const std::string name = j.shells ? std::to_string(j.shells) + " shotgun shells" : j.parts.empty() ? "brush prop" : j.parts[0].model;
             const auto t0 = Clock::now();
             Hold hold, guessed;
             float guessMs = 0.f;
             const char* why = nullptr;
-            const std::shared_ptr<const Mesh> mesh = MeshOf(j, j.glove->mirrored);
+            Grab grab = j.grab;
+            if (j.glove->mirrored)
+                grab.prop = Mirrored(grab.prop);
+            std::shared_ptr<const Mesh> mesh;
+            if (j.shells)
+            {
+                const float gun = bmvr::g_ViewmodelScale;
+                ShellBundle::Shape s = ShellBundle::Make(Mul(FingerFit::Hand::Inverse(j.entity), j.parts[0].bones[0]), gun, j.shells);
+                if (j.glove->mirrored)
+                    ShellBundle::Mirror(s);
+                auto made = std::make_shared<Mesh>();
+                made->Build(s.verts, s.tris);
+                mesh = made;
+                grab = ShellBundle::InPalm(j.glove->hand, s, gun);
+                g_MeshMade = nullptr;
+            }
+            else
+                mesh = MeshOf(j, j.glove->mirrored);
             const float loadMs = MsSince(t0);
             const auto t1 = Clock::now();
             if (j.known.ok)
@@ -314,10 +333,7 @@ namespace PropGrip
                 why = "no mesh";
             else
             {
-                Grab g = j.grab;
-                if (j.glove->mirrored)
-                    g.prop = Mirrored(g.prop);
-                const bool ok = Fit(j.glove->hand, *mesh, g, hold, [&](const Hold& guess) {
+                const bool ok = Fit(j.glove->hand, *mesh, grab, hold, [&](const Hold& guess) {
                     std::lock_guard<std::mutex> lock(S.lock);
                     // The hand has something to close to: the rest may wait for the game.
                     if (!S.hurried)
@@ -341,15 +357,12 @@ namespace PropGrip
             if (!why && !hold.mag && Recording() && g_MeshMade)
             {
                 static int s_count = 0;
-                Grab g = j.grab;
-                if (j.glove->mirrored)
-                    g.prop = Mirrored(g.prop);
                 Record rec;
                 rec.Raw("GRIP1", 6);
                 rec.List(std::vector<char>(name.begin(), name.end()));
                 rec.Raw(j.glove->made.data(), j.glove->made.size());
                 rec.Raw(g_MeshMade->data(), g_MeshMade->size());
-                rec.Add(g);
+                rec.Add(grab);
                 rec.Add(hold.cost);
                 rec.Add(hold.tries);
                 rec.Add(guessMs - std::chrono::duration<float, std::milli>(t1 - j.asked).count());
@@ -686,6 +699,14 @@ namespace PropGrip
             if (job->glove->mag.ok && game->m_VR && game->m_VR->IsPulledMagazine(index) && job->parts.size() == 1 && !job->parts[0].bones.empty()
                 && job->parts[0].model.size() > 15 && _stricmp(job->parts[0].model.c_str() + job->parts[0].model.size() - 15, "w_9mmarclip.mdl") == 0)
                 job->known = MagHold(*job->glove, Mul(FingerFit::Hand::Inverse(job->entity), job->parts[0].bones[0]));
+            else if (game->m_VR && game->m_VR->IsPulledMagazine(index) && job->parts.size() == 1 && !job->parts[0].bones.empty()
+                && job->parts[0].model.size() > 13 && _stricmp(job->parts[0].model.c_str() + job->parts[0].model.size() - 13, "w_shotbox.mdl") == 0)
+            {
+                // Shells or the box itself (Blue Shift, a model pack): its first draw tells, a frame or two after it came out.
+                float bone[12];
+                if (!game->m_VR->PulledMagDrawn(index, bone, job->shells) && MsSince(job->asked) < 100.f)
+                    return;
+            }
         }
         std::lock_guard<std::mutex> lock(S.lock);
         Slot& s = Of(left);
