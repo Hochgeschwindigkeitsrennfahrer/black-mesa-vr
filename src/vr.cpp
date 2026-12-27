@@ -14394,6 +14394,11 @@ void VR::GetMenuOverlayMetrics(float& distM, float& widthM, float& yOffM) const
     yOffM = bmvr::g_MenuHeightOffsetMeters;
     if (!(distM > 0.2f && distM < 4.f))
         distM = 1.4f;
+    // The main menu standing in its map: a little closer (user 2026-12-27). In the open room the pause menu's
+    // distance looks further away than it does in the level.
+    constexpr float kMainMenuCloserM = 0.3f;
+    if (m_MenuWorld)
+        distM = (std::max)(0.5f, distM - kMainMenuCloserM);
     if (!(widthM > 0.4f && widthM < 4.f))
         widthM = 1.6f;
     if (!(yOffM >= -0.5f && yOffM <= 0.5f))
