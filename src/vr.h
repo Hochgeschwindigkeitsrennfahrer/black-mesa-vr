@@ -2514,7 +2514,7 @@ public:
     // depth = how far the controller is past the surface. claw: the claw is
     // hooked behind it, this far behind the controller: the prop follows it.
     void PushPropContact(const void* ent, const Vector& contact, Vector into, const Vector& v, float depth,
-        bool inside, vr::ETrackedControllerRole role, const Vector* claw = nullptr);
+        bool inside, vr::ETrackedControllerRole role, const Vector* claw = nullptr, bool byHand = false);
     struct PushProp
     {
         const void* client = nullptr;
@@ -2524,11 +2524,16 @@ public:
         float mass = 0.f;
         bool gunPass = false;
         bool ragdoll = false;   // CRagdollProp (dropped health kits): client traces miss it, TraceRayProps
+        bool twoHands = false;  // takes both hands to carry (IsHeavyProp)
         bool held = false;      // carried: only for the other hand (m_HandTraceHeldProp), pushed in the hand (TouchHeldProp)
         Vector origin{};
         Vector centre{};    // of its collision box (world): where pushes act, so they do not tip it over
         Vector lead{};      // server minus client origin: the prop is this far ahead of where it is drawn and traced
     };
+    // A hand at a prop that takes both hands to carry (vr_heavy_push.h).
+    void PushHeavyByHand(const PushProp& p, const Vector& contact, Vector into, const Vector& v, float depth, bool inside,
+        const Vector& vp, vr::ETrackedControllerRole role);
+    bool TakesBothHands(int index, const void* server, float mass) const;
     // The engine's client trace, plus the ragdoll props near the player (health
     // kits: CItem_HealthKitRagdoll), whose shape only the server's trace tests.
     // Same filter (asked with the client entity) and result (client entity).

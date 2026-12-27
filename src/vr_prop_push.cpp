@@ -25,11 +25,13 @@
 // spinning) and push with the controller behind them. Guns do not lower at
 // props up to kGunPassMassKg (they pointed down at every crate). Nothing
 // heavier than kMaxPushMassKg (or frozen) is pushed.
+// Props that take both hands to carry are heavy to a hand, whatever mass the map gave them (vr_heavy_push.h).
 // Items lying around (vr_pickup.cpp) are props too. Also the nearby-entity
 // scan the pickup highlight uses.
 #include "vr.h"
 #include "vr_npc_touch.h"
 #include "vr_hand_parts.h"
+#include "vr_heavy_push.h"
 #include "game.h"
 #include "sdk.h"
 #include "trace.h"
@@ -49,6 +51,7 @@ namespace
 
     constexpr float kScanRadius = 200.f;     // props this near the player (u)
     constexpr float kPickupScanRadius = 160.f;
+    constexpr float kHandScan = 120.f;       // ... and this near, a hand may touch them (their size included)
     constexpr int kScanFrames = 8;          // every entity is looked at once in this many frames
     constexpr float kScanMargin = 128.f;    // u it can come nearer until then
     constexpr float kNpcScanRadius = 500.f;  // NPC origins (big ones reach far from theirs)
@@ -246,8 +249,26 @@ float VR::PushablePropMass(const void* clientEnt) const
     std::lock_guard<std::mutex> lock(m_PushPropsMutex);
     for (const PushProp& p : m_PushProps)
         if (p.client == clientEnt)
-            return std::max(p.mass, 0.f);
+            return p.twoHands ? std::max(p.mass, HeavyPush::kLeastKg) : std::max(p.mass, 0.f);
     return -1.f;
+}
+
+// IsHeavyProp, asked again once a second (every frame for each prop near).
+bool VR::TakesBothHands(int index, const void* server, float mass) const
+{
+    if (!bmvr::g_HeavyPropsTwoHands)
+        return false;
+    struct Known { const void* server; float mass; DWORD ms; bool both; };
+    static std::unordered_map<int, Known> s_known;   // game thread
+    const DWORD now = GetTickCount();
+    const auto it = s_known.find(index);
+    if (it != s_known.end() && it->second.server == server && it->second.mass == mass && now - it->second.ms < 1000)
+        return it->second.both;
+    PropBox box;
+    PropWeight::What what;
+    const bool both = IsHeavyProp(index, box, what);
+    s_known[index] = { server, mass, now, both };
+    return both;
 }
 
 bool VR::IsGunPassProp(const void* clientEnt) const
@@ -470,6 +491,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
                 p.mass = mass;
                 p.gunPass = mass <= kGunPassMassKg;
                 p.ragdoll = f.ragdoll;
+                p.twoHands = d2 < kHandScan * kHandScan && TakesBothHands(e, server, mass);
                 p.origin = origin;
                 float radius = 0.f;
                 if (!BoxCentre(server, f, p.centre, radius))
@@ -610,7 +632,7 @@ void VR::TraceRayProps(const Ray_t& ray, unsigned int mask, CTraceFilter* filter
 }
 
 void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, const Vector& v, float depth,
-    bool inside, vr::ETrackedControllerRole role, const Vector* claw)
+    bool inside, vr::ETrackedControllerRole role, const Vector* claw, bool byHand)
 {
     if (m_PushDt <= 0.f)
         return;
@@ -639,6 +661,11 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
     Vector vp{}, spin{};
     if (!VrPhys::GetVelocity(p.phys, vp, &spin))
         return;
+    if (byHand && p.twoHands)
+    {
+        PushHeavyByHand(p, contact, into, v, depth, inside, vp, role);
+        return;
+    }
     const Vector rel = v - vp;
     // Inside it and it is moving on its own (just thrown or let go from this
     // hand, falling through it): leave it be (user 2026-12-13: a dropped
@@ -799,6 +826,45 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
         Game::logMsg("Prop push: entity %d %.1f kg, part %.0f u/s into it, depth %.1f%s, prop %.0f u/s: %s, +%.1f u/s",
             p.index, p.mass, approach, depth, inside ? " (part inside it)" : "", vpn, struck ? "strike" : "push",
             j / p.mass);
+    }
+}
+
+void VR::PushHeavyByHand(const PushProp& p, const Vector& contact, Vector into, const Vector& v, float depth, bool inside,
+    const Vector& vp, vr::ETrackedControllerRole role)
+{
+    const int hand = role == vr::TrackedControllerRole_LeftHand ? 0 : 1;
+    const DWORD now = GetTickCount();
+    const bool newContact = now - m_PushLastMs[hand] > kNewContactMs;
+    m_PushLastMs[hand] = now;   // a touch that moves nothing counts: the hand is at it
+    if (inside || VectorNormalize(into) < 0.5f)
+        return;   // it came into the hand: that gives way (StepHandProxy)
+    // Never down on it: at an edge only the part from the side counts, a hand on top does nothing.
+    if (into.z < -kLevel)
+        return;
+    into.z = std::max(into.z, 0.f);
+    const float share = VectorNormalize(into);
+    const float approach = std::min(v.Dot(into), kMaxApproach);
+    bool knock = false;
+    const float gain = HeavyPush::Gain(p.mass, std::max(0.f, depth * share - std::max(0.f, p.lead.Dot(into))),
+        approach > kMinApproach ? approach * share : 0.f, vp.Dot(into), newContact, m_PushDt, knock);
+    if (!(gain > kMinDeltaV))
+        return;
+    Vector at = contact;
+    at.z = p.centre.z + (contact.z - p.centre.z) * kPushLever;
+    if (!VrPhys::ApplyForceOffset(p.phys, into * (gain * p.mass), at))
+        return;
+    m_PushedThisFrame.push_back(p.index);
+    m_PushMarks.push_back({ contact, into, false });
+    if (knock)
+        Buzz(bmvr::haptics::Ev::PropPush, role, std::clamp(0.12f + approach / 250.f, 0.12f, 0.7f) / 0.7f);
+    static DWORD s_logMs;
+    static int s_logs;
+    if (s_logs < 60 && now - s_logMs > 1500)
+    {
+        ++s_logs;
+        s_logMs = now;
+        Game::logMsg("Prop push: entity %d takes both hands (%.1f kg in the map), hand %.0f u/s into it, depth %.1f, prop %.0f u/s: %s, +%.1f u/s",
+            p.index, p.mass, approach, depth, vp.Dot(into), knock ? "strike" : "push", gain);
     }
 }
 
@@ -1146,7 +1212,7 @@ void VR::PushPropsWithHandProxy(int key, const Vector& proxy, const Vector& targ
         // No surface found: the prop came into the hand (rolled, fell, was
         // knocked): move it off along the hand's motion, or away from the hand.
         const bool inside = VectorNormalize(t.into) < 0.01f;
-        PushPropContact(t.ent, t.at * inv, inside ? Vector{} : t.into, t.v * inv, t.depth, inside, role);
+        PushPropContact(t.ent, t.at * inv, inside ? Vector{} : t.into, t.v * inv, t.depth, inside, role, nullptr, true);
     }
 }
 
