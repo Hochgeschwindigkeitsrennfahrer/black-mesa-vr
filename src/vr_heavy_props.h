@@ -18,17 +18,18 @@ namespace HeavyProps
     constexpr float kPointReach = 60.f;      // a second prop, pointed at with the trigger
     // (Lit from afar: kCarryReach 48 for props and the reach row for items, vr_pickup.cpp, from the middle of the thing.)
 
-    // The prop the game carries for the player now (any thread).
+    // What a hand holds now (any thread).
     struct Carried
     {
         int index = 0;       // 0 = none
-        bool left = false;   // the hand it is in (the first one of two)
+        bool left = false;   // the hand it is in
         PropWeight::What weight;
         M34 hold;            // prop -> hand frame, now
         V3 centre, size;     // its box, in its own frame
     };
-    Carried CarriedNow();
-    Carried SecondNow();     // the one in the other hand, moved by the mod (vr_second_prop.cpp)
+    Carried HeldIn(int h);   // 0 left, 1 right
+    Carried CarriedNow();    // the one taken first
+    Carried SecondNow();     // the one in the other hand
     float Gap(const V3& p, const VR::PropBox& b);   // from its box, 0 = in it
     // What the other hand or its weapon does to the prop (vr_held_touch.cpp), a blow once. VR::m_ControllerMutex held.
     PropWeight::Touch TakeTouch();

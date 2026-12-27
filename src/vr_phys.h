@@ -8,6 +8,7 @@
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include "vector.h"
+#include <cstring>
 #include <windows.h>
 
 namespace VrPhys
@@ -122,6 +123,37 @@ namespace VrPhys
         BMVR_TRY { m = reinterpret_cast<Fn>(fn)(phys); }
         __except (EXCEPTION_EXECUTE_HANDLER) { m = -1.f; }
         return m;
+    }
+
+    // The game's "in the player's hands" (FVPHYSICS_PLAYER_HELD): some 35 places in the server ask for it, and scripts take a
+    // prop out of the hands only with it. The two slots are checked by their code (a read and a write of the
+    // same word), no address needed.
+    inline bool SetPlayerHeld(void* phys, bool held, bool* was = nullptr)
+    {
+        constexpr int kSetFlagsVt = 0x48, kGetFlagsVt = 0x4C;
+        constexpr unsigned short kPlayerHeld = 4;
+        bool ok = false;
+        BMVR_TRY
+        {
+            auto* get = phys ? static_cast<const unsigned char*>(ServerDataMap::Vfn(phys, kGetFlagsVt)) : nullptr;
+            auto* set = phys ? static_cast<const unsigned char*>(ServerDataMap::Vfn(phys, kSetFlagsVt)) : nullptr;
+            static const unsigned char kSet[] = { 0x55, 0x8B, 0xEC, 0x66, 0x8B, 0x45, 0x08, 0x66, 0x89, 0x41 };
+            if (get && set && get[0] == 0x66 && get[1] == 0x8B && get[2] == 0x41 && get[4] == 0xC3
+                && std::memcmp(set, kSet, sizeof kSet) == 0 && set[sizeof kSet] == get[3])
+            {
+                using Get = unsigned short(__thiscall*)(void*);
+                using Set = void(__thiscall*)(void*, unsigned short);
+                const unsigned short now = reinterpret_cast<Get>(const_cast<unsigned char*>(get))(phys);
+                if (was)
+                    *was = (now & kPlayerHeld) != 0;
+                const unsigned short want = static_cast<unsigned short>(held ? now | kPlayerHeld : now & ~kPlayerHeld);
+                if (want != now)
+                    reinterpret_cast<Set>(const_cast<unsigned char*>(set))(phys, want);
+                ok = true;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
     }
 
     // impulse in kg u/s at a world point (spins the prop about its mass centre).

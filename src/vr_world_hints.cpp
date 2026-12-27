@@ -676,7 +676,7 @@ bool VR::StartWorldHint(UsageHint id, const char* text, const char* detail, bool
         h.maxSec = 5.f;
         break;
     case UsageHint::StashAmmo: case UsageHint::StashHealth:
-        h.f.target[0] = { true, SecondPropHand() == 1 ? 1 : 0, -1 };
+        h.f.target[0] = { true, HeldItemHand() == 1 ? 1 : 0, -1 };
         h.maxSec = 6.f;
         break;
     case UsageHint::PullMagazine:
@@ -718,7 +718,7 @@ bool VR::UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const
     }
     case UsageHint::MountedFire: return !m_OnGun || (fire && age > 1.f);
     case UsageHint::BothHands: return HeavyPropInHand(true) && HeavyPropInHand(false);
-    case UsageHint::StashAmmo: case UsageHint::StashHealth: return SecondPropHand() < 0;
+    case UsageHint::StashAmmo: case UsageHint::StashHealth: return HeldItemHand() < 0;
     case UsageHint::PullMagazine:
     {
         bool left = false;

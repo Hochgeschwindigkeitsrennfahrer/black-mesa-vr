@@ -1593,14 +1593,15 @@ public:
     } m_ButtonStop[2];
     // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
     std::atomic<int> m_ChargerPalm[2]{};
-    // Physical carry (PhysicalCarry, vr_carry.cpp): the Use-carried prop held
-    // in the hand. Target: from Hooks::dGrabSetTarget (server), true = use
-    // pos/ang. Server tick (CreateMove): release, collision group back,
-    // release-speed log. Draw pose: the held prop at the hand now (per eye).
-    bool PhysicalCarryTarget(void* grabController, Vector& pos, QAngle& ang);
-    void PhysicalCarryServerTick(void* player);
-    // scale: the drawn model scale to set (flare rows), 0 = leave it.
-    bool PhysicalCarryDrawPose(int& index, Vector& origin, QAngle& angles) const;
+    // What the hands hold (vr_carry.cpp): one hold per hand, `which` 0 left, 1 right, 2 a lying gun held to pull its magazine.
+    bool CarryTake(bool left, int index, bool tell, bool gun = false);
+    bool CarryFromGame(void* serverProp);       // the game's pickup begins: the mod takes it (vr_carry_weapon.cpp)
+    void CarryNewLevel();                       // a save keeps "in the player's hands" on a prop nobody holds now
+    void CarryTick(void* player, int which);
+    float HeldPropMass(void* phys) const;       // kg, 0 = not in a hand
+    void CarryLetGo(void* player, int which, const Vector* speed, const char* why);
+    void PhysicalCarryServerTick(void* player); // CreateMove: all of them, groups back, thrown crates, the player's watch
+    bool CarryDrawPoseOf(int which, int& index, Vector& origin, QAngle& angles) const;   // at the hand now (per eye)
     // The prop the mod's physical carry holds (client entity, nullptr when
     // none): hand and gun collision traces skip it (the carrying hand was
     // pushed out of its own prop, the other hand bumped into it).
@@ -1613,7 +1614,7 @@ public:
     // the palm, floating and jittering): LetGoPropIndex (0 = none, age since
     // the let-go), cleared by RefreshNearbyEntities once both hands are clear.
     bool IsCarriedPart(IHandleEntity* ent) const;
-    int LetGoPropIndex(int which, double& ageSec) const;   // which: 1 = the second prop's, 2 = the lying gun's (HeldGun)
+    int LetGoPropIndex(int which, double& ageSec) const;   // which: as CarryTick
     void ClearLetGoProp(int index);
     // Invisible pivot / Use box of a lever the hands own (vr_valves.cpp): no wall for hands and guns.
     bool IsLeverBox(const void* clientEnt) const;
@@ -1623,56 +1624,41 @@ public:
     // Use box of a small push button the finger presses (vr_valves.cpp): no wall
     // for hands and guns; nearly all are invisible brushes over the drawn panel.
     bool IsButtonBox(const void* clientEnt) const;
-    // The grip holding a physical carry opened (UpdateUseGrab): snapshots the
-    // hand velocity for the throw. True = a carried prop is in that hand (drop now).
-    bool PhysicalCarryNoteGripOpen();
-    // Hand-over (user 2026-12-14): the free hand's Use press within
-    // kHandOverReach of the carried prop takes it over (UpdateUseGrab).
+    // The free hand within kHandOverReach of what the other one holds takes it over with a press (user 2026-12-14).
     bool PhysicalCarryHandNear(bool left) const;
-    void PhysicalCarryHandOver(bool left);
-    // Both hands had it and the carrying one let go: it is in this one now, held as that hand already does.
-    void PhysicalCarryStaysIn(bool left, const FingerFit::M34& grab, const PropGrip::Eased& fit);
+    void PhysicalCarryHandOver(bool left, const FingerFit::M34* as = nullptr, const PropGrip::Eased* fit = nullptr);
     // ent is the carried prop or parented to it (free-hand Use skips it: a
     // Use on the plug's model started a second pickup of the plug).
     bool CarryOwnsServerEntity(void* ent) const;
-    // A prop in each hand (row "A prop in each hand", vr_second_prop.cpp): the game carries one, the mod the other.
-    // Input, before UpdateHeavyProps: the second hand's presses, taken out.
-    void UpdateSecondProp(bool& leftUse, bool& rightUse);
-    bool HandMayTakeSecond(int h) const;        // the other hand carries one, this one is free
-    int SecondPropHand() const;                 // 0 left, 1 right, -1 none
+    // The hands' input for what they hold (vr_second_prop.cpp), before UpdateHeavyProps: spent presses taken out.
+    void UpdateHeldProps(bool& leftUse, bool& rightUse);
+    void UpdateHeldProp(int h, bool pressed);
+    void HeldFromGame(int h, int index);        // CarryFromGame took it
+    void HeldSlotMoved(int to);                 // PhysicalCarryHandOver
+    void ThrowHeldAhead();                      // alt-fire
+    int HeldItemHand() const;                   // with an item on its way to its place on the body: 0 left, 1 right, -1 none
+    bool HandMayTakeSecond(int h) const;        // the other hand holds one, this one is free
     const void* SecondPropClientEntity() const;
-    bool SecondPropHandVelocity(Vector& out) const;
-    void NoteSecondPropHand(const Vector& trackingPos, int64_t poseTimeNs);   // m_ControllerMutex held
-    bool SecondCarryTake(bool left, int index, bool gun = false);   // gun: its own slot (HeldGun)
-    void SecondCarryServerTick(void* player);
-    void SecondCarryTick(void* player, bool gun);
+    bool HandVelocity(int h, Vector& out) const;   // world u/s, the last 66 ms; false = no steady poses
+    void NoteHandPose(int h, const Vector& trackingPos, int64_t poseTimeNs);   // m_ControllerMutex held
     int HeldGun(bool& left) const;   // a lying gun held to pull its magazine: its entity, 0 = none
-    void SecondCarryLetGo(void* player, const Vector* speed, const char* why, bool gun = false);
-    bool CarryDrawPoseOf(int which /* 0 the game's, 1 the second, 2 the gun */, int& index, Vector& origin, QAngle& angles) const;
     // A health kit (a ragdoll) in the hand: what takes its bones to the hand's pose.
-    bool HeldIsKit(int which /* as CarryDrawPoseOf */, int entityIndex) const;
+    bool HeldIsKit(int which, int entityIndex) const;
     bool HeldKitMove(int entityIndex, const void* boneToWorld, float out[12]) const;
-    int m_SecondPassOn = -1;                    // its hand presses the game's Use this frame: the game takes the prop over
-    // Something held (server m_hUseEntity): runs the server's PlayerUse
-    // once with IN_USE only in m_afButtonPressed, so the held prop drops
-    // without the usercmd carrying a fresh IN_USE (LadderMove would mount a
-    // ladder in reach and swallow the press). False = nothing held / failed.
-    bool CarryServerUseDrop(void* serverPlayer, void(__thiscall* playerUse)(void*), const char* why);
     // Heavy and big props want both hands, and what is carried has a weight (vr_heavy_props.cpp, vr_prop_weight.h).
     // Input, before the game's Use: the hands on a heavy prop, their presses taken out (true = the game's Use grab is this
     // prop's: no UpdateUseGrab).
     bool UpdateHeavyProps(bool& leftUse, bool& rightUse);
-    // CreateMove, before PhysicalCarryServerTick: the game's pickup and drop, one hand's pull.
-    // The carried prop let go by the server itself (a Use press to drop it did not get through); false = nothing carried.
-    bool AskServerDrop();
-    void HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*));
+    // CreateMove, before PhysicalCarryServerTick: the Use that lifts it, one hand's pull.
+    void HeavyPropServerTick(void* player);
+    bool HeavyPropMayBeCarried(int index, int& h);
     void HeavyPropFrameStart();                 // where a gripped prop is drawn this frame
     int HeavyPropGripped() const;               // entity a hand grips (0 = none), lifted or not
-    // What each hand has now ([0] left). Game: the game's own carry; Mod: the mod's, a second prop or an item; Gun: a lying
-    // gun held to unload it; Grip: a side of a prop for both hands, or the second hand on the game's.
+    // What each hand has now ([0] left). Held: vr_carry.cpp; Gun: a lying gun held to unload it; Grip: a side of a prop for
+    // both hands, or the second hand on what the other one holds.
     struct InHands
     {
-        enum class By { Nothing, Game, Mod, Gun, Grip };
+        enum class By { Nothing, Held, Gun, Grip };
         int index[2] = {};
         By by[2] = {};
         bool Full(int h) const { return by[h] != By::Nothing; }
@@ -1717,16 +1703,13 @@ public:
     // The gun hand's aim is the command's while the other hand carries: nothing of the carry goes by those angles.
     bool CarryLeavesAimToGun() const;
     std::atomic<bool> m_OffGripSpent{ false };   // the off hand's grip closed round a prop: no grip on the gun until let go
-    // Physical carry throws use the grenade estimator (TryGetThrowVelocity)
+    // A flare's throw uses the grenade estimator (TryGetThrowVelocity)
     // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
     // Release at the grip open, End after the throw.
     static float ThrowSpeedScale();
     void CarryThrowBegin(bool left);
     void CarryThrowRelease();
     void CarryThrowEnd();
-    // The carrying hand's own speed now (world u/s, last 66 ms of controller poses): not the player's walking or
-    // turning, not scaled like a throw. False = no steady poses.
-    bool CarryHandVelocity(Vector& out);
     std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
     bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
     // Any other prop carried in that hand (the glove closes round it, vr_prop_grip_game.h).
@@ -1914,9 +1897,6 @@ public:
     // Ticks the hand on a health/HEV charger while it actually charges (CreateMove).
     void UpdateChargerHaptics();
     // Alt-fire while carrying a prop: the game's throw (fire press) is due.
-    bool CarryThrowActive() const { return GetTickCount64() < m_CarryThrowUntilMs.load(std::memory_order_acquire); }
-    static constexpr uint64_t kCarryThrowPulseMs = 60;
-    std::atomic<uint64_t> m_CarryThrowUntilMs{0};
     void UpdateMountedGun();
     bool HandAtMountedGun(int hand);
     void MountedGunFrame();   // each frame, before the hands: the near gun's handles as it is drawn
@@ -2649,9 +2629,6 @@ public:
     enum class StashPlace { None, Pouch, Chest };
     StashPlace ItemStashPlace(int index) const;               // None = taken at once as before
     bool HandAtStashPlace(int h, StashPlace place, bool well = false) const;   // h: 0 left, 1 right; well: 4 cm inside
-    bool ItemByGameCarry(int index) const;                    // the other hand has one: this one goes into the game's carry
-    bool ItemWaitsForHand(int index) const;                   // ... which cannot take it now
-    void UpdateCarriedItem(const bool (&pressed)[2]);         // m_ControllerMutex held
     void StashPlaceHaptic(int h, int index);
     bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
@@ -2702,10 +2679,8 @@ public:
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;
     int m_StashPut[2]{};                                      // let go at its place: per hand
-    void* m_StashHeld[2]{};                                   // the entity and the item it stands for
-    double m_StashHeldT = 0.0;
-    void* m_StashCarried[2]{};                                // the same for the game's own carry
-    double m_StashCarriedT = 0.0;
+    void* m_StashHeld[2][2]{};                                // by hand: the entity and the item it stands for
+    double m_StashHeldT[2]{};
     void* m_StashGun = nullptr;                               // the gun in the hand, or just let go
     double m_StashGunT = 0.0;
     struct EmptiedGun { std::atomic<int> index{ 0 }; void* server = nullptr; } m_EmptiedGuns[16];

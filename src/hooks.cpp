@@ -2,6 +2,7 @@
 #include "vr_mag_palm.h"
 #include "vr_pulled_mag_fit.h"
 #include "vr_carry_weapon.h"
+#include "vr_pickup_signal.h"
 #include "vr_glock_slide_grips.h"
 #include "vr_crowbar_hand_pose.h"
 #include "vr_357_loader_rounds.h"
@@ -1347,7 +1348,7 @@ namespace
         // flare fire trailed the hand by a frame). Only while carrying.
         bool gunLeft = false;
         if (Hooks::m_VR && Hooks::m_VR->m_IsVREnabled && Hooks::m_VR->IsGameplayEligible()
-            && (Hooks::m_VR->CarriedPropClientEntity() || Hooks::m_VR->SecondPropHand() >= 0 || Hooks::m_VR->HeldGun(gunLeft)))
+            && (Hooks::m_VR->CarriedPropClientEntity() || Hooks::m_VR->HeldGun(gunLeft)))
         {
             static bool s_logged = false;
             if (!s_logged)
@@ -15053,7 +15054,7 @@ namespace
     bool g_CarrySetupPlayerAbsValid = false;
 
     // Physical carry: the held prop drawn at the hand's latest pose
-    // (VR::PhysicalCarryDrawPose), not the last server tick's. frameStart:
+    // (VR::CarryDrawPoseOf), not the last server tick's. frameStart:
     // called before the frame's bone setup (ParticleMgrSimulateHook), which
     // is what the model is drawn with; the per-eye calls move only its origin.
     // C_BaseAnimating bone cache fields (offsets.h), checked once against
@@ -18722,9 +18723,8 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
         TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
         MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun());
-        m_VR->HeavyPropServerTick(serverPlayer, hkPlayerUse.fOriginal);
+        m_VR->HeavyPropServerTick(serverPlayer);
         m_VR->PhysicalCarryServerTick(serverPlayer);
-        m_VR->SecondCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);
         // An item taken by pointing (vr_pickup.cpp): its own touch, on the player.
@@ -19274,11 +19274,6 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             }
         }
     }
-    // Alt-fire while carrying a prop (VR input): the pickup controller's
-    // throw is a fire press; IN_ATTACK2 would drop it instead.
-    // With the weapon left out behind the empty hands it would fire that too: vr_carry_weapon.cpp gives it to the prop.
-    if (m_VR && m_VR->CarryThrowActive())
-        cmd->buttons = (cmd->buttons & ~IN_ATTACK2) | (CarryWeapon::On() ? 0 : IN_ATTACK);
     // Hands-only physical ladders: a Use press near a ladder (left trigger,
     // or the empty right hand) made HL2's LadderMove mount it and pull the
     // player on (user 2026-11-20). Not on a ladder and not during a hand
@@ -19299,19 +19294,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         s_ladderUseLogged = true;
         cmd->buttons &= ~IN_USE;
     }
-    // Holding something (a carried prop) near a ladder, hands-only ladders:
-    // a fresh IN_USE in the usercmd makes LadderMove mount the ladder in
-    // reach (sv_ladder_useonly: any facing counts) and swallow the press,
-    // so the prop stayed in hand and the player was on the ladder, where
-    // the stick climbed (user 2026-12-08). The press goes to the server's
-    // PlayerUse directly (VR::CarryServerUseDrop) and IN_USE stays out of
-    // the usercmd until it is let go (the next tick would be a fresh press).
-    static bool s_prevCmdUse = false;
-    static bool s_carryUseSwallow = false;
-    if (!(cmd->buttons & IN_USE))
-        s_carryUseSwallow = false;
-    if (s_carryUseSwallow)
-        cmd->buttons &= ~IN_USE;
+    // Near a ladder, hands-only ladders: a fresh IN_USE in the usercmd makes LadderMove mount the ladder in reach
+    // (sv_ladder_useonly: any facing counts), where the stick climbed (user 2026-12-08). A press for something the hand holds
+    // never gets here (vr_second_prop.cpp).
     if (m_VR && m_Game && (cmd->buttons & IN_USE) && bmvr::LaddersByHand() && !bmvr::LaddersByStick()
         && !onLadderNow && !m_VR->m_LadderMountActive.load(std::memory_order_relaxed)
         && m_Game->m_EngineTrace && m_VR->m_SetupOrigin.LengthSqr() > 1.f)
@@ -19332,19 +19317,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const float zHi = (std::max)(bottoms[i].z, tops[i].z) + 72.f;
             nearLadder = dx * dx + dy * dy < 120.f * 120.f && origin.z > zLo && origin.z < zHi;
         }
-        void* serverPlayer = nearLadder && !s_prevCmdUse && m_Game->m_EngineClient
-            ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
-        // Use held on from an earlier tick while carrying: not a fresh
-        // press, so no mount; stripping it would make the next tick one.
-        const bool carryHeldUse = nearLadder && s_prevCmdUse
-            && (m_VR->CarriedPropClientEntity() != nullptr || m_VR->GrabControllerRecentlyActive());
-        if (serverPlayer && hkPlayerUse.fOriginal && m_VR->CarryServerUseDrop(serverPlayer, hkPlayerUse.fOriginal, "near a ladder"))
-        {
-            cmd->buttons &= ~IN_USE;
-            s_carryUseSwallow = true;
-            s_ladderUseLogged = true;
-        }
-        else if (nearLadder && !carryHeldUse)
+        if (nearLadder)
         {
             Vector dir{};
             QAngle::AngleVectors(cmd->viewangles, &dir, nullptr, nullptr);
@@ -19400,7 +19373,6 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         }
     }
     applyLadderButtons();
-    s_prevCmdUse = (cmd->buttons & IN_USE) != 0;
     if (m_VR->m_ProcessInputEnabled)
         ApplyStopBrake(m_Game, m_VR, cmd);
 
@@ -24144,6 +24116,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         &dBmPlayerUse, "server BM PlayerUse", IfMoved::Skip,
         "pointed carry and free-hand Use off");
     CarryWeapon::Install(server);
+    PickupSignal::Install(server);
     // Physical valves / levers without the Use button (ValvesBy / LeversBy 0):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).
     if (server && !hkButtonObjectCaps.pTarget)
@@ -24420,7 +24393,7 @@ int __fastcall Hooks::dBrushDoorObjectCaps(void* ecx, void* edx)
     return VR::ButtonObjectCaps(ecx, VR::DoorObjectCaps(ecx, caps));   // a scanner built as a sliding door (IsDoorScanner)
 }
 
-// Base CBasePlayer::PlayerUse (what CarryServerUseDrop calls directly) and
+// Base CBasePlayer::PlayerUse (the mod's own calls go there directly) and
 // the CBlackMesaPlayer override the game runs (offsets.h): the same wrapper.
 void __fastcall Hooks::dPlayerUse(void* ecx, void* edx)
 {
@@ -24546,15 +24519,7 @@ void __fastcall Hooks::dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle*
         p = *pos;
     if (ang)
         a = *ang;
-    Vector carryPos{};
-    QAngle carryAng{};
-    if (m_VR && pos && ang && m_VR->PhysicalCarryTarget(ecx, carryPos, carryAng))
-    {
-        // Physical carry: the prop's grab pose on the hand (vr_carry.cpp).
-        p = carryPos;
-        a = carryAng;
-    }
-    else if (m_VR && m_VR->UseGrabActive())
+    if (m_VR && m_VR->UseGrabActive())
     {
         // The game's carry radius (prop extent along the view + player hull),
         // read from UpdateObject's frame: the VR hold point keeps the same

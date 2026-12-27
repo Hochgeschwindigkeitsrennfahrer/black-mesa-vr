@@ -14,6 +14,7 @@
 // HandMoveThink / GetGrabDirection, server buttons.cpp); BM's class is not
 // changed, so its fields are read by name from its datamap.
 #include "vr.h"
+#include "vr_heavy_props.h"
 #include "game.h"
 #include "sdk.h"
 #include "trace.h"
@@ -6094,7 +6095,7 @@ void VR::PhysicalValveStep()
         Vector gunLocal{};
         // A mounted gun takes a hand with a weapon out too (the game puts the
         // weapon away for it), but not one supporting it or a carried prop.
-        const bool gunFree = m_OnGun || ((h == gunHand || !blocked || !m_TwoHandActive) && !GrabControllerRecentlyActive());
+        const bool gunFree = m_OnGun || ((h == gunHand || !blocked || !m_TwoHandActive) && !HeavyProps::HeldIn(0).index && !HeavyProps::HeldIn(1).index);
         if (!pin.valid && valid[h] && !ladder && !HandHoldsProp(h == 0))
         {
             // The first in reach, but of doors the nearest handle: two locker latches sit 5 u apart (bm_c2a2b).
