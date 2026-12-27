@@ -15224,50 +15224,48 @@ namespace
         const float origin3[3] = { o.x, o.y, o.z };
         const float angles3[3] = { a.x, a.y, a.z };
         CallSetAbsOriginAngles(ent, origin3, angles3);
-        if (which)
-        {
-            if (!frameStart)
-                InvalidateBoneCache(ent);
-            return;
-        }
         // Frame-start pose vs this frame's eye pose (log, per 2 s): how far
         // the bones built at frame start were off the drawn gloves.
-        static Vector s_startO{};
-        static bool s_haveStart = false;
-        static int s_frames = 0;
-        static float s_sum = 0.f, s_max = 0.f;
-        static ULONGLONG s_logMs = 0;
+        struct Drawn
+        {
+            Vector start{};
+            bool haveStart = false;
+            int frames = 0;
+            float sum = 0.f, max = 0.f;
+            ULONGLONG logMs = 0;
+        };
+        static Drawn s_drawn[3];
         static int s_lines = 0;
+        Drawn& d = s_drawn[which];
         if (frameStart)
         {
-            s_startO = o;
-            s_haveStart = true;
-            RethinkCarriedFlare(ent);
+            d.start = o;
+            d.haveStart = true;
+            RethinkCarriedFlare(ent);   // in either hand
             return;
         }
         InvalidateBoneCache(ent);
-        if (s_haveStart)
+        if (d.haveStart)
         {
-            s_haveStart = false;
-            const float d = (o - s_startO).Length();
-            ++s_frames;
-            s_sum += d;
-            s_max = std::max(s_max, d);
+            d.haveStart = false;
+            const float off = (o - d.start).Length();
+            ++d.frames;
+            d.sum += off;
+            d.max = std::max(d.max, off);
         }
         const ULONGLONG nowMs = GetTickCount64();
-        if (!s_logMs)
-            s_logMs = nowMs;
-        if (nowMs - s_logMs >= 2000)
+        if (!d.logMs)
+            d.logMs = nowMs;
+        if (nowMs - d.logMs >= 2000)
         {
-            if (s_frames && s_lines < 60)
+            if (d.frames && s_lines < 60)
             {
                 ++s_lines;
                 Game::logMsg("Physical carry: draw, entity %d: frame-start pose vs eye pose avg %.2f max %.2f u over %d frames (bones %s)",
-                    index, s_sum / s_frames, s_max, s_frames, BoneCacheFieldsOk() ? "rebuilt at the eye pose" : "frame-start pose");
+                    index, d.sum / d.frames, d.max, d.frames, BoneCacheFieldsOk() ? "rebuilt at the eye pose" : "frame-start pose");
             }
-            s_logMs = nowMs;
-            s_frames = 0;
-            s_sum = s_max = 0.f;
+            d = Drawn{};
+            d.logMs = nowMs;
         }
     }
 

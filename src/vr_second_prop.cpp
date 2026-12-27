@@ -150,6 +150,8 @@ void VR::HeldFromGame(int h, int index)
     S.slot[h] = Hands::Slot{};
     S.slot[h].item = bmvr::StashOn() && ItemStashPlace(index) != StashPlace::None;
     ClearUseGrab();   // the press was for this
+    if (HeavyPropGripped() != index)   // both hands: vr_heavy_props.cpp
+        Buzz(bmvr::haptics::Ev::Pickup, Role(h));
 }
 
 // The giving hand's press does nothing more.
