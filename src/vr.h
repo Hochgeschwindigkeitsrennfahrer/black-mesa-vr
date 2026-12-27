@@ -1669,7 +1669,7 @@ public:
     bool HeavyPropInHand(bool physLeft) const;
     // Gripped by the other hand only, not lifted: for this one and its weapon a prop like those lying around.
     bool HeavyPropSolidFor(bool physLeft) const;
-    bool HeavyPropPose(int index, Vector& origin, QAngle& angles) const;   // lifted by both hands: where it is
+    bool HeavyPropPose(int index, Vector& origin, QAngle& angles, bool drawn) const;   // lifted by both hands: where it is
     // Once per controller pose update (m_ControllerMutex held): the weight's play.
     void StepPropWeight();
     // The two props held, one in each hand, stop at each other (vr_held_touch.cpp). True: body.to of both was changed.

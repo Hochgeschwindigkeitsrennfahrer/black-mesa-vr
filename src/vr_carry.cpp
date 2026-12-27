@@ -158,6 +158,56 @@ namespace
         }
     };
 
+    // Something is in the way of a held prop (a railing): it is pressed against it softly instead of driven into it at
+    // full speed every tick, which made it bounce (user 2026-12-27, a barrel in both hands). Along it, it still moves freely.
+    struct InTheWay
+    {
+        static constexpr float kPress = 15.f, kFull = 300.f;   // u/s into it
+        Vector dir{};          // into what blocks it
+        float press = kFull;   // how fast it may go that way now
+        int behind = 0;        // ticks in a row it did not get where it was sent
+        Vector sent{}, was{};
+        bool have = false;
+        bool Blocked() const { return press < kFull; }
+        void Moved(const Vector& o, float dt)
+        {
+            if (have && dt > 0.f && dt < 0.1f)
+            {
+                const Vector went = o - was;
+                const float t = (std::min)(dt, 1.f / 60.f);   // it moves by the tick, dt is the clock's
+                if (Blocked())
+                {
+                    const float wanted = sent.Dot(dir) * t;
+                    if (wanted < 0.05f * t || went.Dot(dir) > 0.5f * wanted)
+                        press = (std::min)(press * 2.f, kFull);   // free again, or turned away from it
+                    else
+                        press = kPress;
+                }
+                else if (const float s = sent.Length(); s > 40.f)
+                {
+                    behind = went.Dot(sent) < 0.4f * s * s * t ? behind + 1 : 0;
+                    if (behind >= 2)
+                    {
+                        const Vector miss = sent * t - went;
+                        dir = miss * (1.f / (std::max)(miss.Length(), 0.001f));
+                        press = kPress;
+                        behind = 0;
+                    }
+                }
+                else
+                    behind = 0;
+            }
+            was = o;
+            have = true;
+        }
+        void Limit(Vector& v)
+        {
+            if (const float into = v.Dot(dir); Blocked() && into > press)
+                v = v - dir * (into - press);
+            sent = v;
+        }
+    };
+
     // Server fields, resolved once per datamap.
     struct PlayerFields
     {
@@ -330,6 +380,8 @@ namespace
         Mat3 localRot{};
         PropGrip::Eased fit;
         Reach reach;
+        InTheWay way;
+        PropGrip::M34 at;    // where the server has it
         Vector target{};
         bool kit = false;   // a health kit (KitPose)
         float err = 0.f;
@@ -990,6 +1042,8 @@ namespace
         Mat3 localRot{};
         PropGrip::Eased fit;
         Reach reach;
+        bool blocked = false;
+        PropGrip::M34 at;
         PropWeight::What weight;
         PropGrip::V3 boxCentre, boxSize;
         bool kit = false;
@@ -1017,6 +1071,8 @@ namespace
         sh.localRot = hold.localRot;
         sh.fit = hold.fit;
         sh.reach = hold.reach;
+        sh.blocked = hold.t0 > 0.0 && hold.tickT > 0.0 && (hold.way.Blocked() || hold.err > kDrawMaxErr);
+        sh.at = hold.at;
         sh.weight = hold.weight;
         sh.boxCentre = hold.boxCentre;
         sh.boxSize = hold.boxSize;
@@ -1057,6 +1113,13 @@ namespace HeavyProps
         HeldPose(sh.fit, NowSec(), pos, rot);
         c.hold = GripPose(pos, rot);
         return c;
+    }
+    bool HeldBlocked(int h, M34& at)
+    {
+        Shared& sh = g_Shared[h ? 1 : 0];
+        std::lock_guard<std::mutex> lock(sh.lock);
+        at = sh.at;
+        return sh.active && sh.blocked;
     }
     Carried HeldIn(int h) { return NowOf(g_Shared[h ? 1 : 0]); }
     // The one taken first and the other one.
@@ -1233,17 +1296,22 @@ bool VR::CarryDrawPoseOf(int which, int& index, Vector& origin, QAngle& angles) 
     Reach reach;
     {
         std::lock_guard<std::mutex> lock(sh.lock);
-        if (!sh.active || (sh.err > kDrawMaxErr && !sh.reach.ServerOnItsWay(now)))
+        if (!sh.active)
+            return false;
+        index = sh.index;
+    }
+    if (which < 2 && HeavyPropPose(index, origin, angles, true))   // in both hands: it knows what is in the way
+        return true;
+    {
+        std::lock_guard<std::mutex> lock(sh.lock);
+        if (!sh.active || sh.index != index || (sh.err > kDrawMaxErr && !sh.reach.ServerOnItsWay(now)))
             return false;
         reach = sh.reach;
-        index = sh.index;
         left = sh.left;
         localPos = sh.localPos;
         localRot = sh.localRot;
         fit = sh.fit;
     }
-    if (which < 2 && HeavyPropPose(index, origin, angles))
-        return true;
     HeldPose(fit, now, localPos, localRot);
     Vector hand{};
     QAngle handAng{};
@@ -1375,6 +1443,7 @@ void VR::PhysicalCarryHandOver(bool left, const FingerFit::M34* as, const PropGr
     c.left = left;
     c.target = Vector(0.f, 0.f, 0.f);
     c.reach = Reach{};
+    c.way = InTheWay{};
     float pulled = 0.f;
     if (as && fit)
     {
@@ -1656,13 +1725,22 @@ void VR::CarryTick(void* player, int which)
     const Mat3 handRot = FromAngles(ha), cur = FromAngles(a);
     pos = hand + Apply(handRot, pos);
     rot = Mul(handRot, rot);
-    if (Vector p{}; which < 2 && HeavyPropPose(T.index, p, ha))   // in both hands
+    const float mostBehind = HeavyPropGripped() == T.index ? 30.f : 45.f;   // both gloves are drawn on it: sooner too far
+    if (Vector p{}; which < 2 && HeavyPropPose(T.index, p, ha, false))   // in both hands
     {
         pos = p;
         rot = FromAngles(ha);
     }
+    const bool wasBlocked = T.way.Blocked();
+    T.way.Moved(o, dt);
+    if (T.way.Blocked() != wasBlocked)
+    {
+        static int s_logs;
+        if (s_logs++ < 60)
+            Game::logMsg("Physical carry: entity %d %s, %.1f u behind the hand", T.index, wasBlocked ? "free again" : "against something", T.err);
+    }
     // The hand's own speed, and what is left of the way within a few ticks.
-    constexpr float kTau = 0.035f, kMost = 700.f, kMostCatchUp = 300.f, kMostTurn = 1200.f, kBlockedU = 45.f;
+    constexpr float kTau = 0.035f, kMost = 700.f, kMostCatchUp = 300.f, kMostTurn = 1200.f;
     constexpr double kBlockedSec = 0.5;
     Vector v = (pos - o) * (1.f / kTau);
     if (const float s = v.Length(); s > kMostCatchUp)
@@ -1675,13 +1753,16 @@ void VR::CarryTick(void* player, int which)
     }
     if (const float s = v.Length(); s > kMost)
         v = v * (kMost / s);
+    T.way.Limit(v);
     const PropWeight::V3 turn = PropWeight::TurnBetween(GripPose(o, cur), GripPose(o, rot));
     Vector w = ApplyT(body, Vector(turn.x, turn.y, turn.z)) * RAD2DEG(1.f / kTau);
-    if (const float s = w.Length(); s > kMostTurn)
-        w = w * (kMostTurn / s);
+    const float mostTurn = T.way.Blocked() ? 120.f : kMostTurn;   // nor turned into it with force
+    if (const float s = w.Length(); s > mostTurn)
+        w = w * (mostTurn / s);
     T.err = T.target.LengthSqr() > 0.f ? (o - T.target).Length() : (o - pos).Length();
     T.target = pos;
-    if (T.err < kBlockedU)
+    T.at = GripPose(o, body);
+    if (T.err < mostBehind)
         T.winT = now;
     if (!std::isfinite(v.x + v.y + v.z + w.x + w.y + w.z) || (T.winT > 0.0 && now - T.winT > kBlockedSec))
     {

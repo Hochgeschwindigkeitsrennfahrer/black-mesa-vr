@@ -28,6 +28,7 @@ namespace HeavyProps
         V3 centre, size;     // its box, in its own frame
     };
     Carried HeldIn(int h);   // 0 left, 1 right
+    bool HeldBlocked(int h, M34& at);   // something is in the way of what that hand holds; at: where the server has it
     Carried CarriedNow();    // the one taken first
     Carried SecondNow();     // the one in the other hand
     float Gap(const V3& p, const VR::PropBox& b);   // from its box, 0 = in it

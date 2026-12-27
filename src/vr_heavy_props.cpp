@@ -80,7 +80,10 @@ namespace
         bool lifted = false;
         PropWeight::Pair pair;
         PropWeight::Swing swing;
-        M34 prop;
+        M34 prop;                // where the hands want it
+        M34 shown;               // where it is drawn, the gloves on it: there, or held up by what is in the way
+        M34 stuck;               // ... world
+        float held = 0.f;        // 0..1 of the way to `stuck`
         double pulled = 0.0;     // the last pull
         double opened = 0.0;     // kShared: the carrying hand let go in a swing
     } H;
@@ -940,12 +943,12 @@ void VR::HeavyPropServerTick(void* player)
     }
 }
 
-bool VR::HeavyPropPose(int index, Vector& origin, QAngle& angles) const
+bool VR::HeavyPropPose(int index, Vector& origin, QAngle& angles, bool drawn) const
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     if (!H.lifted || index != H.index)
         return false;
-    Unpose(HeavyToWorld(H.prop), origin, angles);
+    Unpose(HeavyToWorld(drawn ? H.shown : H.prop), origin, angles);
     return std::isfinite(origin.x) && std::isfinite(angles.x);
 }
 
@@ -977,6 +980,7 @@ void VR::StepPropWeight()
         if (!H.lifted)
         {
             H.lifted = true;
+            H.held = 0.f;
             H.prop = HeavyToRoom(H.drawn, room[0]);
             H.swing.Reset(Shifted(H.prop, mid));
         }
@@ -988,9 +992,19 @@ void VR::StepPropWeight()
         const M34 want = Shifted(H.pair.Prop(room), mid), at = H.swing.Step(want, l, dt);
         H.prop = Shifted(at, mid * -1.f);
         g_Most.Note(H.index, l.kg, true, want, at);
+        // Against a railing: drawn there, and the hands stay on it instead of going on without it. The server's steps
+        // are smoothed.
+        M34 server;
+        const bool blocked = HeldBlocked(carried.left ? 0 : 1, server);
+        if (blocked)
+            H.stuck = H.held > 0.f ? PropGrip::Between(H.stuck, server, 1.f - std::exp(-dt / 0.04f)) : server;
+        H.held += ((blocked ? 1.f : 0.f) - H.held) * (1.f - std::exp(-dt / 0.05f));
+        if (!blocked && H.held < 0.01f)
+            H.held = 0.f;
+        H.shown = H.held > 0.f ? PropGrip::Between(H.prop, HeavyToRoom(H.stuck, room[0]), H.held) : H.prop;
         for (int h = 0; h < 2; ++h)
             if (H.hand[h].on)
-                hang(h, Mul(H.prop, PropWeight::Inverse(H.hand[h].Now(now))));
+                hang(h, Mul(H.shown, PropWeight::Inverse(H.hand[h].Now(now))));
     }
     // In one hand each.
     bool used[2] = { false, false };
