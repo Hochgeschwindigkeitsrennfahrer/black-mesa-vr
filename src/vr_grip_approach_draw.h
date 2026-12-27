@@ -198,7 +198,10 @@ GripApproach::Hand LeverHand()
     std::memcpy(h.fingers, kLeverFingers, sizeof(h.fingers));
     return h;
 }
-thread_local GripApproach::Hand t_LeverHand = LeverHand();
+// Seen in play once it has settled; until then LeverHand(). No start value here: a thread_local filled in as its thread
+// starts got 16-byte instructions, Windows gives such variables 8 (tools/check_tls_align.py), and the game crashed at the start.
+thread_local GripApproach::Hand t_LeverHand;
+thread_local bool t_LeverHandSeen = false;
 
 bool KnobXf(MagPalm::Xf& out)
 {
@@ -268,7 +271,7 @@ bool GripOnPart(GripApproach::Part part, unsigned char* hdr, const float (*bones
         MagPalm::Xf knob;
         if (!KnobXf(knob))
             return false;
-        out = GripApproach::OutOf(knob, t_LeverHand);
+        out = GripApproach::OutOf(knob, t_LeverHandSeen ? t_LeverHand : LeverHand());
         return true;
     }
     case GripApproach::kMag:
@@ -414,7 +417,10 @@ bool ApproachGrips(VR* vr, unsigned char* hdr, float (*bones)[3][4], int nBones,
             if (held != G::kLever || !st.held)
                 s_leverT = 0.f;
             else if (t_EngineOffAnchor == EngineOffHand::kXbowKnob && KnobXf(knob) && (s_leverT += dt) > 0.3f)
+            {
                 t_LeverHand = G::Into(knob, own);
+                t_LeverHandSeen = true;
+            }
             // Placed here: the glove pass follows a frame later and has its own ways there.
             if (GripOnPart(held, hdr, bones, nBones, vmScale, own, stock, on, grip))
             {

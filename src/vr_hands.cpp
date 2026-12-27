@@ -16,6 +16,7 @@
 #include "vr_finger_fit.h"
 #include "vr_prop_grip_game.h"
 #include "vr_finger_touch_game.h"
+#include "vr_pulled_mag_fit.h"
 #include "vr_reload_ghost.h"
 #include "vr_pose_edit.h"
 
@@ -2687,15 +2688,19 @@ bool BmVrGloves::DrawForEye(
                 }
                 // An MP5 magazine drawn as the gun's own: that one's shape, where it is drawn (user 2026-12-26: the
                 // outline was the ammo item's, much larger). Kept while it fades: the item can be gone by then.
-                static struct { int index = 0; float bone[12]{}; } s_mag[2];
-                if (float at[12]; g_Game->m_VR->PulledMagDrawn(g.index, at))
+                static struct { int index = 0, shells = 0; float bone[12]{}; } s_mag[2];
+                int shells = 0;
+                if (float at[12]; g_Game->m_VR->PulledMagDrawn(g.index, at, shells))
                 {
+                    s_mag[s].shells = shells;
                     s_mag[s].index = g.index;
                     std::copy(std::begin(at), std::end(at), s_mag[s].bone);
                 }
                 else if (g.active)
                     s_mag[s].index = 0;
-                const int magPart = ReloadGhost::kMp5Mag;
+                const int magPart = s_mag[s].shells ? ReloadGhost::kShotgunShell : ReloadGhost::kMp5Mag;
+                if (s_mag[s].index)
+                    m_Impl->LoadReloadGhosts();
                 const bool asMag = g.index > 0 && s_mag[s].index == g.index && m_Impl->ghostLoaded[magPart];
                 if (fade <= 0.f || !g.model[0] || (!asMag && !m_Impl->LoadPickup(s, g.model)))
                     continue;
@@ -2733,6 +2738,7 @@ bool BmVrGloves::DrawForEye(
                 // Props: still, one fixed time (user 2026-12-13).
                 gp.time = g.carry ? 0.f : s_time;
                 gp.refused = g.refused;
+                gp.bothHands = g.bothHands;
                 gp.brightness = fade * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
                 gp.nearness = g.nearness;
                 gp.worldUnitsPerCm = (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f;
@@ -2747,12 +2753,18 @@ bool BmVrGloves::DrawForEye(
                 gp.glitch = 0.f;
                 gp.fill = false;      // outline and glow only (user 2026-12-13)
                 std::string error;
-                if (!m_Impl->renderer.DrawGhost(device, asMag ? VrHandRendererD3D9::kGhostMeshBase + magPart : VrHandRendererD3D9::kPickupMeshBase + s, mesh, palette,
-                        viewProj, eyeOrigin, gp, error))
+                for (int n = 0; n < (asMag ? std::max(s_mag[s].shells, 1) : 1); ++n)
                 {
-                    static int s_fail;
-                    if (s_fail++ < 4)
-                        Game::logMsg("Pickup highlight %s draw: %s", g.model, error.c_str());
+                    if (asMag && s_mag[s].shells)
+                        for (VrHandMatrixRows3x4& row : palette)
+                            PulledMag::ShellAt(s_mag[s].bone, n, row.v.data());
+                    if (!m_Impl->renderer.DrawGhost(device, asMag ? VrHandRendererD3D9::kGhostMeshBase + magPart : VrHandRendererD3D9::kPickupMeshBase + s, mesh, palette,
+                            viewProj, eyeOrigin, gp, error))
+                    {
+                        static int s_fail;
+                        if (s_fail++ < 4)
+                            Game::logMsg("Pickup highlight %s draw: %s", g.model, error.c_str());
+                    }
                 }
             }
         }

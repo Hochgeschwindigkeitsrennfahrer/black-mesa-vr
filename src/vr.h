@@ -1669,6 +1669,18 @@ public:
     void HeavyPropServerTick(void* player, void(__thiscall* playerUse)(void*));
     void HeavyPropFrameStart();                 // where a gripped prop is drawn this frame
     int HeavyPropGripped() const;               // entity a hand grips (0 = none), lifted or not
+    // What each hand has now ([0] left). Game: the game's own carry; Mod: the mod's, a second prop or an item; Gun: a lying
+    // gun held to unload it; Grip: a side of a prop for both hands, or the second hand on the game's.
+    struct InHands
+    {
+        enum class By { Nothing, Game, Mod, Gun, Grip };
+        int index[2] = {};
+        By by[2] = {};
+        bool Full(int h) const { return by[h] != By::Nothing; }
+        bool Has(int entity) const { return entity > 0 && (index[0] == entity || index[1] == entity); }
+        int IndexOf(By b) const { return by[0] == b ? index[0] : by[1] == b ? index[1] : 0; }
+    };
+    InHands HandsNow() const;
     bool HeavyPropInHand(bool physLeft) const;
     // Gripped by the other hand only, not lifted: for this one and its weapon a prop like those lying around.
     bool HeavyPropSolidFor(bool physLeft) const;
@@ -1835,6 +1847,8 @@ public:
         QAngle ang{};
         int handle = 0;          // lever: the prop on this pivot, `hinge` its place in the pivot's frame, `ang` the pivot's local angles
         int leaf = 0;            // brush door: the prop on it, which goes with it
+        int bones = 0;           // trapped garage door: the leaf is bones of this prop (hooks.cpp TrapDoorBones), at `rel` off shut
+        float rel = 0.f;
         bool hasCycle = false;   // held: the handle frame too
         float cycle = 0.f;
         float handleDeg = 0.f;
@@ -2616,6 +2630,7 @@ public:
         float nearness = 0.f;
         bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
         bool refused = false;       // an item the player has no room or need for now: red (user 2026-12-26: dark looked like a bug)
+        bool bothHands = false;     // a prop that is lifted with both hands: orange (user 2026-12-27)
         DWORD sinceMs = 0;          // lit since (fade in)
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };
@@ -2641,10 +2656,14 @@ public:
     enum class StashPlace { None, Pouch, Chest };
     StashPlace ItemStashPlace(int index) const;               // None = taken at once as before
     bool HandAtStashPlace(int h, StashPlace place, bool well = false) const;   // h: 0 left, 1 right; well: 4 cm inside
+    bool ItemByGameCarry(int index) const;                    // the other hand has one: this one goes into the game's carry
+    bool ItemWaitsForHand(int index) const;                   // ... which cannot take it now
+    void UpdateCarriedItem(const bool (&pressed)[2]);         // m_ControllerMutex held
+    void StashPlaceHaptic(int h, int index);
     bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
     bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
-    bool TakeHeldMagazineForGun();                            // the off hand has an MP5 magazine at the gun: it is the reload's now
+    bool TakeHeldMagazineForGun(const char* ammo);                       // the off hand has a magazine of its kind at the gun: it is the reload's now
     bool MagazineWentInGun(int entityIndex) const;            // ... and its item is not drawn any more (any thread)
     std::atomic<int> m_MagInGun{ 0 };
     std::atomic<DWORD> m_MagInGunMs{ 0 };
@@ -2653,6 +2672,7 @@ public:
     bool m_AtGunMag = false;
     bool GunByItsGrip(Vector& pos, float (&axes)[9]) const;
     void NoteGunMesh(int entityIndex, const Vector& origin, const QAngle& angles, const float mesh[12]);
+    void NoteHeldGunPull(int gun);                            // the same for a gun whose magazine is not drawn apart (game thread)
     void NoteGunMagazine(int entityIndex, const Vector& at);  // where it is drawn (render thread)
     bool GunMagazineAt(int gun, Vector& at) const;            // false: not drawn yet
     mutable std::mutex m_GunMagLock;
@@ -2679,17 +2699,20 @@ public:
         int rounds = 0, type = -1;
     };
     StashMag m_StashMags[8];
-    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; bool seen = false; } m_PulledMags[8];   // MP5 magazines drawn and held as the gun's own
+    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; int rounds = 0, shells = 0; bool seen = false; } m_PulledMags[8];   // out of guns; an MP5 one is drawn and held as the gun's own, shells (> 0) as loose ones
     int m_PulledMagNext = 0;
-    void NotePulledMag(int index, void* server);
-    void NotePulledMagDrawn(int index, const float bone[12]);  // where the gun's magazine is drawn for it (render thread)
-    bool PulledMagDrawn(int index, float bone[12]) const;      // false: drawn as the item itself
+    void NotePulledMag(int index, void* server, int rounds = 0);
+    int PulledRounds(int index) const;
+    void NotePulledMagDrawn(int index, const float bone[12], int shells);  // where the gun's magazine is drawn for it (render thread)
+    bool PulledMagDrawn(int index, float bone[12], int& shells) const;     // false: drawn as the item itself
     int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;
     int m_StashPut[2]{};                                      // let go at its place: per hand
     void* m_StashHeld[2]{};                                   // the entity and the item it stands for
     double m_StashHeldT = 0.0;
+    void* m_StashCarried[2]{};                                // the same for the game's own carry
+    double m_StashCarriedT = 0.0;
     void* m_StashGun = nullptr;                               // the gun in the hand, or just let go
     double m_StashGunT = 0.0;
     struct EmptiedGun { std::atomic<int> index{ 0 }; void* server = nullptr; } m_EmptiedGuns[16];
@@ -2751,7 +2774,13 @@ public:
     static bool KitBox(void* serverEnt, PropBox& box);   // a health kit's own pose and box (its entity's say nothing)
     static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
     bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;
-    bool CarryPropInReach(int h, int index, const Vector& hand, bool lit) const;
+    // What a hand can do with a prop, for the highlight, the grip, the trigger and the hints alike.
+    // Unread: no box or mass to go by, the game decides.
+    enum class PropHands { None, Unread, One, Both };
+    PropHands PropHandsFor(int index, PropBox& box) const;
+    // Whether hand h takes it now, from where it is.
+    enum class PropAsk { Lit, StaysLit, Grip, Second };   // the highlight; one already lit; the grip; a second prop
+    bool HandTakesProp(int h, int index, PropAsk ask) const;
     static constexpr int kUseCapsCarry = 0x10;
     Vector m_CrowbarWallPrevDir{};     // bar direction as drawn last frame (world)
     // Weapon hand proxy (world): follows the controller's aim point but
@@ -3503,6 +3532,7 @@ private:
     // Weapon wheel: the hovered weapon has no ammo at all (the game would
     // refuse the switch). Two short pulses on the wheel hand.
     void StartDenyHaptic();
+    void RefuseHaptic(vr::ETrackedControllerRole hand);   // "no": an item there is no room for
     // Reload feel (user, 2026-11-18: "doable by touch"): distinct patterns,
     // felt in both hands where the gun takes something in.
     enum class ReloadFeel { Seat, ShellIn, Chamber, PinTaken, PinPulled, Pump, Slap };

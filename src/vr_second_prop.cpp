@@ -5,9 +5,11 @@
 // that prop: VR::PointedCarryBegin). So everything else a held prop does - the second hand on it, handing it over, what
 // it bumps into - only has to know the one the game carries.
 // Not here: flares (their place in the fist and their fire are the game's carry; taken first, the other hand can take a prop) and props that want both hands.
+#include "vr_dropped_gun.h"
 #include "vr.h"
 #include "game.h"
 #include "sdk.h"
+#include "offsets.h"
 
 #include "bmvr_flags.h"
 #include "vr_heavy_props.h"
@@ -16,16 +18,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 
 namespace
 {
     using namespace HeavyProps;
 
-    constexpr float kMaxKg = 35.f, kMaxSize = 128.f;   // the game's limits (CBasePlayer::CanPickupObject)
-    constexpr float kReach = 60.f;                     // pointed at, not lit
-    constexpr int kUseHeld = 0x10, kUseHold = 0x40;    // as the lit props (vr_pickup.cpp)
-    constexpr float kGripReach = 6.f;                  // hand to the prop's box: the grip takes it, 15 cm (user 2026-12-26: 20 was too far)
     constexpr double kSqueezeSec = 0.3;                // trigger, then grip within this: one squeeze
     constexpr double kLookSec = 0.05;                  // what the open hand is at, this often
     constexpr double kPassSec = 0.4, kPassAgainSec = 0.3;
@@ -147,19 +146,19 @@ bool VR::TakeItemInHand(int h, int index)
 
 bool VR::ItemInOtherHand(int h) const
 {
-    bool gunLeft = false;
     M34 room;
     PropBox box;
-    return m_Game && bmvr::StashOn() && S.item && !m_OnGun && SecondPropHand() == 1 - h && !(HeldGun(gunLeft) && gunLeft == (h == 0))
+    const InHands hands = HandsNow();
+    return m_Game && bmvr::StashOn() && S.item && !m_OnGun && hands.by[1 - h] == InHands::By::Mod && hands.by[h] != InHands::By::Gun
         && ((h == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon)
-        && HeavyHandRoom(h, room) && ServerPropBox(m_Game->ServerEntityByIndex(SecondNow().index), box)
+        && HeavyHandRoom(h, room) && ServerPropBox(m_Game->ServerEntityByIndex(hands.index[1 - h]), box)
         && Gap(HeavyToWorld(room).Origin(), box) <= kGripReach;
 }
 
 // The gun in the hand has no magazine and the off hand brings one that came out of another gun or off the floor: from here
 // on it is one as from the pouch (user 2026-12-26: it had to be put away and taken out again). Its rounds go to the reserve,
 // which the reload takes from.
-bool VR::TakeHeldMagazineForGun()
+bool VR::TakeHeldMagazineForGun(const char* ammo)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     const int h = bmvr::g_LeftHanded ? 1 : 0;
@@ -178,7 +177,8 @@ bool VR::TakeHeldMagazineForGun()
         return false;
     void* player = m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer());
     void* mag = m_Game->ServerEntityByIndex(index);
-    if (!player || !mag)
+    char cls[64];
+    if (!player || !mag || std::strcmp(ServerItemClass(mag, cls), ammo) != 0)
         return false;
     const bool room = ItemWanted(index);
     if (!room && !SendEntityInput(mag, "Kill", player))
@@ -205,6 +205,23 @@ void VR::NoteGunMagazine(int entityIndex, const Vector& at)
     std::lock_guard<std::mutex> lock(m_GunMagLock);
     m_GunMagIndex = entityIndex;
     m_GunMagAt = at;
+}
+
+void VR::NoteHeldGunPull(int gun)
+{
+    void* server = m_Game->ServerEntityByIndex(gun);
+    char cls[64];
+    const DroppedGun::Def* d = server ? DroppedGun::Of(ServerItemClass(server, cls)) : nullptr;
+    if (!d || d == &DroppedGun::kDefs[0])
+        return;   // the MP5's: from its draw
+    static float s_bones[Offsets::kMaxStudioBones][12];
+    void* ent = m_Game->GetClientEntity(gun);
+    if (!ent || !m_Game->ClientSetupBones(ent, s_bones))
+        return;
+    const float* b = s_bones[0];
+    const float* p = d->at;
+    NoteGunMagazine(gun, Vector(b[0] * p[0] + b[1] * p[1] + b[2] * p[2] + b[3], b[4] * p[0] + b[5] * p[1] + b[6] * p[2] + b[7],
+        b[8] * p[0] + b[9] * p[1] + b[10] * p[2] + b[11]));
 }
 
 bool VR::GunMagazineAt(int gun, Vector& at) const
@@ -247,6 +264,7 @@ void VR::UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&wa
         SecondCarryLetGo(player, nullptr, pressed[h] ? "switched off" : "grip opened", true);
         return;
     }
+    NoteHeldGunPull(gun);
     // The gun hand only without a weapon in it.
     const bool free = SecondPropHand() < 0 && !m_StashPull && !m_StashWait
         && ((other == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon);
@@ -282,11 +300,7 @@ bool VR::PropAtHand(int h)
     PropBox box;
     if (server && ServerPropBox(server, box))
     {
-        int caps = 0;
-        const Vector size = box.maxs - box.mins;
-        if (Gap(hand, box) <= kGripReach
-            && (lit || (ServerUseCaps(server, caps) && (caps & kUseHeld) && !(caps & kUseHold) && VrPhys::IsMoveable(box.phys)
-                && VrPhys::GetMass(box.phys) <= kMaxKg && (std::max)({ size.x, size.y, size.z }) <= kMaxSize)))
+        if (lit ? Gap(hand, box) <= kGripReach : HandTakesProp(h, index, PropAsk::Grip))
             return true;
     }
     else if (lit)
@@ -362,6 +376,91 @@ void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
     }
 }
 
+// An item the game itself carries (one in each hand: the other is the mod's) goes to its place on the body like the mod's.
+// At the pouch or chest: a light tick when it goes in there, a clear "no" when there is no room for it (user 2026-12-27:
+// the red outline is easily missed, and the pouch then seemed not to work).
+void VR::StashPlaceHaptic(int h, int index)
+{
+    const auto hand = h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+    if (ItemWanted(index))
+    {
+        Buzz(bmvr::haptics::Ev::Hover, hand);
+        return;
+    }
+    RefuseHaptic(hand);
+    static int s_logs;
+    if (s_logs++ < 40)
+        Game::logMsg("Put away: entity %d at its place in the %s hand, no room for it", index, h == 0 ? "left" : "right");
+}
+
+void VR::UpdateCarriedItem(const bool (&pressed)[2])
+{
+    struct Item
+    {
+        int index = 0, h = 0, asks = 0;
+        bool away = false, at = false;   // was not at its place since it was taken; is there now
+        bool put = false, ask = false;   // on its way in; ask: the grip is still closed, the game has to let go of it
+        double t = 0.0, next = 0.0;
+    };
+    static Item I;
+    const Carried c = CarriedNow();
+    const double now = Now();
+    if (I.put)
+    {
+        if (c.index != I.index)
+        {
+            if (I.ask && pressed[I.h])
+            {
+                ClearUseGrab();
+                S.mute[I.h] = true;
+            }
+            StashPutAway(I.h, I.index);
+            I = Item{};
+            return;
+        }
+        I.ask = I.ask && pressed[I.h];   // opened after all: the usual release drops it
+        if (now - I.t > 1.0)
+        {
+            Game::logMsg("Put away: the game did not let go of entity %d", I.index);
+            I.put = I.away = false;
+        }
+        else if (I.ask && I.asks < 5 && now >= I.next)
+        {
+            ++I.asks;
+            I.next = now + 0.1;
+            AskServerDrop();
+        }
+        return;
+    }
+    const StashPlace place = c.index && m_Game && bmvr::StashOn() && !m_OnGun ? ItemStashPlace(c.index) : StashPlace::None;
+    if (place == StashPlace::None)
+    {
+        I = Item{};
+        return;
+    }
+    const int h = c.left ? 0 : 1;
+    if (I.index != c.index || I.h != h)
+    {
+        I = Item{};
+        I.index = c.index;
+        I.h = h;
+        Game::logMsg("Put away: entity %d is carried by the game in the %s hand, goes to its place too", c.index, h == 0 ? "left" : "right");
+    }
+    const bool there = HandAtStashPlace(h, place);
+    if (there && !I.at)
+        StashPlaceHaptic(h, c.index);
+    I.at = there;
+    I.away = I.away || !there;
+    const bool opened = there && !pressed[h];
+    if (!opened && !(I.away && HandAtStashPlace(h, place, true) && ItemWanted(c.index)))
+        return;
+    I.put = true;
+    I.ask = !opened;
+    I.t = now;
+    if (!opened && (h == 0) != bmvr::g_LeftHanded)   // as for the mod's: no magazine for the gun out of the same squeeze
+        MagReload::g_SqueezeSpent.store(true, std::memory_order_relaxed);
+}
+
 void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -372,6 +471,7 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
     for (int h = 0; h < 2; ++h)
         if (!pressed[h])
             S.mute[h] = false;
+    UpdateCarriedItem(pressed);
     const int held = SecondPropHand();
     if (S.held >= 0 && held < 0 && pressed[S.held])
         S.mute[S.held] = true;   // it slipped out: the press does nothing else
@@ -406,7 +506,7 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
             const StashPlace place = ItemStashPlace(index);
             const bool there = HandAtStashPlace(held, place);
             if (there && !S.atPlace)
-                Buzz(bmvr::haptics::Ev::Hover, held == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+                StashPlaceHaptic(held, index);
             S.atPlace = there;
             S.away = S.away || !there;
             // Brought there it goes in by itself, as a magazine into a gun (user 2026-12-26). Not one picked up right there, nor
@@ -489,19 +589,12 @@ void VR::UpdateSecondProp(bool& leftUse, bool& rightUse)
         const Carried carried = CarriedNow();
         void* server = index > 0 && index != carried.index ? m_Game->ServerEntityByIndex(index) : nullptr;
         PropBox box, other;
-        PropWeight::What what;
         M34 room;
-        int caps = 0;
-        if (!server || CarryOwnsServerEntity(server) || index == m_PushGroundIndex || !ServerUseCaps(server, caps) || !(caps & kUseHeld)
-            || (caps & kUseHold) || !ServerPropBox(server, box) || !VrPhys::IsMoveable(box.phys) || !HeavyHandRoom(h, room))
+        if (!server || CarryOwnsServerEntity(server) || index == m_PushGroundIndex || !HandTakesProp(h, index, PropAsk::Second)
+            || !ServerPropBox(server, box) || !HeavyHandRoom(h, room))
             continue;
-        const float kg = VrPhys::GetMass(box.phys);
-        const Vector size = box.maxs - box.mins;
         const V3 hand = HeavyToWorld(room).Origin();
         const float gap = Gap(hand, box);
-        if (!(kg > 0.f && kg <= kMaxKg) || (std::max)({ size.x, size.y, size.z }) > kMaxSize || gap > kReach
-            || (bmvr::g_HeavyPropsTwoHands && IsHeavyProp(index, box, what)))
-            continue;
         // At the prop in the other hand as well: that one is meant when it is clearly nearer (to join or take it over).
         if ((PropTakesSecondHand(h) || PhysicalCarryHandNear(h == 0)) && ServerPropBox(m_Game->ServerEntityByIndex(carried.index), other)
             && Gap(hand, other) <= 0.6f * gap)

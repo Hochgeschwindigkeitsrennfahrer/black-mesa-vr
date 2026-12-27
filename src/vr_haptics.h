@@ -40,6 +40,7 @@ namespace bmvr::haptics
         // World
         GunKnock, GunScrape, HandKnock, HandScrape, PropPush,
         Pickup, PickupMiss, LadderGrab,
+        ItemRefused,        // no room for the item (double, VR::RefuseHaptic)
         ValveGrab, ValveLocked, ValveLimit, ValveTick,
         LeverBump,          // a Xen stick lever knocked over
         TramRub, TramNotch, TramStop,   // rail trams' speed lever: moving it, on a speed step, on stop

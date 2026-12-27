@@ -79,6 +79,7 @@ namespace bmvr::haptics
             { "pickup", Cat::World, 0.30f, 160.f, 30.f },
             { "pickup miss", Cat::World, 0.15f, 200.f, 15.f },
             { "ladder grab", Cat::World, 0.30f, 120.f, 30.f },
+            { "item refused", Cat::World, 0.50f, 75.f, 50.f },   // twice; low, so nothing like the hover tick
             { "valve grab", Cat::World, 0.30f, 120.f, 30.f },
             { "valve locked", Cat::World, 0.50f, 70.f, 50.f },
             { "valve limit", Cat::World, 0.40f, 90.f, 40.f },
@@ -311,6 +312,19 @@ void VR::StartDenyHaptic()
     const auto hand = WeaponMenuHandRole();
     Buzz(Ev::WheelDeny, hand);
     BuzzLater(85, Ev::WheelDeny, hand);
+}
+
+void VR::RefuseHaptic(vr::ETrackedControllerRole hand)
+{
+    // Brought to its place and let go there right after: one "no".
+    static std::atomic<DWORD> s_last[2]{};
+    const DWORD now = GetTickCount();
+    std::atomic<DWORD>& last = s_last[hand == vr::TrackedControllerRole_LeftHand ? 0 : 1];
+    if (now - last.load(std::memory_order_relaxed) < 600)
+        return;
+    last.store(now, std::memory_order_relaxed);
+    Buzz(Ev::ItemRefused, hand);
+    BuzzLater(130, Ev::ItemRefused, hand);
 }
 
 void VR::ReloadHaptic(ReloadFeel feel)
