@@ -11,7 +11,7 @@
 // <VR dir>\fake.txt (re-read when it changes; Source axes x forward, y left, z up;
 // metres; angles pitch yaw roll in degrees):
 //   size <w> <h>                 runtime recommended per-eye size (default 2884 2940, PS VR2 at 100 %)
-//   fov <outer> <inner> <up> <down>  per-eye tangents (default PS VR2: 1.826 0.947 1.330 1.330)
+//   fov <outer> <inner> <up> <down> [<right eye up> <right eye down>]  per-eye tangents (default PS VR2: 1.826 0.947 1.330 1.330)
 //   ipd <metres>                 default 0.063
 //   hmd <x> <y> <z> <pitch> <yaw> <roll>
 //   left <x> <y> <z> <pitch> <yaw> <roll>     controller (grip = aim)
@@ -101,6 +101,7 @@ namespace
     {
         uint32_t width = 2884, height = 2940;
         float tanOut = 1.826f, tanIn = 0.947f, tanUp = 1.330f, tanDown = 1.330f;
+        float tanUpR = 0.f, tanDownR = 0.f;   // right eye, 0 = like the left
         float ipd = 0.063f;
         FakePose hmd{ 0, 0, 1.70f, 0, 0, 0 };
         FakePose left{ 0.30f, 0.20f, 1.25f, 20, 0, 0 };
@@ -239,7 +240,7 @@ namespace
             else if (key == "left") pose(fresh.left);
             else if (key == "right") pose(fresh.right);
             else if (key == "size") ss >> fresh.width >> fresh.height;
-            else if (key == "fov") ss >> fresh.tanOut >> fresh.tanIn >> fresh.tanUp >> fresh.tanDown;
+            else if (key == "fov") ss >> fresh.tanOut >> fresh.tanIn >> fresh.tanUp >> fresh.tanDown >> fresh.tanUpR >> fresh.tanDownR;
             else if (key == "ipd") ss >> fresh.ipd;
             else if (key == "perflog")
             {
@@ -399,7 +400,8 @@ namespace
         {
             L = eye == 0 ? -s.tanOut : -s.tanIn;
             R = eye == 0 ? s.tanIn : s.tanOut;
-            U = s.tanUp; D = -s.tanDown;
+            U = eye == 1 && s.tanUpR > 0.f ? s.tanUpR : s.tanUp;
+            D = -(eye == 1 && s.tanDownR > 0.f ? s.tanDownR : s.tanDown);
             mode = "runtime";
         }
         // swapchain = runtime recommended size (capped 4096); source sub-rect contain-blit into it
@@ -447,8 +449,8 @@ namespace
                 v.recommendedSampleCount = 1;
                 v.angleLeft = -atanf(e == 0 ? script.tanOut : script.tanIn);
                 v.angleRight = atanf(e == 0 ? script.tanIn : script.tanOut);
-                v.angleUp = atanf(script.tanUp);
-                v.angleDown = -atanf(script.tanDown);
+                v.angleUp = atanf(e == 1 && script.tanUpR > 0.f ? script.tanUpR : script.tanUp);
+                v.angleDown = -atanf(e == 1 && script.tanDownR > 0.f ? script.tanDownR : script.tanDown);
             }
             ++state->runtimeViewConfigGeneration;
             std::atomic_thread_fence(std::memory_order_release);

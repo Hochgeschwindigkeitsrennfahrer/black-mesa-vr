@@ -1617,12 +1617,17 @@ namespace
                 // 1.003 up + 1.142 down = 2.1451 tangent). Same angle elsewhere: scale by PS VR2 / this span.
                 constexpr float kPsvr2TanSpan = 2.1451f;
                 const float scale = kPsvr2TanSpan / (r[3] - r[2]);
-                if (std::fabs(scale - bmvr::g_FoveatedRingScale) > 0.002f)
+                // Kept per eye: with eyes of slightly different height a shared value flipped,
+                // and logged, on every eye pass.
+                static float s_eyeRingScale[2] = {};
+                float& eyeScale = s_eyeRingScale[eye - 1];
+                if (std::fabs(scale - eyeScale) > 0.002f)
                 {
-                    bmvr::g_FoveatedRingScale = scale;
-                    Game::logMsg("Foveation rings: eye vertical span %.4f tan -> ring scale %.3f (PS VR2 = 1)",
-                        r[3] - r[2], scale);
+                    eyeScale = scale;
+                    Game::logMsg("Foveation rings: eye %d vertical span %.4f tan -> ring scale %.3f (PS VR2 = 1)",
+                        eye, r[3] - r[2], scale);
                 }
+                bmvr::g_FoveatedRingScale = eyeScale;
             }
             g.cu[eye - 1] = std::clamp(cu, 0.f, 1.f);
             g.cv[eye - 1] = std::clamp(cv, 0.f, 1.f);
