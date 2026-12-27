@@ -1819,9 +1819,8 @@ namespace bmvr
     // 2026-12-08 A/B): 0 = off (one menu picture), 1/2/3 = the background map
     // alone on a quad 1.5x/2x/3x the menu's size behind it. New game UI only.
     extern float g_MenuBackgroundSize;
-    // With it on: the menu's translucent backdrop shown this opaque over the
-    // map (MenuBackdropOpacity, GAME MENUS row, saved; the game draws it ~0.74;
-    // opaque text and thumbnails unchanged). >= 0.74 = as the game draws it.
+    // The main menu's see-through backdrop over the map: this much of it (MenuBackdropOpacity, GAME MENUS row, saved;
+    // 0 = none, the default; 1 = as the game draws it). Text, buttons and save pictures keep theirs.
     extern float g_MenuBackdropOpacity;
     // Main menu: stand in the background map (MenuInMap, GAME MENUS row, saved; user
     // 2026-12-26): the map is drawn in stereo from its own camera spot, looking around

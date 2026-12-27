@@ -906,7 +906,7 @@ namespace bmvr
     float g_HudSize = 0.70f;
     float g_MenuPanelScale = 0.70f;
     float g_MenuBackgroundSize = 2.f;   // 2x (user 2026-12-08)
-    float g_MenuBackdropOpacity = 0.3f; // user 2026-12-08
+    float g_MenuBackdropOpacity = 0.f; // none: user 2026-12-27 (0.3 before)
     bool g_MenuInMap = true;            // on by default: user 2026-12-26
     float g_MenuForwardMeters = 1.7f;   // user 2026-12-08 (was 1.4)
     float g_MenuWidthMeters = 1.6f;

@@ -5892,7 +5892,7 @@ bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, floa
         {
             if (IDirect3DPixelShader9* ps = MenuBackdropShader(device))
             {
-                const float k[4] = { maxDarkAlpha < 0.f ? 0.f : maxDarkAlpha, 0.f, 0.f, 0.f };
+                const float k[4] = { maxDarkAlpha < 0.f ? 0.f : maxDarkAlpha, 1.f - 1.5f / static_cast<float>(td.Height), 0.f, 0.f };
                 device->SetPixelShader(ps);
                 device->SetPixelShaderConstantF(0, k, 1);
             }
@@ -27550,11 +27550,11 @@ static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, Layer
     return s_ps;
 }
 
-// Main menu over the background map (MenuBackdropOpacity): the game's
-// translucent backdrop (beige-grey, alpha ~0.74) is scaled so it shows at
-// c0.x opacity; opaque pixels (text, save thumbnails) keep theirs, easing in
-// between alpha 0.93 and 0.99. Keying on dark colour (f3e9ada) missed the
-// beige backdrop and made the black in save thumbnails see-through (user).
+// Main menu over the background map (MenuBackdropOpacity): the game's backdrop is one see-through layer behind the
+// whole page, its colour changing only from left to right (2026-12-27: alpha 0.59 all over). The page's top row has it
+// alone (c0.y), so it can be taken out from under everything else, which keeps its own colour, soft edges and shadows;
+// c0.x of it stays. A page with an opaque top row has none and is left as it is. Keying on dark colour (f3e9ada)
+// made the black in save thumbnails see-through (user).
 static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
 {
     static LayerShaderCache s_cache;
@@ -27563,9 +27563,11 @@ static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
         "float4 k : register(c0);\n"
         "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
         "  float4 c = tex2D(s, uv);\n"
-        "  float scale = min(1.0, k.x / 0.74);\n"
-        "  float keep = smoothstep(0.93, 0.99, c.a);\n"
-        "  return float4(c.rgb, c.a * lerp(scale, 1.0, keep));\n"
+        "  float4 b = tex2D(s, float2(uv.x, k.y));\n"
+        "  if (b.a > 0.95) return c;\n"
+        "  float own = saturate((c.a - b.a - 0.006) / (0.994 - b.a));\n"
+        "  float a = own + (1.0 - own) * k.x;\n"
+        "  return float4(saturate((c.rgb - (1.0 - own) * (1.0 - k.x) * b.rgb) / max(a, 0.004)), a);\n"
         "}\n";
     return CompileLayerShader(device, s_cache, kSrc, sizeof(kSrc) - 1, "menu_backdrop.hlsl");
 }
