@@ -14623,7 +14623,7 @@ static const L4D2VROpenXrControllerPoseDesc* PointerPose(const L4D2VROpenXrInput
     return (aim.valid && aim.active) ? &aim : (grip.valid && grip.active) ? &grip : nullptr;
 }
 
-bool VR::IntersectMenuPanelUv(float& u, float& v)
+bool VR::IntersectMenuPanelUv(const L4D2VROpenXrInputStateDesc& input, float& u, float& v)
 {
     if (!m_OpenXrHelperBridgeActive || !m_MenuPanelPoseValid)
         return false;
@@ -14663,7 +14663,7 @@ bool VR::IntersectMenuPanelUv(float& u, float& v)
     auto tryHand = [&](uint32_t hand) -> bool {
         if (hand >= L4D2VR_OPENXR_HAND_COUNT)
             return false;
-        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(m_OpenXrLastInputState, hand);
+        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(input, hand);
         if (!pose)
             return false;
         float dir[3];
@@ -14871,13 +14871,18 @@ void VR::ApplyMenuCursor()
     bool haveHit = false;
     float rawX = 0.f;
     float rawY = 0.f;
+    // The newest poses, not m_OpenXrLastInputState: another thread takes those in when it likes (MenuPointerClock).
+    L4D2VROpenXrInputStateDesc input{};
+    if (!m_OpenXrHelperBridgeActive || !L4D2VR_ReadOpenXrInputState(input))
+        input = m_OpenXrLastInputState;
+    int64_t shownNs = 0;
 
     // HL2VR HandleMenuInput: ray vs the room-fixed menu quad (same plane the
     // OpenXR helper uses for the both-eyes 2D layer). HWND messages stay on
     // the game thread â do not call VGUI IInput from Present.
     {
         float u = 0.f, v = 0.f;
-        if (IntersectMenuPanelUv(u, v))
+        if (IntersectMenuPanelUv(input, u, v))
         {
             rawX = u * static_cast<float>(hudW);
             rawY = v * static_cast<float>(hudH);
@@ -14936,9 +14941,10 @@ void VR::ApplyMenuCursor()
     {
         const uint32_t hand = (m_MenuPointerHand == 0)
             ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT;
-        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(m_OpenXrLastInputState, hand);
+        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(input, hand);
         if (pose)
         {
+            shownNs = pose->displayTime;
             pointerPos[0] = pose->position[0];
             pointerPos[1] = pose->position[1];
             pointerPos[2] = pose->position[2];
@@ -15000,7 +15006,8 @@ void VR::ApplyMenuCursor()
         // open; a per-frame reference never crossed it at 280 fps.
         constexpr double kMoveHoldMs = 200.0;
         const double nowMoveMs = QpcNowMs();
-        if (dPos >= 0.004f || dAng >= 0.45f)
+        // 0.15 deg (0.45 before: a slow aim stood still and jumped 13 px, user 2026-12-27).
+        if (dPos >= 0.0015f || dAng >= 0.15f)
         {
             m_MenuPointerMoveMs = nowMoveMs;
             pointerPastDeadZone = true;
@@ -15029,6 +15036,11 @@ void VR::ApplyMenuCursor()
         dt = 0.08f;
     m_MenuCursorSmoothMs = nowMs;
 
+    if (haveHit && shownNs > 0)
+    {
+        const int hz = m_HeadsetNominalHz.load(std::memory_order_relaxed);
+        dt = (std::max)(0.001f, m_MenuPointerClock.Step(shownNs, rawX, rawY, dt, static_cast<float>(hz >= 60 ? hz : 90)));
+    }
     if (haveHit)
     {
         if (!m_MenuCursorSmoothValid)

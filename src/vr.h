@@ -17,6 +17,7 @@
 #include "vr_prop_grip.h"
 #include "vr_prop_weight.h"
 #include "vr_hand_glide.h"
+#include "vr_menu_pointer.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -2434,7 +2435,7 @@ public:
     std::atomic<uint32_t> m_MenuBgPresentSeq{ 1 };
     bool m_MenuBgHaveGrab = false;
     float m_MenuBgPublishedScale = 0.f;   // what the eyes hold now (sent with the menu quad)
-    bool IntersectMenuPanelUv(float& u, float& v);
+    bool IntersectMenuPanelUv(const L4D2VROpenXrInputStateDesc& input, float& u, float& v);
     // Paint complete: copy the HUD RT to the publish surface, then flag it.
     void NoteHudPainted();
     // Pending painted HUD frame for the layer about to publish (kind 0 = pause
@@ -3919,6 +3920,7 @@ private:
     bool m_MenuTriggerLatch = false;   // MenuTriggerClickHeld state, menu and gameplay
     bool m_MenuCursorValid = false;
     bool m_MenuCursorSmoothValid = false;
+    MenuPointerClock m_MenuPointerClock;
     float m_MenuCursorSmoothX = 0.f;
     float m_MenuCursorSmoothY = 0.f;
     int m_MenuCursorX = 0;
