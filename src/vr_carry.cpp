@@ -1159,7 +1159,7 @@ void VR::PhysicalCarryServerTick(void* player)
     if (player && g_NewLevel.exchange(false))
     {
         int cleared = 0;
-        for (int e = 1; e < 2048; ++e)
+        for (int e = 1; e <= static_cast<int>(Offsets::kEHandleEntryMask); ++e)
         {
             void* ent = m_Game->ServerEntityByIndex(e);
             if (const void* map = ent && !g_PropF.ok ? DataMapOf(ent) : nullptr)
@@ -1564,7 +1564,7 @@ bool VR::CarryFromGame(void* prop)
     if (!m_IsVREnabled || !m_Game || !prop)
         return false;
     int index = 0;
-    for (int e = 1; e < 2048 && !index; ++e)
+    for (int e = 1; e <= static_cast<int>(Offsets::kEHandleEntryMask) && !index; ++e)   // Blue Shift: 3294 (2048 left it to the game, floating)
         if (m_Game->ServerEntityByIndex(e) == prop)
             index = e;
     if (!index)
