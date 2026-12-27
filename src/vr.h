@@ -16,6 +16,8 @@
 #include "vr_lever_chain.h"
 #include "vr_prop_grip.h"
 #include "vr_prop_weight.h"
+#include "vr_hand_glide.h"
+#include "vr_menu_pointer.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -2413,7 +2415,7 @@ public:
     std::atomic<uint32_t> m_MenuBgPresentSeq{ 1 };
     bool m_MenuBgHaveGrab = false;
     float m_MenuBgPublishedScale = 0.f;   // what the eyes hold now (sent with the menu quad)
-    bool IntersectMenuPanelUv(float& u, float& v);
+    bool IntersectMenuPanelUv(const L4D2VROpenXrInputStateDesc& input, float& u, float& v);
     // Paint complete: copy the HUD RT to the publish surface, then flag it.
     void NoteHudPainted();
     // Pending painted HUD frame for the layer about to publish (kind 0 = pause
@@ -2472,6 +2474,7 @@ public:
     bool IsNearbyNpc(const void* clientEnt) const;
     // The gun's traces pass NPCs while set (NpcsPassScope, UpdateGunWallBlock).
     bool m_HandTraceNpcsPass = false;
+    bool m_HandTraceNpcBodies = false;   // a hand: characters are their hitboxes (vr_npc_touch.h), not their upright box
     // A carried prop is solid for the other hand and the weapon in it, and gives way to them (row "Held props are solid",
     // vr_held_touch.cpp). Set while the traces of such a hand run (HeldPropScope): the hand that holds it passes it.
     bool m_HandTraceHeldProp = false;
@@ -2506,7 +2509,7 @@ public:
     // depth = how far the controller is past the surface. claw: the claw is
     // hooked behind it, this far behind the controller: the prop follows it.
     void PushPropContact(const void* ent, const Vector& contact, Vector into, const Vector& v, float depth,
-        bool inside, vr::ETrackedControllerRole role, const Vector* claw = nullptr);
+        bool inside, vr::ETrackedControllerRole role, const Vector* claw = nullptr, bool byHand = false);
     struct PushProp
     {
         const void* client = nullptr;
@@ -2516,11 +2519,16 @@ public:
         float mass = 0.f;
         bool gunPass = false;
         bool ragdoll = false;   // CRagdollProp (dropped health kits): client traces miss it, TraceRayProps
+        bool twoHands = false;  // takes both hands to carry (IsHeavyProp)
         bool held = false;      // carried: only for the other hand (m_HandTraceHeldProp), pushed in the hand (TouchHeldProp)
         Vector origin{};
         Vector centre{};    // of its collision box (world): where pushes act, so they do not tip it over
         Vector lead{};      // server minus client origin: the prop is this far ahead of where it is drawn and traced
     };
+    // A hand at a prop that takes both hands to carry (vr_heavy_push.h).
+    void PushHeavyByHand(const PushProp& p, const Vector& contact, Vector into, const Vector& v, float depth, bool inside,
+        const Vector& vp, vr::ETrackedControllerRole role);
+    bool TakesBothHands(int index, const void* server, float mass) const;
     // The engine's client trace, plus the ragdoll props near the player (health
     // kits: CItem_HealthKitRagdoll), whose shape only the server's trace tests.
     // Same filter (asked with the client entity) and result (client entity).
@@ -2780,6 +2788,7 @@ public:
         bool valid = false;
         DWORD armSince = 0;      // kept back because its arm crosses something since (0 = not)
         DWORD pastSince = 0;     // caught behind a prop the other hand holds since (PastHeldProp)
+        DWORD insideSince = 0;   // the palm is inside something since
         DWORD throughSince = 0;  // ... on its way through it to the controller
         int n = 0;               // its boxes as of the last step
         int last = 0;            // the box that stopped it last: asked first, nothing else
@@ -2850,6 +2859,7 @@ public:
     };
     FreeHandDebug m_FreeHandDbg[2];          // m_CollisionDbgMutex
     HandProxy m_FreeHandProxy[2];
+    HandGlide m_FreeHandGlide[2];   // ... as drawn
     Vector m_FreeHandShift[2]{};             // tracking space, m_ControllerMutex
     bool m_FreeHandShiftValid[2]{};
     // Off hand vs the held gun + the gun hand's fist (OffhandGunCollision):
@@ -3885,6 +3895,7 @@ private:
     bool m_MenuTriggerLatch = false;   // MenuTriggerClickHeld state, menu and gameplay
     bool m_MenuCursorValid = false;
     bool m_MenuCursorSmoothValid = false;
+    MenuPointerClock m_MenuPointerClock;
     float m_MenuCursorSmoothX = 0.f;
     float m_MenuCursorSmoothY = 0.f;
     int m_MenuCursorX = 0;

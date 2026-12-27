@@ -5894,7 +5894,7 @@ bool VR::DrawNewUiLayerTo(IDirect3DDevice9* device, IDirect3DSurface9* dst, floa
         {
             if (IDirect3DPixelShader9* ps = MenuBackdropShader(device))
             {
-                const float k[4] = { maxDarkAlpha < 0.f ? 0.f : maxDarkAlpha, 0.f, 0.f, 0.f };
+                const float k[4] = { maxDarkAlpha < 0.f ? 0.f : maxDarkAlpha, 1.f - 1.5f / static_cast<float>(td.Height), 0.f, 0.f };
                 device->SetPixelShader(ps);
                 device->SetPixelShaderConstantF(0, k, 1);
             }
@@ -14356,6 +14356,11 @@ void VR::GetMenuOverlayMetrics(float& distM, float& widthM, float& yOffM) const
     yOffM = bmvr::g_MenuHeightOffsetMeters;
     if (!(distM > 0.2f && distM < 4.f))
         distM = 1.4f;
+    // The main menu standing in its map: a little closer (user 2026-12-27). In the open room the pause menu's
+    // distance looks further away than it does in the level.
+    constexpr float kMainMenuCloserM = 0.3f;
+    if (m_MenuWorld)
+        distM = (std::max)(0.5f, distM - kMainMenuCloserM);
     if (!(widthM > 0.4f && widthM < 4.f))
         widthM = 1.6f;
     if (!(yOffM >= -0.5f && yOffM <= 0.5f))
@@ -14580,7 +14585,7 @@ static const L4D2VROpenXrControllerPoseDesc* PointerPose(const L4D2VROpenXrInput
     return (aim.valid && aim.active) ? &aim : (grip.valid && grip.active) ? &grip : nullptr;
 }
 
-bool VR::IntersectMenuPanelUv(float& u, float& v)
+bool VR::IntersectMenuPanelUv(const L4D2VROpenXrInputStateDesc& input, float& u, float& v)
 {
     if (!m_OpenXrHelperBridgeActive || !m_MenuPanelPoseValid)
         return false;
@@ -14620,7 +14625,7 @@ bool VR::IntersectMenuPanelUv(float& u, float& v)
     auto tryHand = [&](uint32_t hand) -> bool {
         if (hand >= L4D2VR_OPENXR_HAND_COUNT)
             return false;
-        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(m_OpenXrLastInputState, hand);
+        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(input, hand);
         if (!pose)
             return false;
         float dir[3];
@@ -14828,13 +14833,18 @@ void VR::ApplyMenuCursor()
     bool haveHit = false;
     float rawX = 0.f;
     float rawY = 0.f;
+    // The newest poses, not m_OpenXrLastInputState: another thread takes those in when it likes (MenuPointerClock).
+    L4D2VROpenXrInputStateDesc input{};
+    if (!m_OpenXrHelperBridgeActive || !L4D2VR_ReadOpenXrInputState(input))
+        input = m_OpenXrLastInputState;
+    int64_t shownNs = 0;
 
     // HL2VR HandleMenuInput: ray vs the room-fixed menu quad (same plane the
     // OpenXR helper uses for the both-eyes 2D layer). HWND messages stay on
     // the game thread â do not call VGUI IInput from Present.
     {
         float u = 0.f, v = 0.f;
-        if (IntersectMenuPanelUv(u, v))
+        if (IntersectMenuPanelUv(input, u, v))
         {
             rawX = u * static_cast<float>(hudW);
             rawY = v * static_cast<float>(hudH);
@@ -14893,9 +14903,10 @@ void VR::ApplyMenuCursor()
     {
         const uint32_t hand = (m_MenuPointerHand == 0)
             ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT;
-        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(m_OpenXrLastInputState, hand);
+        const L4D2VROpenXrControllerPoseDesc* pose = PointerPose(input, hand);
         if (pose)
         {
+            shownNs = pose->displayTime;
             pointerPos[0] = pose->position[0];
             pointerPos[1] = pose->position[1];
             pointerPos[2] = pose->position[2];
@@ -14957,7 +14968,8 @@ void VR::ApplyMenuCursor()
         // open; a per-frame reference never crossed it at 280 fps.
         constexpr double kMoveHoldMs = 200.0;
         const double nowMoveMs = QpcNowMs();
-        if (dPos >= 0.004f || dAng >= 0.45f)
+        // 0.25 deg (at 0.45 a slow aim stood still and jumped 13 px, 0.15 was restless in a shaky hand; user 2026-12-27).
+        if (dPos >= 0.0025f || dAng >= 0.25f)
         {
             m_MenuPointerMoveMs = nowMoveMs;
             pointerPastDeadZone = true;
@@ -14986,6 +14998,11 @@ void VR::ApplyMenuCursor()
         dt = 0.08f;
     m_MenuCursorSmoothMs = nowMs;
 
+    if (haveHit && shownNs > 0)
+    {
+        const int hz = m_HeadsetNominalHz.load(std::memory_order_relaxed);
+        dt = (std::max)(0.001f, m_MenuPointerClock.Step(shownNs, rawX, rawY, dt, static_cast<float>(hz >= 60 ? hz : 90)));
+    }
     if (haveHit)
     {
         if (!m_MenuCursorSmoothValid)
@@ -27508,11 +27525,11 @@ static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, Layer
     return s_ps;
 }
 
-// Main menu over the background map (MenuBackdropOpacity): the game's
-// translucent backdrop (beige-grey, alpha ~0.74) is scaled so it shows at
-// c0.x opacity; opaque pixels (text, save thumbnails) keep theirs, easing in
-// between alpha 0.93 and 0.99. Keying on dark colour (f3e9ada) missed the
-// beige backdrop and made the black in save thumbnails see-through (user).
+// Main menu over the background map (MenuBackdropOpacity): the game's backdrop is one see-through layer behind the
+// whole page, its colour changing only from left to right (2026-12-27: alpha 0.59 all over). The page's top row has it
+// alone (c0.y), so it can be taken out from under everything else, which keeps its own colour, soft edges and shadows;
+// c0.x of it stays. A page with an opaque top row has none and is left as it is. Keying on dark colour (f3e9ada)
+// made the black in save thumbnails see-through (user).
 static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
 {
     static LayerShaderCache s_cache;
@@ -27521,9 +27538,11 @@ static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
         "float4 k : register(c0);\n"
         "float4 main(float2 uv : TEXCOORD0) : COLOR {\n"
         "  float4 c = tex2D(s, uv);\n"
-        "  float scale = min(1.0, k.x / 0.74);\n"
-        "  float keep = smoothstep(0.93, 0.99, c.a);\n"
-        "  return float4(c.rgb, c.a * lerp(scale, 1.0, keep));\n"
+        "  float4 b = tex2D(s, float2(uv.x, k.y));\n"
+        "  if (b.a > 0.95) return c;\n"
+        "  float own = saturate((c.a - b.a - 0.006) / (0.994 - b.a));\n"
+        "  float a = own + (1.0 - own) * k.x;\n"
+        "  return float4(saturate((c.rgb - (1.0 - own) * (1.0 - k.x) * b.rgb) / max(a, 0.004)), a);\n"
         "}\n";
     return CompileLayerShader(device, s_cache, kSrc, sizeof(kSrc) - 1, "menu_backdrop.hlsl");
 }

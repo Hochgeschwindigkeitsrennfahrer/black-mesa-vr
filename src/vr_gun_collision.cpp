@@ -17,6 +17,7 @@
 #include "vr_engine_offhand.h"
 #include "vr_ladder_rungs.h"
 #include "vr_mag_reload.h"
+#include "vr_npc_touch.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -46,6 +47,8 @@ namespace
                 return false;
             if (m_VR->m_HandTraceNpcsPass && ent && m_VR->IsNearbyNpc(ent))
                 return false;
+            if (m_VR->m_HandTraceNpcBodies && NpcTouch::Has(ent))
+                return false;
             // A door the other hand holds: as a prop, the gun is stopped, not lowered (its aim through the gap stays).
             return m_VR->m_HandTracePropsSolid || !(ent && (m_VR->IsGunPassProp(ent) || m_VR->IsHeldDoor(ent)));
         }
@@ -73,6 +76,19 @@ namespace
         {
             return HandWallFilter::ShouldHitEntity(ent, mask) && !(ent && (m_VR->IsPushableProp(ent) || m_VR->IsHeldDoor(ent)));
         }
+    };
+    // The traces of a hand: characters are met by their hitboxes (NpcTouch::Clip after each trace).
+    class NpcBodiesScope
+    {
+    public:
+        explicit NpcBodiesScope(VR* vr) : m_VR(vr), m_Prev(vr->m_HandTraceNpcBodies) { vr->m_HandTraceNpcBodies = true; }
+        ~NpcBodiesScope() { m_VR->m_HandTraceNpcBodies = m_Prev; }
+        NpcBodiesScope(const NpcBodiesScope&) = delete;
+        NpcBodiesScope& operator=(const NpcBodiesScope&) = delete;
+
+    private:
+        VR* m_VR;
+        bool m_Prev;
     };
     // Hand / weapon traces with every prop solid for the scope (the solid
     // weapon pose, free hands, the grenade hand).
@@ -155,6 +171,8 @@ namespace
     // it was easy to push through).
     constexpr float kProxyResetM = 0.5f;
     constexpr float kProxyTeleportM = 1.2f;
+    constexpr float kProxyShallowM = 0.08f;    // the palm inside something: only just, this far
+    constexpr DWORD kProxyInsideMs = 250;      // ... else let go after this
     // Caught behind a prop in the other hand: it lets go of the hand / weapon sooner than the world does.
     constexpr float kHeldPastM = 0.15f;
     constexpr DWORD kHeldPastMs = 200;
@@ -571,12 +589,23 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
         tr = CGameTrace{};
         tr.fraction = 1.f;
         TraceRayProps(ray, kGunWallMask, &filter, &tr);
+        if (m_HandTraceNpcBodies)
+            NpcTouch::Clip(ray, tr);
         ++m_WallTraceCount;
         return tr.startsolid || tr.fraction < 1.f;
     };
     auto box = [&](const Vector& from, const Vector& to, float h, CGameTrace& tr) {
         return trace(from, to, Vector(-h, -h, -h), Vector(h, h, h), tr);
     };
+    // A body that breathes or walks into the hand takes it along (else the palm starts in it and is let through).
+    if (m_HandTraceNpcBodies && hp.valid && hp.n == hand.n)
+        if (const Vector push = NpcTouch::PushOut(hp.p, hp.at, hand.half, hp.n); push.LengthSqr() > 0.f)
+        {
+            CGameTrace tr;
+            box(hp.p + hp.at[0], hp.p + hp.at[0] + push, palmHalf * 0.5f, tr);
+            if (tr.startsolid || tr.fraction >= 1.f)   // nothing behind it
+                hp.p += push;
+        }
     // "Collision search" (g_CollisionSearchHands, off): as before, or the same answer with fewer traces: one box around
     // several parts' way first, and only when that meets something each of them.
     const bool quick = bmvr::g_CollisionSearchHands;
@@ -789,6 +818,8 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
     const Vector start = hp.p;
     Vector pos = open ? target : start;
     Vector want = target;
+    Vector onSurface = pos;   // pos without the bit off the last surface
+    bool planes = false, inside = false;
     for (int i = 0; i < 3; ++i)
     {
         if ((want - pos).LengthSqr() < 0.0001f)
@@ -801,12 +832,44 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
             break;
         }
         CGameTrace tr;
-        const bool hit = sweep(pos, want, tr);
+        bool hit = sweep(pos, want, tr);
+        if (tr.startsolid && planes)
+        {
+            // The bit off that surface went into the next one: along between them.
+            pos = onSurface;
+            hit = sweep(pos, want, tr);
+            if (tr.startsolid)
+                break;
+        }
         if (tr.startsolid)
         {
-            // The palm inside something (a door closed on it, a mover): let go.
-            pos = target;
-            blocked = false;
+            // The palm inside something (a prop that came back, a mover): out again on the arm's side if it is only just
+            // in, else it waits there a moment. Then, or when nothing is at the controller: let go (user 2026-12-27: it
+            // jumped to the controller at once, again and again, sliding along characters and props).
+            inside = true;
+            CGameTrace out;
+            if (i == 0 && box(chest, pos + palm, palmHalf, out) && !out.startsolid && (out.endpos - palm - pos).Length() < kProxyShallowM * scale)
+            {
+                pos = onSurface = out.endpos - palm;
+                want = target;
+                blocked = planes = true;
+                hp.insideSince = 0;
+                note(out);
+                Vector rest = want - pos;
+                if (const float in = rest.Dot(normal); in < 0.f)
+                    rest -= normal * in;
+                want = pos + rest;
+                continue;
+            }
+            const DWORD ms = std::max<DWORD>(GetTickCount(), 1u);
+            if (!hp.insideSince)
+                hp.insideSince = ms;
+            CGameTrace there;
+            if (ms - hp.insideSince > kProxyInsideMs || !box(target + palm, target + palm, palmHalf, there))
+            {
+                pos = target;
+                blocked = false;
+            }
             break;
         }
         pos += (want - pos) * tr.fraction;
@@ -814,11 +877,15 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
             break;
         blocked = true;
         note(tr);
+        onSurface = pos;
         pos += normal * 0.05f;
         Vector rest = want - pos;
         rest -= normal * rest.Dot(normal);
+        planes = true;
         want = pos + rest;
     }
+    if (!inside)
+        hp.insideSince = 0;
     // The arm (user 2026-12-04: the hand went round a railing, which an arm
     // through it cannot): a step that puts the shoulder-to-hand line through
     // something is not taken, the hand stays. Also when the arm already
@@ -2212,6 +2279,7 @@ void VR::UpdateFreeHandsSolid()
     }
     // Hands stop at props and push them (vr_prop_push.cpp).
     PropsSolidScope solidProps(this);
+    NpcBodiesScope npcBodies(this);
     for (int hnd = 0; hnd < 2; ++hnd)
     {
         const bool left = hnd == 0;
@@ -2227,6 +2295,7 @@ void VR::UpdateFreeHandsSolid()
         if (!isFree)
         {
             m_FreeHandProxy[hnd].valid = false;
+            m_FreeHandGlide[hnd].valid = false;
             m_PushHandPrev[hnd].n = 0;
             m_OffGunValid[hnd] = false;
             std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -2308,6 +2377,7 @@ void VR::UpdateFreeHandsSolid()
                 tr = CGameTrace{};
                 tr.fraction = 1.f;
                 TraceRayProps(ray, kGunWallMask, &filter, &tr);
+                NpcTouch::Clip(ray, tr);
                 ++m_WallTraceCount;
                 return tr.startsolid || tr.fraction < 1.f;
             };
@@ -2354,6 +2424,12 @@ void VR::UpdateFreeHandsSolid()
                     left ? "left" : "right", button[hnd].face.x, button[hnd].face.y, button[hnd].face.z, button[hnd].normal.x,
                     button[hnd].normal.y, button[hnd].normal.z, in);
             }
+        }
+        {
+            static LONGLONG s_last[2];
+            const float dt = qpcF.QuadPart ? static_cast<float>(static_cast<double>(qpc1.QuadPart - s_last[hnd]) / qpcF.QuadPart) : 1.f;
+            s_last[hnd] = qpc1.QuadPart;
+            drawn = m_FreeHandGlide[hnd].Step(drawn, ctrl, dt, scale);
         }
         Vector d = drawn - ctrl;
         {
@@ -3384,6 +3460,7 @@ void VR::UpdateThrowableHandBlock(const Vector& body, float dt)
     Vector normal{};
     // A hand: it stops at props and pushes them (vr_prop_push.cpp).
     PropsSolidScope solidProps(this);
+    NpcBodiesScope npcBodies(this);
     const HeldPropScope heldProp(this, GunHandIsLeft());
     const bool blocked = StepHandAtHeldProp(pivot, hand, chest, scale, normal, m_HandProxy);
     PushPropsWithHandProxy(2, m_HandProxy.p, pivot, hand, GunHandRole());

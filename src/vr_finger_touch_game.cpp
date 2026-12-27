@@ -1,4 +1,5 @@
 #include "vr_finger_touch_game.h"
+#include "vr_npc_touch.h"
 #include "vr.h"
 #include "game.h"
 #include "sdk.h"
@@ -225,6 +226,7 @@ Vector VR::SettleFingers(int hnd, const Vector& at, const Vector& f, const Vecto
             h.at = { tr.endpos.x, tr.endpos.y, tr.endpos.z };
             h.n = { tr.plane.normal.x, tr.plane.normal.y, tr.plane.normal.z };
             h.inside |= FingerFit::Len(h.n) < 0.5f;   // no surface to go by
+            l.moving |= NpcTouch::Has(tr.m_pEnt);   // it never lies still
             // A light prop gives way before the fingers do.
             if (const float kg = PushablePropMass(tr.m_pEnt); kg >= 0.f)
             {
