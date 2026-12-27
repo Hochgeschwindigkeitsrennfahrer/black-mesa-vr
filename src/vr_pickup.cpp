@@ -52,6 +52,9 @@ namespace
     constexpr float kFlyTurnDeg = 200.f;
     constexpr float kFlyEndScale = 0.3f;    // in the palm
 
+    std::atomic<int> g_LastLit[2]{};        // per role: what it had lit last, and when
+    std::atomic<DWORD> g_LastLitMs[2]{};
+
     // Line of sight: the world and its brush entities (doors, glass, crates of brushes; user 2026-12-23: items glowed
     // behind them). Props and other items do not hide it.
     class BrushOnlyFilter : public CTraceFilter
@@ -767,9 +770,9 @@ void VR::UpdatePickupTargets(const Vector& body)
             break;
         }
     }
-    // One item lit once: both hands on it = the off hand's.
-    if (target[0] && target[0] == target[1])
-        target[1] = 0;
+    // Both hands on one: either can take it, it is only drawn once. (It was the off hand's alone: the other hand's press
+    // did nothing on a prop that was lit, user 2026-12-27.)
+    const bool same = target[0] && target[0] == target[1];
     // Shown in red, only where nothing can be taken.
     for (int s = 0; s < 2; ++s)
         if (target[s] || refused[s] == target[1 - s])
@@ -818,6 +821,13 @@ void VR::UpdatePickupTargets(const Vector& body)
     {
         m_PickupTargetCarry[s].store(target[s] && carry[s], std::memory_order_relaxed);
         m_PickupTarget[s].store(target[s], std::memory_order_release);
+        if (target[s])
+        {
+            g_LastLit[s].store(target[s], std::memory_order_relaxed);
+            g_LastLitMs[s].store(now, std::memory_order_relaxed);
+        }
+        if (s == 1 && same)
+            continue;
         const int shown = target[s] ? target[s] : flying[s] ? flying[s] : refused[s];
         if (!shown || (!target[s] && shown != refused[s] && m_PickupFlight[s].state != PickupFlight::kOut))
             continue;
@@ -954,7 +964,25 @@ bool VR::PickupOnUsePress(bool left)
         index = m_PickupTarget[s].load(std::memory_order_acquire);
     }
     if (!index)
+    {
+        // "It was lit and did not come" (user 2026-12-27): what this hand had lit last, and how long ago.
+        static int s_missLogs;
+        if (const int own = off ? 0 : 1; s_missLogs < 80 && g_LastLit[own].load(std::memory_order_relaxed))
+        {
+            ++s_missLogs;
+            Game::logMsg("Pickup by pointing: press with nothing lit (%s hand): last lit entity %d, %lu ms ago; other hand's %d",
+                off ? "off" : "gun", g_LastLit[own].load(std::memory_order_relaxed),
+                static_cast<unsigned long>(GetTickCount() - g_LastLitMs[own].load(std::memory_order_relaxed)),
+                m_PickupTarget[1 - own].load(std::memory_order_relaxed));
+        }
         return false;
+    }
+    // The other hand had it lit too: this one has it now.
+    if (m_PickupTarget[1 - s].load(std::memory_order_acquire) == index)
+    {
+        m_PickupTarget[1 - s].store(0, std::memory_order_release);
+        EndPickupGlowNow(1 - s);
+    }
     m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
     if (m_PickupTargetCarry[s].load(std::memory_order_relaxed))
@@ -1143,8 +1171,7 @@ bool VR::StashOnUsePress(int h)
 {
     int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
     int index = m_PickupTarget[s].load(std::memory_order_acquire);
-    // With both hands at it, it is lit for the off hand only. The hand that presses gets it: it flew to the other one and
-    // was used at once, never brought to the chest (user 2026-12-26).
+    // Lit for the other hand only: the hand that presses gets it (user 2026-12-26: it flew to the other one and was used).
     if (!index && (s == 0 || m_EmptyHands || !m_HasHeldWeapon) && !HandsNow().Full(h))
     {
         s = 1 - s;
@@ -1196,6 +1223,11 @@ bool VR::StashOnUsePress(int h)
     }
     m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
+    if (m_PickupTarget[1 - s].load(std::memory_order_acquire) == index)
+    {
+        m_PickupTarget[1 - s].store(0, std::memory_order_release);
+        EndPickupGlowNow(1 - s);
+    }
     EndPickupGlowNow(s);
     if (place == StashPlace::Chest)
         ShowUsageHint(UsageHint::StashHealth, "PUT AWAY AT YOUR CHEST");
