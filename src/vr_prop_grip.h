@@ -146,14 +146,14 @@ namespace PropGrip
         float turned = 0.f;
         float cost = 0.f;
         int tries = 0;
-        bool mag = false;         // the fingers are Hand's own for a magazine (MagGrip), bend and swing unused
+        int baked = 0;            // 1 = the fingers of MagGrip's magazine, 2 = of its shell; bend and swing unused
     };
 
-    // The hand on a magazine, which has a baked pose (vr_held_mag_grip.h), for one glove.
+    // The hand on a magazine and on a shell, which have baked poses (vr_held_mag_grip.h), for one glove.
     struct MagGrip
     {
         bool ok = false;
-        M34 skin[5][3];           // the finger joints' skinning, glove space
+        M34 skin[2][5][3];        // [magazine, shell]: the finger joints' skinning, glove space
         M34 wrist;                // the wrist bone in the hand frame, no scale
         float unit = 1.f;         // game units per unit of the hand's model
     };
