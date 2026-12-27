@@ -544,8 +544,8 @@ void VR::UpdateHeldProps(bool& leftUse, bool& rightUse)
         const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
         int index = m_PickupTarget[s].load(std::memory_order_acquire);
         const bool item = index && !m_PickupTargetCarry[s].load(std::memory_order_relaxed);
-        if (!index)
-            index = HandAimEntityIndex(h == 0, nullptr);
+        if (!index && !(bmvr::PickupGrabOn() && bmvr::g_PickupCarryGlow))
+            index = HandAimEntityIndex(h == 0, nullptr);   // else only what is lit (user 2026-12-27)
         PropBox box, other;
         M34 room;
         void* server = index > 0 ? m_Game->ServerEntityByIndex(index) : nullptr;

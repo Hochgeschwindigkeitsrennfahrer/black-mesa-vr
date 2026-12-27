@@ -54,6 +54,8 @@ namespace
 
     std::atomic<int> g_LastLit[2]{};        // per role: what it had lit last, and when
     std::atomic<DWORD> g_LastLitMs[2]{};
+    std::atomic<bool> g_LastLitCarry[2]{};
+    constexpr DWORD kLitGraceMs = 250;      // a prop lit until just before the press: the squeeze moved the aim
 
     // Line of sight: the world and its brush entities (doors, glass, crates of brushes; user 2026-12-23: items glowed
     // behind them). Props and other items do not hide it.
@@ -843,6 +845,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         {
             g_LastLit[s].store(target[s], std::memory_order_relaxed);
             g_LastLitMs[s].store(now, std::memory_order_relaxed);
+            g_LastLitCarry[s].store(carry[s], std::memory_order_relaxed);
         }
         if (s == 1 && same)
             continue;
@@ -972,6 +975,19 @@ void VR::EndPickupGlowNow(int hand)
     m_PickupGlow[hand].offMs = 0;
 }
 
+// The game's Use finds a prop by its own, wider aim: one that was not lit came to the hand too (user 2026-12-27). True: lit
+// for the press, or not one that can be lit (the game's then), or the hand is at it.
+bool VR::PropMayBeUsed(int h, int index) const
+{
+    if (!bmvr::PickupGrabOn() || !bmvr::g_PickupCarryGlow || index == HeavyPropGripped())
+        return true;
+    if (m_CarryRequestIndex.load(std::memory_order_relaxed) == index
+        && GetTickCount() - m_CarryRequestMs.load(std::memory_order_relaxed) < 1000)
+        return true;
+    const bool canBeLit = std::any_of(m_PickupCands.begin(), m_PickupCands.end(), [&](const PickupCand& c) { return c.carry && c.index == index; });
+    return !canBeLit || HandTakesProp(h, index, PropAsk::Grip);
+}
+
 bool VR::PickupOnUsePress(bool left)
 {
     if (!bmvr::PickupGrabOn())
@@ -984,6 +1000,16 @@ bool VR::PickupOnUsePress(bool left)
     {
         s = 1 - s;
         index = m_PickupTarget[s].load(std::memory_order_acquire);
+    }
+    bool carry = m_PickupTargetCarry[s].load(std::memory_order_relaxed);
+    if (const int own = off ? 0 : 1, last = g_LastLit[own].load(std::memory_order_relaxed); !index && last
+        && g_LastLitCarry[own].load(std::memory_order_relaxed)
+        && GetTickCount() - g_LastLitMs[own].load(std::memory_order_relaxed) <= kLitGraceMs
+        && HandTakesProp(left ? 0 : 1, last, PropAsk::Lit))
+    {
+        s = own;
+        index = last;
+        carry = true;
     }
     if (!index)
     {
@@ -1007,7 +1033,7 @@ bool VR::PickupOnUsePress(bool left)
     }
     m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
-    if (m_PickupTargetCarry[s].load(std::memory_order_relaxed))
+    if (carry)
     {
         EndPickupGlowNow(s);
         // A prop: the press stays the game's Use (its carry, its latch and

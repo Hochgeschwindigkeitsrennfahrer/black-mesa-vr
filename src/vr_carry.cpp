@@ -1686,6 +1686,13 @@ bool VR::CarryFromGame(void* prop)
         return false;
     int h = m_GrabLatched ? (m_GrabHandLeft ? 0 : 1) : m_FreeUseHeld.load(std::memory_order_acquire)
         ? (m_FreeUseLeft.load(std::memory_order_relaxed) ? 0 : 1) : m_LastGrabHandLeft ? 0 : 1;
+    if (!PropMayBeUsed(h, index))
+    {
+        static int s_logs;
+        if (s_logs++ < 60)
+            Game::logMsg("Physical carry: entity %d not taken, it was not lit (%s hand)", index, h == 0 ? "left" : "right");
+        return true;
+    }
     if (!HeavyPropMayBeCarried(index, h))
         return true;
     if (g_H[h].active || CarryOwnsServerEntity(prop))
