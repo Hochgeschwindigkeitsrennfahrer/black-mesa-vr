@@ -138,6 +138,8 @@ add_dependencies(d3d9 bmvr_offset_table)
 # New copy-pasted code is a warning, never an error (skipped without Python).
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+  add_custom_command(TARGET d3d9 POST_BUILD
+    COMMAND "${Python3_EXECUTABLE}" -I "${ROOT}/tools/check_tls_align.py" "$<TARGET_FILE:d3d9>" VERBATIM)
   add_custom_target(bmvr_duplicates
     COMMAND "${Python3_EXECUTABLE}" -I "${ROOT}/tools/find_duplicates.py" --new
     COMMENT "BMVR: check for new duplicate code"
