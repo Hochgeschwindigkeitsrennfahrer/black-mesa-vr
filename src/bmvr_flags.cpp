@@ -911,7 +911,7 @@ namespace bmvr
     float g_MenuForwardMeters = 1.7f;   // user 2026-12-08 (was 1.4)
     float g_MenuWidthMeters = 1.6f;
     float g_MenuHeightOffsetMeters = -0.02f;
-    float g_MenuCursorSmoothSec = 0.05f;
+    float g_MenuCursorSmoothSec = 0.1f;   // 0.05 before: calmer for a shaky hand (user 2026-12-27)
 
     static HMODULE g_Module = nullptr;
     static std::mutex g_LogMutex;

@@ -15006,8 +15006,8 @@ void VR::ApplyMenuCursor()
         // open; a per-frame reference never crossed it at 280 fps.
         constexpr double kMoveHoldMs = 200.0;
         const double nowMoveMs = QpcNowMs();
-        // 0.15 deg (0.45 before: a slow aim stood still and jumped 13 px, user 2026-12-27).
-        if (dPos >= 0.0015f || dAng >= 0.15f)
+        // 0.25 deg (at 0.45 a slow aim stood still and jumped 13 px, 0.15 was restless in a shaky hand; user 2026-12-27).
+        if (dPos >= 0.0025f || dAng >= 0.25f)
         {
             m_MenuPointerMoveMs = nowMoveMs;
             pointerPastDeadZone = true;
