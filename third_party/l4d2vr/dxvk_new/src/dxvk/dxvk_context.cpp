@@ -1635,6 +1635,13 @@ namespace dxvk {
   void DxvkContext::bmvrSwapImageStorage(
     const Rc<DxvkImage>&            a,
     const Rc<DxvkImage>&            b) {
+    // As copyImage: end the pass, which also runs a resolve put off to its end.
+    // That resolve's target is no attachment, so the loop below misses it: it
+    // landed in the storage given away here, and the scene copy kept an old,
+    // already post-processed picture (white pumping / smears with eye MSAA in
+    // frames that draw nothing between the resolve and the copy).
+    spillRenderPass(true);
+
     // Bring both images to their default layout first (as invalidateImage
     // does for one), so each storage is in the layout the other expects.
     for (const Rc<DxvkImage>* p : { &a, &b }) {
