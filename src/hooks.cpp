@@ -15173,6 +15173,8 @@ namespace
             void** vt = *reinterpret_cast<void***>(thinkable);
             if (reinterpret_cast<uintptr_t>(vt[1]) == s_fn)
             {
+                if (!*(reinterpret_cast<const unsigned char*>(ent) + Offsets::kC_PropFlare_Active))
+                    return false;   // unlit or burnt out: the think would light it up without a fire
                 InvalidateBoneCache(ent);   // the attachment from the snapped pose
                 reinterpret_cast<tClientThink>(s_fn)(thinkable);
                 return true;

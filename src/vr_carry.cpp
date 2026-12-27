@@ -30,6 +30,7 @@
 #include "vr_crate_smack.h"
 #include "in_buttons.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -132,6 +133,30 @@ namespace
             localRot.c[c] = Vector(m.m[0][c], m.m[1][c], m.m[2][c]);
         localPos = Vector(m.m[0][3], m.m[1][3], m.m[2][3]);
     }
+
+    // A prop taken from further away is drawn on its way from where it lay to the hand. The server's is slower (it must not ram
+    // what is in between), so its distance only counts once it has had the time to get there.
+    struct Reach
+    {
+        PropGrip::M34 from;   // where it lay, in the world
+        double t0 = 0.0, until = 0.0;
+        float sec = 0.f;      // 0 = it was at the hand already
+        void Begin(const PropGrip::M34& lay, float dist, double now)
+        {
+            from = lay;
+            t0 = now;
+            sec = dist > 0.5f ? std::clamp(dist / 500.f, 0.03f, 0.09f) : 0.f;
+            until = sec > 0.f ? now + 0.1 + dist / 300.f : 0.0;   // 300 u/s: CarryTick's kMostCatchUp
+        }
+        bool ServerOnItsWay(double now) const { return now < until; }
+        PropGrip::M34 At(const PropGrip::M34& held, double now) const
+        {
+            if (sec <= 0.f || now >= t0 + sec)
+                return held;
+            const float left = 1.f - std::clamp(static_cast<float>((now - t0) / sec), 0.f, 1.f);
+            return PropGrip::Between(from, held, 1.f - left * left);   // off at once, slower at the hand
+        }
+    };
 
     // Server fields, resolved once per datamap.
     struct PlayerFields
@@ -304,6 +329,7 @@ namespace
         Vector localPos{};
         Mat3 localRot{};
         PropGrip::Eased fit;
+        Reach reach;
         Vector target{};
         bool kit = false;   // a health kit (KitPose)
         float err = 0.f;
@@ -963,6 +989,7 @@ namespace
         Vector localPos{};
         Mat3 localRot{};
         PropGrip::Eased fit;
+        Reach reach;
         PropWeight::What weight;
         PropGrip::V3 boxCentre, boxSize;
         bool kit = false;
@@ -989,6 +1016,7 @@ namespace
         sh.localPos = hold.localPos;
         sh.localRot = hold.localRot;
         sh.fit = hold.fit;
+        sh.reach = hold.reach;
         sh.weight = hold.weight;
         sh.boxCentre = hold.boxCentre;
         sh.boxSize = hold.boxSize;
@@ -1186,17 +1214,28 @@ float VR::HeldPropMass(void* phys) const
     return 0.f;
 }
 
+// The time the held props are drawn for: one for the whole frame, else a moving one is not at the same place in both eyes.
+static std::atomic<double> g_DrawT{ 0.0 };
+static double DrawNow()
+{
+    const double now = NowSec(), frame = g_DrawT.load(std::memory_order_relaxed);
+    return now - frame < 0.05 ? frame : now;
+}
+
 bool VR::CarryDrawPoseOf(int which, int& index, Vector& origin, QAngle& angles) const
 {
+    const double now = DrawNow();
     Shared& sh = g_Shared[which];
     bool left = false;
     Vector localPos{};
     Mat3 localRot{};
     PropGrip::Eased fit;
+    Reach reach;
     {
         std::lock_guard<std::mutex> lock(sh.lock);
-        if (!sh.active || sh.err > kDrawMaxErr)
+        if (!sh.active || (sh.err > kDrawMaxErr && !sh.reach.ServerOnItsWay(now)))
             return false;
+        reach = sh.reach;
         index = sh.index;
         left = sh.left;
         localPos = sh.localPos;
@@ -1205,14 +1244,13 @@ bool VR::CarryDrawPoseOf(int which, int& index, Vector& origin, QAngle& angles) 
     }
     if (which < 2 && HeavyPropPose(index, origin, angles))
         return true;
-    HeldPose(fit, NowSec(), localPos, localRot);
+    HeldPose(fit, now, localPos, localRot);
     Vector hand{};
     QAngle handAng{};
     if (!CarryHandPose(left, hand, handAng))
         return false;
     const Mat3 handRot = FromAngles(handAng);
-    origin = hand + Apply(handRot, localPos);
-    angles = ToAngles(Mul(handRot, localRot));
+    HeavyProps::Unpose(reach.At(GripPose(hand + Apply(handRot, localPos), Mul(handRot, localRot)), now), origin, angles);
     return true;
 }
 
@@ -1272,6 +1310,7 @@ bool VR::CarryPropInHand(bool physicalLeft) const
 
 void VR::CarryCollectGrip(void (*invalidateBones)(void* clientEnt))
 {
+    g_DrawT.store(NowSec(), std::memory_order_relaxed);   // once per frame, before the props are placed
     for (const bool left : { true, false })
     {
         if (!PropGrip::Collecting(left))
@@ -1335,6 +1374,7 @@ void VR::PhysicalCarryHandOver(bool left, const FingerFit::M34* as, const PropGr
     g_H[from] = Carry{};
     c.left = left;
     c.target = Vector(0.f, 0.f, 0.f);
+    c.reach = Reach{};
     float pulled = 0.f;
     if (as && fit)
     {
@@ -1527,7 +1567,9 @@ bool VR::CarryTake(bool left, int index, bool tell, bool gun)
     if (!both)
         PropGrip::Ask(left, byGrip ? GripPose(gunPos, gunRot) : GripPose(ApplyT(handRot, o - hand), MulT(handRot, rot)), { mins.x, mins.y, mins.z },
             { maxs.x, maxs.y, maxs.z });
+    const PropGrip::M34 lay = GripPose(o, rot);
     const float pulled = both ? 0.f : byGrip ? (hand + Apply(handRot, gunPos) - o).Length() : PullIn(o, o + Apply(rot, mid), size, rot, hand);
+    T.reach.Begin(lay, pulled, T.t0);
     T.localPos = byGrip ? gunPos : ApplyT(handRot, o - hand);
     T.localRot = byGrip ? gunRot : MulT(handRot, rot);
     T.crate = cls && (std::strcmp(cls, "CItem_Crate") == 0 || std::strcmp(cls, "CItem_ItemCrate") == 0);

@@ -560,6 +560,10 @@ void VR::UpdateHeldProps(bool& leftUse, bool& rightUse)
             {
                 S.slot[h] = Hands::Slot{};
                 use[h] = false;
+                // A flare lights in its own Use, which this pickup goes without (CProp_Flare, server.dll).
+                char cls[64];
+                if (std::strcmp(ServerItemClass(server, cls), "prop_flare") == 0)
+                    SendEntityInput(server, "TurnOn", PlayerOf(m_Game));
                 Buzz(bmvr::haptics::Ev::Pickup, Role(h));
                 continue;
             }
