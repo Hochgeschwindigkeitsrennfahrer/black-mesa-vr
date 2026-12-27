@@ -5390,8 +5390,8 @@ void VR::PhysicalValveServerTick(void* player)
                     const float v = t.vel * expf(-bmvr::g_DoorFriction * dt), drag = bmvr::g_DoorDrag * dt;
                     t.vel = fabsf(v) <= drag ? 0.f : v - (v > 0.f ? drag : -drag);
                 }
-                // Bumped by a body walking into it, it swings open. Nobody gets in: the map has a player clip right
-                // behind the closed leaf (room_playerclip), so the body stops at it and cannot push on.
+                // Bumped by a body walking into it, it swings open. Nobody gets in: the map has an always solid brush right
+                // behind the closed leaf (g_garage_ambush_blocker), so the body stops at it and cannot push on.
                 const float yaw = (closedYaw + t.rel + 90.f) * 0.0174533f;
                 const Vector step = playerPos - t.bodyWas;
                 if (sinf(yaw) * step.x - cosf(yaw) * step.y > 0.02f && step.LengthSqr() < 400.f && t.vel > -kTrapBumpSpeed
