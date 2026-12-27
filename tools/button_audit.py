@@ -26,10 +26,13 @@ import interactables_audit as A
 _src = open(os.path.join(HERE, '..', 'src', 'vr_button_models.h')).read()
 BUTTON_MODELS = re.findall(r'\{ "([\w.]+\.mdl)",', _src)
 # Palm-sized ones (slam = true): name -> box centre in the model's frame.
+# Fields after the slam flag (recess, top, ...) may follow.
 SLAM = {}
-for n, a, b in re.findall(r'\{ "([\w.]+\.mdl)", \{([^}]*)\}, \{([^}]*)\}, true \}', _src):
+for n, a, b in re.findall(r'\{ "([\w.]+\.mdl)", \{([^}]*)\}, \{([^}]*)\}, true\b', _src):
     v = [[float(x.strip().rstrip('f')) for x in t.split(',')] for t in (a, b)]
     SLAM[n] = [(v[0][i] + v[1][i]) / 2 for i in range(3)]
+if not SLAM:
+    sys.exit('no slam models read from src/vr_button_models.h: its layout changed, fix the pattern above')
 
 BIG, MAXB = 32.0, 64.0
 steam = os.path.expanduser('~/.local/share/Steam/steamapps')
