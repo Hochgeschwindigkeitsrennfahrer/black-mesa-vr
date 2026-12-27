@@ -171,6 +171,8 @@ namespace
     // it was easy to push through).
     constexpr float kProxyResetM = 0.5f;
     constexpr float kProxyTeleportM = 1.2f;
+    constexpr float kProxyShallowM = 0.08f;    // the palm inside something: only just, this far
+    constexpr DWORD kProxyInsideMs = 250;      // ... else let go after this
     // Caught behind a prop in the other hand: it lets go of the hand / weapon sooner than the world does.
     constexpr float kHeldPastM = 0.15f;
     constexpr DWORD kHeldPastMs = 200;
@@ -816,6 +818,8 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
     const Vector start = hp.p;
     Vector pos = open ? target : start;
     Vector want = target;
+    Vector onSurface = pos;   // pos without the bit off the last surface
+    bool planes = false, inside = false;
     for (int i = 0; i < 3; ++i)
     {
         if ((want - pos).LengthSqr() < 0.0001f)
@@ -828,12 +832,44 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
             break;
         }
         CGameTrace tr;
-        const bool hit = sweep(pos, want, tr);
+        bool hit = sweep(pos, want, tr);
+        if (tr.startsolid && planes)
+        {
+            // The bit off that surface went into the next one: along between them.
+            pos = onSurface;
+            hit = sweep(pos, want, tr);
+            if (tr.startsolid)
+                break;
+        }
         if (tr.startsolid)
         {
-            // The palm inside something (a door closed on it, a mover): let go.
-            pos = target;
-            blocked = false;
+            // The palm inside something (a prop that came back, a mover): out again on the arm's side if it is only just
+            // in, else it waits there a moment. Then, or when nothing is at the controller: let go (user 2026-12-27: it
+            // jumped to the controller at once, again and again, sliding along characters and props).
+            inside = true;
+            CGameTrace out;
+            if (i == 0 && box(chest, pos + palm, palmHalf, out) && !out.startsolid && (out.endpos - palm - pos).Length() < kProxyShallowM * scale)
+            {
+                pos = onSurface = out.endpos - palm;
+                want = target;
+                blocked = planes = true;
+                hp.insideSince = 0;
+                note(out);
+                Vector rest = want - pos;
+                if (const float in = rest.Dot(normal); in < 0.f)
+                    rest -= normal * in;
+                want = pos + rest;
+                continue;
+            }
+            const DWORD ms = std::max<DWORD>(GetTickCount(), 1u);
+            if (!hp.insideSince)
+                hp.insideSince = ms;
+            CGameTrace there;
+            if (ms - hp.insideSince > kProxyInsideMs || !box(target + palm, target + palm, palmHalf, there))
+            {
+                pos = target;
+                blocked = false;
+            }
             break;
         }
         pos += (want - pos) * tr.fraction;
@@ -841,11 +877,15 @@ bool VR::StepHandProxy(const Vector& target, const HandShape& hand, const Vector
             break;
         blocked = true;
         note(tr);
+        onSurface = pos;
         pos += normal * 0.05f;
         Vector rest = want - pos;
         rest -= normal * rest.Dot(normal);
+        planes = true;
         want = pos + rest;
     }
+    if (!inside)
+        hp.insideSince = 0;
     // The arm (user 2026-12-04: the hand went round a railing, which an arm
     // through it cannot): a step that puts the shoulder-to-hand line through
     // something is not taken, the hand stays. Also when the arm already
@@ -2255,6 +2295,7 @@ void VR::UpdateFreeHandsSolid()
         if (!isFree)
         {
             m_FreeHandProxy[hnd].valid = false;
+            m_FreeHandGlide[hnd].valid = false;
             m_PushHandPrev[hnd].n = 0;
             m_OffGunValid[hnd] = false;
             std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -2383,6 +2424,12 @@ void VR::UpdateFreeHandsSolid()
                     left ? "left" : "right", button[hnd].face.x, button[hnd].face.y, button[hnd].face.z, button[hnd].normal.x,
                     button[hnd].normal.y, button[hnd].normal.z, in);
             }
+        }
+        {
+            static LONGLONG s_last[2];
+            const float dt = qpcF.QuadPart ? static_cast<float>(static_cast<double>(qpc1.QuadPart - s_last[hnd]) / qpcF.QuadPart) : 1.f;
+            s_last[hnd] = qpc1.QuadPart;
+            drawn = m_FreeHandGlide[hnd].Step(drawn, ctrl, dt, scale);
         }
         Vector d = drawn - ctrl;
         {

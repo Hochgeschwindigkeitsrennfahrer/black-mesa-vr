@@ -16,6 +16,7 @@
 #include "vr_lever_chain.h"
 #include "vr_prop_grip.h"
 #include "vr_prop_weight.h"
+#include "vr_hand_glide.h"
 #include <cstdint>
 #include <array>
 #include <atomic>
@@ -2777,6 +2778,7 @@ public:
         bool valid = false;
         DWORD armSince = 0;      // kept back because its arm crosses something since (0 = not)
         DWORD pastSince = 0;     // caught behind a prop the other hand holds since (PastHeldProp)
+        DWORD insideSince = 0;   // the palm is inside something since
         DWORD throughSince = 0;  // ... on its way through it to the controller
         int n = 0;               // its boxes as of the last step
         int last = 0;            // the box that stopped it last: asked first, nothing else
@@ -2847,6 +2849,7 @@ public:
     };
     FreeHandDebug m_FreeHandDbg[2];          // m_CollisionDbgMutex
     HandProxy m_FreeHandProxy[2];
+    HandGlide m_FreeHandGlide[2];   // ... as drawn
     Vector m_FreeHandShift[2]{};             // tracking space, m_ControllerMutex
     bool m_FreeHandShiftValid[2]{};
     // Off hand vs the held gun + the gun hand's fist (OffhandGunCollision):

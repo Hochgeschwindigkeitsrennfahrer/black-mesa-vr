@@ -290,7 +290,7 @@ Vector NpcTouch::PushOut(const Vector& at, const Vector* parts, const float* hal
         return sum;
     const DWORD now = GetTickCount();
     std::lock_guard<std::mutex> lock(g_Lock);
-    for (int it = 0; it < 6; ++it)
+    for (int it = 0; it < 12; ++it)
     {
         float deepest = 0.f;
         Vector push(0.f, 0.f, 0.f);
