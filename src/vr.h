@@ -1834,6 +1834,8 @@ public:
         QAngle ang{};
         int handle = 0;          // lever: the prop on this pivot, `hinge` its place in the pivot's frame, `ang` the pivot's local angles
         int leaf = 0;            // brush door: the prop on it, which goes with it
+        int bones = 0;           // trapped garage door: the leaf is bones of this prop (hooks.cpp TrapDoorBones), at `rel` off shut
+        float rel = 0.f;
         bool hasCycle = false;   // held: the handle frame too
         float cycle = 0.f;
         float handleDeg = 0.f;

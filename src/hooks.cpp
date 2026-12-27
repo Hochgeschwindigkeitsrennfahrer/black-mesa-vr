@@ -15278,8 +15278,69 @@ namespace
     // moved by the body / the game: drawn at the server's live angle,
     // smoothed, until it has been still long enough for the game's own
     // interpolation to be there too (VR::DoorDrawPoses).
+    // bm_c2a5g's trapped garage door (vr_valves.cpp TrapDoor): bones 118 (the hinge, the root of the leaf), 119..124 (its
+    // pieces) and 125 (the handle) of the explosion's model, all unturned at rest. Set per frame / eye by SnapHeldDoor.
+    std::atomic<int> g_TrapProp{ 0 };                       // 0 = the game's own bones
+    std::atomic<float> g_TrapRel{ 0.f }, g_TrapPress{ 0.f };
+    constexpr int kTrapNumBones = 126, kTrapHingeBone = 118, kTrapHandleBone = 125;
+
+    // The model's bones with the door at the hand's pose. False: not that model.
+    bool TrapDoorBones(int entityIndex, const ModelRenderInfo_t& info, const void* bones, int count, float (*out)[3][4])
+    {
+        if (!bones || count != kTrapNumBones)
+            return false;
+        const float rel = g_TrapRel.load(std::memory_order_relaxed), press = g_TrapPress.load(std::memory_order_relaxed);
+        // Their places in the leaf (.mdl), from the hinge; the hinge from the model's origin.
+        static constexpr float kAt[8][3] = { { -327.783f, -343.f, 54.f }, { 22.671f, 0.f, -27.552f }, { 33.154f, 0.f, 41.289f }, { 12.83f, 0.f, 30.131f },
+            { 27.115f, 0.f, 13.064f }, { 0.f, 0.f, 0.f }, { 4.444f, 0.f, 45.619f }, { 43.74f, -0.955f, -10.391f } };
+        const auto* game = static_cast<const float(*)[3][4]>(bones);
+        std::memcpy(out, game, sizeof(float) * 12 * kTrapNumBones);
+        // The clips turn the model +90 about up; the leaf by `rel` more about its hinge.
+        auto yawAt = [](float deg, const float* t, float m[3][4]) {
+            const float a = deg * 3.14159265f / 180.f, c = cosf(a), n = sinf(a);
+            const float v[3][4] = { { c, -n, 0.f, t[0] }, { n, c, 0.f, t[1] }, { 0.f, 0.f, 1.f, t[2] } };
+            std::memcpy(m, v, sizeof(v));
+        };
+        Vector f{}, r{}, u{};
+        QAngle::AngleVectors(info.angles, &f, &r, &u);
+        const float ent[3][4] = { { f.x, -r.x, u.x, info.origin.x }, { f.y, -r.y, u.y, info.origin.y }, { f.z, -r.z, u.z, info.origin.z } };
+        const float zero[3] = {};
+        float turn[3][4], mesh[3][4], hinge[3][4];
+        yawAt(90.f, zero, turn);
+        MulMatrix3x4(ent, turn, mesh);
+        yawAt(rel, kAt[0], turn);
+        MulMatrix3x4(mesh, turn, hinge);
+        std::memcpy(out[kTrapHingeBone], hinge, sizeof(hinge));
+        for (int k = 1; k < 8; ++k)
+        {
+            float at[3][4];
+            yawAt(0.f, kAt[k], at);
+            if (kTrapHingeBone + k == kTrapHandleBone)
+            {
+                const float a = -press * 3.14159265f / 180.f, c = cosf(a), n = sinf(a);   // down = the clip's way
+                at[0][0] = c;
+                at[0][2] = n;
+                at[2][0] = -n;
+                at[2][2] = c;
+            }
+            MulMatrix3x4(hinge, at, out[kTrapHingeBone + k]);
+        }
+        static bool s_told = false;
+        if (!std::exchange(s_told, true))
+        {
+            float off = 0.f;
+            for (int k = 0; k < 8; ++k)
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 4; ++j)
+                        off = std::max(off, std::fabs(game[kTrapHingeBone + k][i][j] - out[kTrapHingeBone + k][i][j]));
+            Game::logMsg("Trapped door: prop %d drawn at %.1f deg from shut, handle %.0f; the game's own bones are at most %.2f off", entityIndex, rel, press, off);
+        }
+        return true;
+    }
+
     void SnapHeldDoor(bool frameStart)
     {
+        g_TrapProp.store(0, std::memory_order_release);
         if (!Hooks::m_VR || !Hooks::m_Game || !Hooks::m_VR->m_IsVREnabled || !Hooks::m_VR->IsGameplayEligible())
             return;
         VR::DoorDrawPose poses[12];
@@ -15288,6 +15349,13 @@ namespace
         for (int k = 0; k < n; ++k)
         {
             const VR::DoorDrawPose& p = poses[k];
+            if (p.bones)
+            {
+                g_TrapRel.store(p.rel, std::memory_order_relaxed);
+                g_TrapPress.store(p.handleDeg, std::memory_order_relaxed);
+                g_TrapProp.store(p.bones, std::memory_order_release);
+                continue;
+            }
             C_BaseEntity* ent = Hooks::m_Game->GetClientEntity(p.index);
             if (p.hasCycle || p.handle)
                 g_HoldTraceEnt.store(p.handle ? p.handle : p.index, std::memory_order_relaxed);
@@ -22191,6 +22259,11 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         }
         pCustomBoneToWorld = bonesToDraw = mp5Bones;
     }
+
+    float trapBones[kTrapNumBones][3][4];
+    if (!isViewmodel && entityIndex > 0 && state && pCustomBoneToWorld && g_TrapProp.load(std::memory_order_acquire) == entityIndex
+        && TrapDoorBones(entityIndex, info, pCustomBoneToWorld, StudioHdrNumBones(ResolveStudioHdr(state)), trapBones))
+        pCustomBoneToWorld = bonesToDraw = trapBones;
 
     if (!isViewmodel && m_VR && m_VR->MagazineWentInGun(entityIndex))
         return;   // the reload draws it now, the item goes in a moment

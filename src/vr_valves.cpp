@@ -818,6 +818,9 @@ namespace
         // locked one rattles (the game's locked sound); unlocked by the map, it opens by the knob.
         { "door_locked_01.mdl", "props_generic/door_locked_01.mdl", "door_locked_01.mdl", 47.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0, 0, kFixedPress, 2, 0, 1,
             0.f, 0.f, 0.f, false, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 3, 42.4f, 3.2f, 3.4f, 8.4f },
+        // bm_c2a5g's trapped garage door (TrapDoor below): door01_left's leaf and handle inside the explosion's model,
+        // hung without door01_left's root shift (bones and vertices read from the .mdl: every edge within 0.1 u).
+        { "cinderblock_part2.mdl", "props_stu/cinderblock_part2.mdl", "door01_left.mdl", 48.f, 43.74f, -10.39f, 4.56f, -6.47f, 4.4f, 0.f, 0.f, 0, 0, kDoor01Deg, kDoor01N, 0, 1 },
     };
     constexpr int kDoorModelCount = static_cast<int>(sizeof(kDoorModels) / sizeof(kDoorModels[0]));
     constexpr int kGunTuneIndex = 14;          // lever_tune model index of the 50cal's handles (vr_mounted_gun.h)
@@ -1141,6 +1144,7 @@ namespace
     // of the same kind elsewhere on the map: its sound, played here. 0: none.
     struct FakeDoor { int model = 0; Vector hinge{}; Vector latch{}; int lock = 0; bool likeIt = false; };
     constexpr int kFakeDoorIndex = 0x10000;   // past every entity index
+    constexpr int kTrapDoorIndex = kFakeDoorIndex - 1;   // TrapDoor: its button is gone a second after the press
     struct DummyLever
     {
         int button = 0;
@@ -1602,8 +1606,8 @@ namespace
     // part and moves it, the map's button gets its Use at the end of the way (or let go past kLeverFinish).
     //  Plunger: bm_c4a2b's four blasting machines. The T handle hangs on the button, which slides down
     //    m_vecPosition1 -> 2 by itself once used; the hand slides it, the game does the rest.
-    //  Latch: bm_c2a5g's trapped garage door. The door is part of the explosion's model, only its lever
-    //    handle is there to press; nothing moves until the Use sets it off.
+    //  Latch: a lever handle that only sets off its button. bm_c2a5g's trapped garage door is one only with doors
+    //    left on Use: by hand it is a door (TrapDoor).
     //  Twist: bm_c3a2g's containment consoles. The model's own "disengage" clip pulls the red disc out 1.2 u
     //    (cycle 0..1/6), turns it a quarter clockwise (1/6..1/2, smoothstep) and pushes it in; the wrist
     //    drives the turn as on the airlock knobs, the map's clip goes on from there.
@@ -1683,6 +1687,32 @@ namespace
         Vector o{}, f{}, r{}, u{};             // the drawn part's frame
         Vector Point(const float* v) const { return o + Dir(v); }
         Vector Dir(const float* v) const { return f * v[0] - r * v[1] + u * v[2]; }
+    };
+
+    // bm_c2a5g's trapped garage door as a door (user 2026-12-27). To the game it is a button in the doorway; the leaf
+    // and its handle are bones 118..125 of the explosion's model. The hand presses the handle and swings the leaf as
+    // on any door01_left; the button's Use goes out once, with the handle down, and starts the countdown. The map plays
+    // the model's clip half a second later: in its first second it opens the door by itself, then the leaf stands
+    // open until the blast 4 s in. That clip runs on untouched: only the bones are drawn at the hand's pose
+    // (hooks.cpp TrapDoorBones), and from the blast on they are the clip's again.
+    constexpr int kTrapCtl = 1;                      // kHandCtlModels row
+    static_assert(kHandCtlModels[kTrapCtl].name[0] == 'c' && kHandCtlModels[kTrapCtl].name[5] == 'r');
+    constexpr int kTrapDoorModel = kDoorModelCount - 1;
+    static_assert(kDoorModels[kTrapDoorModel].name[0] == 'c');
+    constexpr float kTrapHinge[3] = { 343.f, -327.8f, 54.f };   // in the prop's frame (x forward, y left, z up)
+    constexpr float kTrapOpenDeg = -81.f;            // where the clip leaves the leaf
+    constexpr float kTrapFire = 0.7f;                // handle this far down: the button's Use
+    constexpr float kTrapBlastCycle = 116.f / 270.f; // the clip's blast is frame 120 of 270 (the server steps it by 3)
+    constexpr float kTrapBumpSpeed = 200.f;          // deg/s when the body bumps it
+    constexpr float kTrapBodyHalf = 18.f;            // the hull and a little
+    struct TrapDoor
+    {
+        int button = 0, prop = 0;        // prop 0 = none
+        const void* ent = nullptr;       // the prop: another one at the index = a load
+        bool held = false, fired = false;
+        ULONGLONG firedMs = 0;
+        float rel = 0.f, vel = 0.f, press = 0.f;
+        Vector bodyWas{};
     };
 
     // CBaseEntity::SetLocalOrigin (offsets.h), checked once.
@@ -2493,6 +2523,8 @@ namespace
         double t = 0.0;                                  // when (DoorClockS)
         bool held = false;
         int leaf = 0;                                    // Door::leaf
+        int bones = 0;                                   // TrapDoor::prop: the leaf is bones of this prop
+        float handleDeg = 0.f;                           // ... and its handle's turn
     };
     std::mutex g_DoorPubMutex;
     std::vector<DoorPub> g_DoorPub;
@@ -2513,6 +2545,12 @@ namespace
         g_DoorPub.erase(std::remove_if(g_DoorPub.begin(), g_DoorPub.end(), [&](const DoorPub& q) { return p.t - q.t > 2.0; }),
             g_DoorPub.end());
         g_DoorPub.push_back(p);
+    }
+
+    void UnpublishDoor(int index)
+    {
+        std::lock_guard<std::mutex> lock(g_DoorPubMutex);
+        g_DoorPub.erase(std::remove_if(g_DoorPub.begin(), g_DoorPub.end(), [&](const DoorPub& q) { return q.index == index; }), g_DoorPub.end());
     }
 
     // A door in the player's box (pulled into the body, let go there, pushed
@@ -3278,6 +3316,7 @@ void VR::PhysicalValveServerTick(void* player)
     static std::vector<DummyLever> s_dummies;   // levers that are only drawn (state kept across scans)
     static std::vector<HandCtl> s_ctls;         // plungers, the trapped door handle, twist consoles (state kept across scans)
     static std::vector<TwistEnd> s_twistEnds;
+    static TrapDoor s_trap;
     static Throttle s_throttle;
     static std::vector<Door> s_doors;     // doors the hands open (PhysicalDoors; driving state kept across scans)
     static ULONGLONG s_scanMs = 0;
@@ -3298,6 +3337,9 @@ void VR::PhysicalValveServerTick(void* player)
     }
     if (!bmvr::PhysicalValvesOrLevers() || !m_Game || !player)
     {
+        if (s_trap.prop)
+            UnpublishDoor(kTrapDoorIndex);
+        s_trap = TrapDoor{};
         if (!s_driven.empty() || !s_valves.empty() || !s_levers.empty() || !s_rotWheels.empty() || !s_doors.empty() || !s_dummies.empty() || !s_ctls.empty() || !s_fakeDoors.empty())
         {
             for (const HandCtl& c : s_ctls)   // a console held part way goes back
@@ -4372,6 +4414,24 @@ void VR::PhysicalValveServerTick(void* player)
         const HandCtlRead r = ReadHandCtl(m_Game, c);
         if (!r.ok)
             continue;
+        if (c.model == kTrapCtl && bmvr::DoorsByHand())
+        {
+            // A door to the hands (below).
+            int seq = -1;
+            float cycle = 0.f, rate = 0.f;
+            void* prop = m_Game->ServerEntityByIndex(c.prop);
+            if (!s_trap.prop && r.atStart && !r.locked && ReadPropClip(prop, seq, cycle, rate) && seq == 0)
+            {
+                s_trap = TrapDoor{};
+                s_trap.button = c.index;
+                s_trap.prop = c.prop;
+                s_trap.ent = prop;
+                s_trap.bodyWas = playerPos;
+                if (s_logs++ < 60)
+                    Game::logMsg("Trapped door: button %d, prop %d: a door to the hands", c.index, c.prop);
+            }
+            continue;
+        }
         const HandCtlModel& m = kHandCtlModels[c.model];
         void* ent = m_Game->ServerEntityByIndex(c.index);
         const bool nowHeld = held[0] == c.index || held[1] == c.index;
@@ -5251,6 +5311,130 @@ void VR::PhysicalValveServerTick(void* player)
         DoorFrame(dm, QAngle(0.f, 0.f, 0.f), vi.hF, vi.hR, vi.hU);
         vi.doorStuck = held[0] == index || held[1] == index;
         infos.push_back(vi);
+    }
+
+    if (s_trap.prop)
+    {
+        TrapDoor& t = s_trap;
+        void* prop = m_Game->ServerEntityByIndex(t.prop);
+        HandCtl c;
+        c.index = t.button;
+        c.prop = t.prop;
+        c.model = kTrapCtl;
+        const HandCtlRead b = ReadHandCtl(m_Game, c);   // the button: killed a second after the press
+        int seq = 0;
+        float cycle = 0.f, rate = 0.f;
+        Vector o{}, f{}, r{}, u{};
+        const char* over = prop != t.ent || HandCtlModelOf(prop, kTrapCtl) != kTrapCtl ? "gone (a load)"
+            : !bmvr::DoorsByHand() || !bmvr::ButtonsByHand() ? "doors or buttons not by hand"
+            : !ReadPropClip(prop, seq, cycle, rate) || !bmvr::ladders::ServerWorldPose(m_Game, prop, o, f, r, u) ? "not read"
+            : seq != 0 && (seq != kCtlSeq || cycle >= kTrapBlastCycle) ? "the blast"
+            : !t.fired && (seq != 0 || !b.ok || !b.atStart) ? "set off without the hand"
+            : t.fired && seq == 0 && now - t.firedMs > 3000 ? "the button did nothing" : nullptr;
+        if (over)
+        {
+            Game::logMsg("Trapped door: the map's again: %s (at %.1f deg, clip %d at %.3f)", over, t.rel, seq, cycle);
+            UnpublishDoor(kTrapDoorIndex);
+            t = TrapDoor{};
+        }
+        else
+        {
+            const DoorModel& dm = DoorModelRow(kTrapDoorModel);
+            const HeldDoorIn& in = doorIn[doorIn[1].index == kTrapDoorIndex ? 1 : 0];
+            const bool nowHeld = held[0] == kTrapDoorIndex || held[1] == kTrapDoorIndex;
+            const bool handOn = nowHeld && in.index == kTrapDoorIndex;
+            const Vector hinge = o + f * kTrapHinge[0] - r * kTrapHinge[1] + u * kTrapHinge[2];
+            const float closedYaw = atan2f(f.y, f.x) * 57.2958f;
+            if (nowHeld != t.held)
+            {
+                t.held = nowHeld;
+                if (!nowHeld)
+                    for (int h = 0; h < 2; ++h)
+                        if (throwIndex[h] == kTrapDoorIndex && fabsf(throwVel[h]) > fabsf(t.vel))
+                            t.vel = std::clamp(throwVel[h], -bmvr::g_DoorMaxSpeed, bmvr::g_DoorMaxSpeed);
+                if (s_logs++ < 60)
+                    Game::logMsg(nowHeld ? "Door grab: trapped door at %.1f deg from shut, handle at %.0f" : "Door let go: trapped door at %.1f deg from shut, handle at %.0f, swings on at %.0f deg/s",
+                        t.rel, t.press, t.vel);
+            }
+            t.press = handOn ? std::clamp(in.handleDeg, 0.f, dm.handleMax()) : nowHeld ? t.press : std::max(0.f, t.press - 400.f * dt);
+            if (!t.fired && handOn && t.press >= kTrapFire * dm.handleMax())
+            {
+                t.fired = true;
+                t.firedMs = now;
+                buzz = kTrapDoorIndex;
+                Game::logMsg("Trapped door: handle down (%.0f deg): button %d used, the countdown runs", t.press, t.button);
+                SendUse(m_Game->ServerEntityByIndex(t.button), player);
+            }
+            const float lo = t.fired ? kTrapOpenDeg : 0.f, was = t.rel;
+            bool coasts = false;
+            if (t.fired && handOn)
+            {
+                t.rel = std::clamp(in.rel, lo, 0.f);
+                t.vel = dt > 0.f ? std::clamp(0.5f * t.vel + 0.5f * (t.rel - was) / dt, -bmvr::g_DoorMaxSpeed, bmvr::g_DoorMaxSpeed) : 0.f;
+            }
+            else if (t.fired && !nowHeld)
+            {
+                // As the other doors: pushed or bumped by an open hand or the gun, else it swings on and slows down.
+                if (hitIndex == kTrapDoorIndex && fabsf(hitVel) > fabsf(t.vel))
+                    t.vel = std::clamp(hitVel, -bmvr::g_DoorMaxSpeed, bmvr::g_DoorMaxSpeed);
+                const float most = std::max(1.f, bmvr::g_DoorMaxSpeed * dt);
+                if (pushIndex == kTrapDoorIndex && pushDeg != 0.f && !(t.vel * pushDeg > 0.f && fabsf(t.vel * dt) > fabsf(pushDeg)))
+                {
+                    t.rel += std::clamp(pushDeg, -most, most);
+                    t.vel = dt > 0.f ? std::clamp(0.5f * t.vel + 0.5f * (t.rel - was) / dt, -bmvr::g_DoorMaxSpeed, bmvr::g_DoorMaxSpeed) : 0.f;
+                }
+                else
+                {
+                    t.rel += t.vel * dt;
+                    coasts = t.vel != 0.f;
+                    const float v = t.vel * expf(-bmvr::g_DoorFriction * dt), drag = bmvr::g_DoorDrag * dt;
+                    t.vel = fabsf(v) <= drag ? 0.f : v - (v > 0.f ? drag : -drag);
+                }
+                // Bumped by a body walking into it, it swings open. Nobody gets in: the map has a player clip right
+                // behind the closed leaf (room_playerclip), so the body stops at it and cannot push on.
+                const float yaw = (closedYaw + t.rel + 90.f) * 0.0174533f;
+                const Vector step = playerPos - t.bodyWas;
+                if (sinf(yaw) * step.x - cosf(yaw) * step.y > 0.02f && step.LengthSqr() < 400.f && t.vel > -kTrapBumpSpeed
+                    && DoorHitsBody(hinge, closedYaw + t.rel + 90.f, dm.width, playerPos, kTrapBodyHalf))
+                    t.vel = -kTrapBumpSpeed;
+            }
+            t.bodyWas = playerPos;
+            if (t.rel <= lo || t.rel >= 0.f)
+            {
+                t.rel = std::clamp(t.rel, lo, 0.f);
+                if (!nowHeld && t.vel * (t.rel - 0.5f * lo) >= 0.f)   // into the stop, not away from it
+                    t.vel = 0.f;
+            }
+            DoorPub pub;
+            pub.index = kTrapDoorIndex;
+            pub.bones = t.prop;
+            pub.hinge = hinge;
+            pub.closedYaw = closedYaw;
+            pub.rel = t.rel;
+            pub.vel = coasts ? t.vel : 0.f;
+            pub.lo = lo;
+            pub.t = DoorClockS();
+            pub.held = nowHeld;
+            pub.handleDeg = t.press;
+            PublishDoor(pub);
+            if ((hinge - playerPos).LengthSqr() < kNearHu * kNearHu)
+            {
+                ValveInfo vi;
+                vi.index = kTrapDoorIndex;
+                vi.door = vi.lever = true;
+                vi.model = kDoorTuneBase + kTrapDoorModel;
+                vi.origin = hinge;
+                vi.axis = Vector(0.f, 0.f, 1.f);
+                vi.axisDeg = closedYaw + t.rel;
+                vi.pos = t.rel / kTrapOpenDeg;
+                vi.radius = dm.width;
+                DoorFrame(dm, QAngle(0.f, closedYaw + t.rel, 0.f), vi.hF, vi.hR, vi.hU);
+                vi.handleDeg = t.press;
+                vi.doorRel = t.rel;
+                vi.doorLo = lo;
+                infos.push_back(vi);
+            }
+        }
     }
 
     DoorOutputs(m_Game, s_doors, player);
@@ -6969,7 +7153,11 @@ int VR::DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max)
         o.hasCycle = true;
         for (const DoorPub& q : pubs)
             if (q.index == hp.index)
+            {
                 o.leaf = q.leaf;
+                o.bones = q.bones;
+                o.rel = WrapDeg(hp.ang.y - q.closedYaw);
+            }
         o.cycle = hp.cycle;
         o.handleDeg = hp.handleDeg;
         // Let go, the smoothing starts from here: no jump back to the server's angle.
@@ -6985,12 +7173,22 @@ int VR::DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max)
     if (frameStart)
     {
         s_free.clear();
+        // The trapped door is never the game's to draw: in every frame, its handle too.
+        auto freeBones = [&](const DoorPub& q, float rel) {
+            DoorDrawPose o;
+            o.index = q.index;
+            o.hinge = q.hinge;
+            o.bones = q.bones;
+            o.rel = rel;
+            o.handleDeg = q.handleDeg;
+            s_free.insert(s_free.begin(), o);
+        };
         for (const DoorPub& q : pubs)
         {
             if (isHeld(q.index))
                 continue;
             Smooth& sm = s_smooth[q.index];
-            if (now - q.t > 0.5)
+            if (now - q.t > 0.5 && !q.bones)   // (bones: until the server takes it back, also paused)
             {
                 sm.active = false;   // not stepped any more (off the list, a load): the game's again
                 continue;
@@ -7017,7 +7215,11 @@ int VR::DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max)
                 sm.changeT = now;
             }
             if (!sm.active)
+            {
+                if (q.bones)
+                    freeBones(q, q.rel);
                 continue;
+            }
             const float ahead = static_cast<float>(std::clamp(now - q.t, 0.0, static_cast<double>(kExtrapS)));
             const float target = std::clamp(q.rel + q.vel * ahead, std::min(q.lo, q.rel), std::max(q.hi, q.rel));
             const float dt = static_cast<float>(std::clamp(now - sm.frameT, 0.0, 0.1));
@@ -7026,6 +7228,13 @@ int VR::DoorDrawPoses(bool frameStart, DoorDrawPose* out, int max)
             if (now - sm.changeT > kStillS && fabsf(sm.drawn - q.rel) < 0.05f)
             {
                 sm.active = false;
+                if (q.bones)
+                    freeBones(q, q.rel);
+                continue;
+            }
+            if (q.bones)
+            {
+                freeBones(q, sm.drawn);
                 continue;
             }
             DoorDrawPose o;
