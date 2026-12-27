@@ -547,7 +547,7 @@ public:
     bool OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const;
     // The physical left (false) / right (true) controller's world pose, from
     // the same sample as the gloves and the gun.
-    bool HandWorldPoseForDraw(bool rightPhysical, Vector& pos, QAngle& ang) const;
+    bool HandWorldPoseForDraw(bool rightPhysical, Vector& pos, QAngle& ang, bool wanted = false) const;
     bool ViewmodelIsShotgun() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagShotgun) != 0; }
     bool ViewmodelIsCrossbow() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlagCrossbow) != 0; }
     bool ViewmodelIs357() const { return (m_VmClassFlags.load(std::memory_order_relaxed) & kVmFlag357) != 0; }
@@ -1676,7 +1676,7 @@ public:
     bool HeldPropsMeet(HeavyProps::InHand prop[2], float dt);
     // The drawn hand with what it holds: on the heavy prop it grips, or behind the controller by the weight. Tracking
     // position, world angles; m_ControllerMutex held.
-    void LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang) const;
+    void LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang, bool wanted = false) const;
     bool HeavyHandRoom(int h, FingerFit::M34& room) const;
     FingerFit::M34 HeavyToWorld(const FingerFit::M34& room) const;
     FingerFit::M34 HeavyToRoom(const FingerFit::M34& world, const FingerFit::M34& near_) const;   // near_: a place in it
@@ -1711,7 +1711,7 @@ public:
     void CarryThrowRelease();
     void CarryThrowEnd();
     std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
-    bool CarryHandPose(bool left, Vector& origin, QAngle& angles) const;
+    bool CarryHandPose(bool left, Vector& origin, QAngle& angles, bool wanted = false) const;   // wanted: as the prop is to follow it, not held up by what that is against
     // Any other prop carried in that hand (the glove closes round it, vr_prop_grip_game.h).
     bool CarryPropInHand(bool physicalLeft) const;
     // Game thread, once a frame: the prop's shape for the glove, while a new carry waits for it.

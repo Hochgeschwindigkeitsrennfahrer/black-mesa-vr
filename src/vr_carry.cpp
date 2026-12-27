@@ -381,6 +381,8 @@ namespace
         PropGrip::Eased fit;
         Reach reach;
         InTheWay way;
+        bool arrived = false;   // it has been in the hand: from then on the glove stays on it
+        double nearT = 0.0;     // last within kDrawMaxErr: a hard swing leaves it further behind for a moment
         PropGrip::M34 at;    // where the server has it
         Vector target{};
         bool kit = false;   // a health kit (KitPose)
@@ -1042,7 +1044,7 @@ namespace
         Mat3 localRot{};
         PropGrip::Eased fit;
         Reach reach;
-        bool blocked = false;
+        bool blocked = false, arrived = false;
         PropGrip::M34 at;
         PropWeight::What weight;
         PropGrip::V3 boxCentre, boxSize;
@@ -1071,7 +1073,8 @@ namespace
         sh.localRot = hold.localRot;
         sh.fit = hold.fit;
         sh.reach = hold.reach;
-        sh.blocked = hold.t0 > 0.0 && hold.tickT > 0.0 && (hold.way.Blocked() || hold.err > kDrawMaxErr);
+        sh.arrived = hold.arrived;
+        sh.blocked = hold.arrived && (hold.way.Blocked() || hold.tickT - hold.nearT > 0.15);
         sh.at = hold.at;
         sh.weight = hold.weight;
         sh.boxCentre = hold.boxCentre;
@@ -1145,11 +1148,11 @@ namespace HeavyProps
     }
 }
 
-bool VR::CarryHandPose(bool left, Vector& origin, QAngle& angles) const
+bool VR::CarryHandPose(bool left, Vector& origin, QAngle& angles, bool wanted) const
 {
     // Where that glove is drawn (the bare controller point sat a hand's width
     // beside the drawn left glove, headless 2026-12-07).
-    if (!HandWorldPoseForDraw(!left, origin, angles))
+    if (!HandWorldPoseForDraw(!left, origin, angles, wanted))
         return false;
     return origin.LengthSqr() > 1.f;
 }
@@ -1304,7 +1307,8 @@ bool VR::CarryDrawPoseOf(int which, int& index, Vector& origin, QAngle& angles) 
         return true;
     {
         std::lock_guard<std::mutex> lock(sh.lock);
-        if (!sh.active || sh.index != index || (sh.err > kDrawMaxErr && !sh.reach.ServerOnItsWay(now)))
+        // Held up: the glove is drawn on it (StepPropWeight). One that never got to the hand, or a gun: where the server has it.
+        if (!sh.active || sh.index != index || (sh.err > kDrawMaxErr && !sh.reach.ServerOnItsWay(now) && (which == 2 || !sh.arrived)))
             return false;
         reach = sh.reach;
         left = sh.left;
@@ -1715,7 +1719,7 @@ void VR::CarryTick(void* player, int which)
     Mat3 body = FromAngles(a);
     if (T.kit && !KitPose(phys, o, a, body))
         return;
-    if (!CarryHandPose(T.left, hand, ha))
+    if (!CarryHandPose(T.left, hand, ha, true))
         return;
     if (PropGrip::M34 hold; PropGrip::Answer(T.left, hold))
         T.fit.Add(hold, now);
@@ -1725,7 +1729,7 @@ void VR::CarryTick(void* player, int which)
     const Mat3 handRot = FromAngles(ha), cur = FromAngles(a);
     pos = hand + Apply(handRot, pos);
     rot = Mul(handRot, rot);
-    const float mostBehind = HeavyPropGripped() == T.index ? 30.f : 45.f;   // both gloves are drawn on it: sooner too far
+    const float mostBehind = T.arrived && which < 2 ? 30.f : 45.f;   // the glove is drawn on it: sooner too far
     if (Vector p{}; which < 2 && HeavyPropPose(T.index, p, ha, false))   // in both hands
     {
         pos = p;
@@ -1762,6 +1766,9 @@ void VR::CarryTick(void* player, int which)
     T.err = T.target.LengthSqr() > 0.f ? (o - T.target).Length() : (o - pos).Length();
     T.target = pos;
     T.at = GripPose(o, body);
+    T.arrived = T.arrived || T.err < 6.f;
+    if (T.err < kDrawMaxErr || T.nearT <= 0.0)
+        T.nearT = now;
     if (T.err < mostBehind)
         T.winT = now;
     if (!std::isfinite(v.x + v.y + v.z + w.x + w.y + w.z) || (T.winT > 0.0 && now - T.winT > kBlockedSec))

@@ -62,6 +62,21 @@ namespace
         void Regrip(const M34& at, const M34& to) { room = at; from = to; }
         M34 Now(double now) const { return fit.At(grab, now); }
     };
+    // Against a railing: the prop is drawn there, and the hand stays on it instead of going on without it.
+    struct HeldUp
+    {
+        M34 at;                  // where the server has it, its steps smoothed (world)
+        float share = 0.f;       // 0..1 of the way there
+        bool Step(bool blocked, const M34& server, float dt)   // true: some of it
+        {
+            if (blocked)
+                at = share > 0.f ? PropGrip::Between(at, server, 1.f - std::exp(-dt / 0.04f)) : server;
+            share += ((blocked ? 1.f : 0.f) - share) * (1.f - std::exp(-dt / 0.05f));
+            if (!blocked && share < 0.01f)
+                share = 0.f;
+            return share > 0.f;
+        }
+    };
     // All of it under VR::m_ControllerMutex.
     struct Heavy
     {
@@ -82,15 +97,16 @@ namespace
         PropWeight::Swing swing;
         M34 prop;                // where the hands want it
         M34 shown;               // where it is drawn, the gloves on it: there, or held up by what is in the way
-        M34 stuck;               // ... world
-        float held = 0.f;        // 0..1 of the way to `stuck`
+        HeldUp up;
         double pulled = 0.0;     // the last pull
         double opened = 0.0;     // kShared: the carrying hand let go in a swing
     } H;
     struct Hang                  // a hand against its controller
     {
         bool on = false;
-        V3 move, turn;
+        V3 move, turn;           // as drawn
+        V3 wantMove, wantTurn;   // as the prop is to follow it: without what holds the prop up
+        HeldUp up;
         PropWeight::Swing swing;
         int index = 0;
         bool asGripped = false;  // the prop stays turned to the controller as in `grab` (it was the second hand on it)
@@ -980,7 +996,7 @@ void VR::StepPropWeight()
         if (!H.lifted)
         {
             H.lifted = true;
-            H.held = 0.f;
+            H.up = HeldUp{};
             H.prop = HeavyToRoom(H.drawn, room[0]);
             H.swing.Reset(Shifted(H.prop, mid));
         }
@@ -992,16 +1008,9 @@ void VR::StepPropWeight()
         const M34 want = Shifted(H.pair.Prop(room), mid), at = H.swing.Step(want, l, dt);
         H.prop = Shifted(at, mid * -1.f);
         g_Most.Note(H.index, l.kg, true, want, at);
-        // Against a railing: drawn there, and the hands stay on it instead of going on without it. The server's steps
-        // are smoothed.
         M34 server;
         const bool blocked = HeldBlocked(carried.left ? 0 : 1, server);
-        if (blocked)
-            H.stuck = H.held > 0.f ? PropGrip::Between(H.stuck, server, 1.f - std::exp(-dt / 0.04f)) : server;
-        H.held += ((blocked ? 1.f : 0.f) - H.held) * (1.f - std::exp(-dt / 0.05f));
-        if (!blocked && H.held < 0.01f)
-            H.held = 0.f;
-        H.shown = H.held > 0.f ? PropGrip::Between(H.prop, HeavyToRoom(H.stuck, room[0]), H.held) : H.prop;
+        H.shown = H.up.Step(blocked, server, dt) ? PropGrip::Between(H.prop, HeavyToRoom(H.up.at, room[0]), H.up.share) : H.prop;
         for (int h = 0; h < 2; ++h)
             if (H.hand[h].on)
                 hang(h, Mul(H.shown, PropWeight::Inverse(H.hand[h].Now(now))));
@@ -1057,6 +1066,24 @@ void VR::StepPropWeight()
     for (int h = 0; h < 2; ++h)
         if (!used[h])
             g_Hang[h].index = 0;
+    // One hand's prop held up by something: the glove goes to it, the prop goes on following the hand without that.
+    for (int h = 0; h < 2; ++h)
+    {
+        Hang& g = g_Hang[h];
+        g.wantMove = hangs[h] ? g.move : V3{};
+        g.wantTurn = hangs[h] ? g.turn : V3{};
+        const Carried c = lifted ? Carried{} : HeldIn(h);
+        M34 server;
+        const bool blocked = c.index && HeldBlocked(h, server);
+        if (!c.index || !ok[h])
+            g.up = HeldUp{};
+        else if (g.up.Step(blocked, server, dt))
+        {
+            M34 free = PropWeight::Turned(room[h], g.wantTurn);
+            free.Move(g.wantMove);
+            hang(h, PropGrip::Between(free, HeavyToRoom(Mul(g.up.at, PropWeight::Inverse(c.hold)), room[h]), g.up.share));
+        }
+    }
     if (!carried.index && g_Most.index)
         g_Most.Done(0);
     for (int k = 0; k < 2; ++k)
@@ -1069,7 +1096,7 @@ void VR::StepPropWeight()
         }
 }
 
-void VR::LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang) const
+void VR::LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, QAngle& ang, bool wanted) const
 {
     const int h = physLeft ? 0 : 1;
     M34 world;
@@ -1091,9 +1118,10 @@ void VR::LoadedHandPose(bool physLeft, const Vector& body, Vector& trackingPos, 
     if (!g.on)
         return;
     const float yaw = PairYaw();
-    Unpose(Yawed(PropWeight::Turned(Yawed(Pose(trackingPos, ang), -yaw, false), g.turn), yaw, false), o, a);
-    if (!std::isfinite(a.x) || !std::isfinite(g.move.x))
+    const V3 move = wanted ? g.wantMove : g.move;
+    Unpose(Yawed(PropWeight::Turned(Yawed(Pose(trackingPos, ang), -yaw, false), wanted ? g.wantTurn : g.turn), yaw, false), o, a);
+    if (!std::isfinite(a.x) || !std::isfinite(move.x))
         return;
-    trackingPos += Of(g.move);
+    trackingPos += Of(move);
     ang = a;
 }

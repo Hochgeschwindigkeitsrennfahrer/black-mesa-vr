@@ -30327,7 +30327,7 @@ bool VR::OffhandWorldPoseForDraw(Vector& pos, QAngle& ang) const
     return HandWorldPoseForDraw(bmvr::g_LeftHanded, pos, ang);
 }
 
-bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
+bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang, bool wanted) const
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     bool ok;
@@ -30350,7 +30350,7 @@ bool VR::HandWorldPoseForDraw(bool right, Vector& pos, QAngle& ang) const
     // A hand on a ladder rung is drawn there, as the glove pass places it
     // (the game-drawn hands' pose is relative to that spot; from the bare
     // controller they floated wherever it was, user 2026-12-02).
-    LoadedHandPose(!right, body, tracking, ang);
+    LoadedHandPose(!right, body, tracking, ang, wanted);
     const Vector raw = tracking;
     const bool pinned = PinnedHandDrawPos(!right, body, tracking, nullptr);
     // The game-drawn hand's pose comes from the last glove pass (it runs
