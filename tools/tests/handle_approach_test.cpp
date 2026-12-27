@@ -31,7 +31,7 @@ int main()
     {
         const float d = std::fabs(f - 60) * 39.37f / 90.f;
         g_Handle[0] = f < 90 ? Share(d, kHandle) : 0.f;
-        const float l = Bend(0, t), r = Bend(0, t);
+        const float l = At(0, t).bend, r = At(0, t).bend;
         eyes = eyes && l == r;
         most = std::max(most, std::fabs(l - was));
         top = std::max(top, l);
@@ -39,10 +39,13 @@ int main()
     }
     printf("     bend at most %.2f, %.3f a frame\n", top, most);
     Check(eyes, "both eyes the same");
-    Check(top > 0.3f && top <= kBend, "handle: bends, never past the part");
+    Check(top > 0.2f && top <= kBendHandle, "handle: bends, never past the part");
     Check(most < 0.06f, "handle: no jump between frames");
     Check(was == 0.f, "handle: open again");
-    Check(Bend(1, t) == 0.f, "the other hand is left alone");
-    Check(Bent(0.9f, 0.7f, kBend) == 0.9f && Bent(0.f, 0.7f, kBend) > 0.3f, "a closed hand is never opened");
+    Check(At(1, t).near01 == 0.f, "the other hand is left alone");
+    Check(Bent(0.9f, 0.7f, kBendRung) == 0.9f && Bent(0.f, 0.7f, kBendRung) > 0.3f, "a closed hand is never opened");
+    // On a rung the surface throws the finger from side to side: nothing of it shows at the rung, all of it away from it.
+    const Now on{ kBendRung, 1.f };
+    Check(std::fabs(Curl(0.f, -0.3f, 0.7f, on) - Curl(0.f, 0.9f, 0.7f, on)) < 1e-5f && Curl(0.f, -0.3f, 0.7f, Now{}) == -0.3f, "the surface does not fight the bend at a rung");
     return fails;
 }

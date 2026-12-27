@@ -20,9 +20,9 @@ namespace HandleApproach
     };
     inline constexpr Reach kButton{ 10.f, 18.f };
     inline constexpr Reach kHandle{ 4.f, 12.f };   // grabs within 7 (levers), 8 (doors)
-    inline constexpr Reach kRung{ 4.f, 12.f };     // grabs within 12
-    // How much of the grip the whole bend is.
-    inline constexpr float kBend = 0.5f;
+    inline constexpr Reach kRung{ 7.f, 18.f };     // grabs within 12; the rungs are 12 apart, so all of it anywhere between two
+    // How much of the grip the whole bend is (headset, user 2026-12-27: half was too far at the power switches).
+    inline constexpr float kBendHandle = 0.28f, kBendRung = 0.5f;
     // The bend follows the distance with this lag (seconds): the ticks and a hand grabbing past do not show as jumps.
     inline constexpr float kLag = 0.07f;
 
@@ -35,23 +35,36 @@ namespace HandleApproach
     // How near each physical hand (0 left) is, 0..1. Written by the client tick.
     inline std::atomic<float> g_Handle[2]{}, g_Rung[2]{};
 
-    // Glove pass, per eye: the bend of that hand now. seconds: the same for both eyes.
-    inline float Bend(int hand, float seconds)
+    // Glove pass, per eye: the bend of that hand now, and how near it is (0..1). seconds: the same for both eyes.
+    struct Now
+    {
+        float bend = 0.f, near01 = 0.f;
+    };
+    inline Now At(int hand, float seconds)
     {
         struct State
         {
-            float at = 0.f, seconds = -1.f;
+            Now at;
+            float seconds = -1.f;
         };
         static State s_state[2];
         State& s = s_state[hand];
-        const float to = kBend * std::max(g_Handle[hand].load(std::memory_order_relaxed), g_Rung[hand].load(std::memory_order_relaxed));
+        const float handle = g_Handle[hand].load(std::memory_order_relaxed), rung = g_Rung[hand].load(std::memory_order_relaxed);
+        const Now to{ std::max(kBendHandle * handle, kBendRung * rung), std::max(handle, rung) };
         const float dt = seconds - s.seconds;
         s.seconds = seconds;
         if (dt > 0.f)
-            s.at += (to - s.at) * (dt < 0.25f ? 1.f - std::exp(-dt / kLag) : 1.f);
-        return s.at < 0.002f ? 0.f : s.at;
+        {
+            const float k = dt < 0.25f ? 1.f - std::exp(-dt / kLag) : 1.f;
+            s.at.bend += (to.bend - s.at.bend) * k;
+            s.at.near01 += (to.near01 - s.at.near01) * k;
+        }
+        return s.at.near01 < 0.002f ? Now{} : s.at;
     }
 
     // A finger the player holds at `curl`, bent toward the grip: never opened.
     inline float Bent(float curl, float grip, float bend) { return curl + std::max(0.f, grip - curl) * bend; }
+    // held: as the player holds it; lies: as it lies on a surface (vr_finger_touch.h). The nearer, the less the surface
+    // counts: rungs and rails are solid and push the fingers open against the bend.
+    inline float Curl(float held, float lies, float grip, const Now& n) { return lies + (Bent(held, grip, n.bend) - lies) * n.near01; }
 }

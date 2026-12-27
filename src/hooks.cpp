@@ -18775,8 +18775,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         // Keep the touch flags fresh-false when the step does not run.
         m_VR->m_LadderTouch[0].store(false, std::memory_order_release);
         m_VR->m_LadderTouch[1].store(false, std::memory_order_release);
-        HandleApproach::g_Rung[0].store(0.f, std::memory_order_relaxed);
-        HandleApproach::g_Rung[1].store(0.f, std::memory_order_relaxed);
+        // Not on the per-frame call without a command: it wiped the step's answer each time (the bend twitched, user 2026-12-27).
+        for (int h = 0; h < 2 && cmd->command_number; ++h)
+            HandleApproach::g_Rung[h].store(0.f, std::memory_order_relaxed);
     }
     // Hands only (LaddersBy 0): no stick mount
     // assist and no stick climbing; walking into a ladder does not mount it
