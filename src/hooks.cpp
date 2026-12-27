@@ -13441,6 +13441,125 @@ namespace
         return t_out;
     }
 
+    // The next grenade after a throw (user 2026-12-27: the hand still moved about while it came in): the game's "reload",
+    // 0.33 s, and its 0.2 s blend into the idle swing the hand. The hand is the player's own: it stays in the idle's pose,
+    // the grenade is simply there (the clip's event switches its body group at the start). Pin, throw, draw and holster
+    // play as they are.
+    class NextGrenade
+    {
+    public:
+        // The bones to draw while the next one comes in, else nullptr: the game's own.
+        const void* Bones(unsigned char* hdr, int nBones, const float entity[3][4])
+        {
+            if (!hdr || nBones <= 0 || nBones > kMaxStudioBones || !Hooks::m_Game)
+                return nullptr;
+            if (hdr != m_Hdr || nBones != m_Bones)
+            {
+                m_Hdr = hdr;
+                m_Bones = nBones;
+                m_Have = m_Drawn = m_On = false;
+                m_IdleSince = 0;
+            }
+            int seq = -1;
+            BMVR_TRY
+            {
+                if (void* vm = Hooks::m_Game->GetViewModelEntity())
+                    seq = *reinterpret_cast<int*>(static_cast<char*>(vm) + kViewmodelSequence);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { seq = -1; }
+            const char* label = seq >= 0 ? StudioSequenceLabel(hdr, seq) : nullptr;
+            const bool idle = label && (_stricmp(label, "idle1") == 0 || _stricmp(label, "idle2") == 0);
+            const ULONGLONG now = GetTickCount64();
+            if (!idle)
+                m_IdleSince = 0;
+            else if (!m_IdleSince)
+                m_IdleSince = now;
+            m_Settled = idle && now - m_IdleSince >= kSettleMs;
+            const bool coming = label && _stricmp(label, "reload") == 0;
+            if (coming && !m_On && m_Have && m_Drawn)
+            {
+                m_On = true;
+                m_Start = now;
+                std::memcpy(m_From, m_Last, sizeof(m_From[0]) * nBones);
+                static int s_logs;
+                if (s_logs++ < 5)
+                    Game::logMsg("Next grenade: hand held in its idle pose");
+            }
+            if (m_On && ((!coming && !idle) || m_Settled))
+                m_On = false;
+            if (!m_On)
+                return nullptr;
+            // From where the throw left it, in a moment.
+            const float x = std::min(static_cast<float>(now - m_Start) / kEaseMs, 1.f), t = x * x * (3.f - 2.f * x);
+            for (int i = 0; i < nBones; ++i)
+            {
+                float m[3][4];
+                for (int r = 0; r < 3; ++r)
+                    for (int c = 0; c < 4; ++c)
+                        m[r][c] = m_From[i][r][c] + (m_Idle[i][r][c] - m_From[i][r][c]) * t;
+                if (t < 1.f && !Straighten(m))
+                    std::memcpy(m, m_Idle[i], sizeof(m));
+                MulMatrix3x4(entity, m, m_Out[i]);
+            }
+            return m_Out;
+        }
+        // What was drawn of the game's own (hold: GrenadeHoldCorrection's, or nullptr).
+        void Note(const void* bones, const float entity[3][4], const float (*hold)[4])
+        {
+            if (!m_Hdr || !bones)
+                return;
+            float inv[3][4], toLocal[3][4];
+            InvertMatrix3x4TR(entity, inv);
+            if (hold)
+                MulMatrix3x4(inv, hold, toLocal);
+            else
+                std::memcpy(toLocal, inv, sizeof(toLocal));
+            BMVR_TRY
+            {
+                for (int i = 0; i < m_Bones; ++i)
+                    MulMatrix3x4(toLocal, reinterpret_cast<const float (*)[4]>(static_cast<const float*>(bones) + i * 12), m_Last[i]);
+                m_Drawn = true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) { m_Drawn = false; }
+            if (m_Settled && m_Drawn)
+            {
+                std::memcpy(m_Idle, m_Last, sizeof(m_Idle[0]) * m_Bones);
+                m_Have = true;
+            }
+        }
+    private:
+        static constexpr ULONGLONG kSettleMs = 400;   // of idle: past the blend
+        static constexpr float kEaseMs = 120.f;
+        static bool Straighten(float (&m)[3][4])
+        {
+            Vector x(m[0][0], m[1][0], m[2][0]), y(m[0][1], m[1][1], m[2][1]);
+            const float lx = x.Length();
+            if (lx < 0.1f)
+                return false;
+            x = x * (1.f / lx);
+            y = y - x * x.Dot(y);
+            const float ly = y.Length();
+            if (ly < 0.1f)
+                return false;
+            y = y * (1.f / ly);
+            const Vector z(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x);
+            const Vector* const col[3] = { &x, &y, &z };
+            for (int c = 0; c < 3; ++c)
+            {
+                m[0][c] = col[c]->x;
+                m[1][c] = col[c]->y;
+                m[2][c] = col[c]->z;
+            }
+            return true;
+        }
+        unsigned char* m_Hdr = nullptr;
+        int m_Bones = 0;
+        bool m_Have = false, m_Drawn = false, m_On = false, m_Settled = false;
+        ULONGLONG m_IdleSince = 0, m_Start = 0;
+        float m_Idle[kMaxStudioBones][3][4]{}, m_Last[kMaxStudioBones][3][4]{}, m_From[kMaxStudioBones][3][4]{}, m_Out[kMaxStudioBones][3][4]{};
+    };
+    NextGrenade g_NextGrenade;   // the thread that draws, as the holds above
+
     bool SehCopyAndFixViewmodelMatrices(float* dst, const void* src, int count,
         const float pivot[3], float scale,
         const float yFixOrigin[3], const float right[3], const float up[3], const float fwd[3],
@@ -21677,18 +21796,24 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
             const float* boneDelta = rigidPtr;
             float grenadeDelta[3][4]{};
             const bool snarkModel = modelName && (std::strstr(modelName, "v_squeak") || std::strstr(modelName, "v_Squeak"));
+            const void* nextGrenade = nullptr;
             if (rigidPtr && pCustomBoneToWorld && nBones > 0 && modelName
                 && (std::strstr(modelName, "v_grenade") || std::strstr(modelName, "v_Grenade") || snarkModel))
             {
                 float entity[3][4]{}, hold[3][4]{};
                 BuildMatrix3x4FromOrgAngles(entity, info.origin, info.angles);
-                if (GrenadeHoldCorrection(hdr, pCustomBoneToWorld, nBones, entity, hold, snarkModel))
+                if (!snarkModel)
+                    nextGrenade = g_NextGrenade.Bones(hdr, nBones, entity);
+                const bool held = !nextGrenade && GrenadeHoldCorrection(hdr, pCustomBoneToWorld, nBones, entity, hold, snarkModel);
+                if (held)
                 {
                     MulMatrix3x4(rigidDelta, hold, grenadeDelta);
                     boneDelta = &grenadeDelta[0][0];
                 }
+                if (!snarkModel && !nextGrenade)
+                    g_NextGrenade.Note(pCustomBoneToWorld, entity, held ? hold : nullptr);
             }
-            const void* sourceBones = pCustomBoneToWorld;
+            const void* sourceBones = nextGrenade ? nextGrenade : pCustomBoneToWorld;
             if (rigidPtr && modelName && std::strstr(modelName, "v_tripmine"))
             {
                 float entity[3][4]{};
