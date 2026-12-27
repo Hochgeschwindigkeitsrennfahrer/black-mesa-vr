@@ -2700,12 +2700,12 @@ public:
         int rounds = 0, type = -1;
     };
     StashMag m_StashMags[8];
-    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; int rounds = 0, shells = 0; bool seen = false; } m_PulledMags[8];   // out of guns; an MP5 one is drawn and held as the gun's own, shells (> 0) as loose ones
+    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; int rounds = 0, shells = 0; float itemSize = 0.f; bool seen = false; } m_PulledMags[8];   // out of guns; an MP5 one is drawn and held as the gun's own, shells (> 0) as loose ones
     int m_PulledMagNext = 0;
     void NotePulledMag(int index, void* server, int rounds = 0);
     int PulledRounds(int index) const;
-    void NotePulledMagDrawn(int index, const float bone[12], int shells);  // where the gun's magazine is drawn for it (render thread)
-    bool PulledMagDrawn(int index, float bone[12], int& shells) const;     // false: drawn as the item itself
+    void NotePulledMagDrawn(int index, const float bone[12], int shells, float itemSize);  // where the gun's magazine is drawn for it (render thread)
+    bool PulledMagDrawn(int index, float bone[12], int& shells, float* itemSize = nullptr) const;     // false: drawn as the item itself
     int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;

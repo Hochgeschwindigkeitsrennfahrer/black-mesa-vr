@@ -1118,7 +1118,7 @@ int VR::PulledRounds(int index) const
     return 0;
 }
 
-void VR::NotePulledMagDrawn(int index, const float bone[12], int shells)
+void VR::NotePulledMagDrawn(int index, const float bone[12], int shells, float itemSize)
 {
     std::lock_guard<std::mutex> lock(m_GunMagLock);
     for (PulledMagItem& m : m_PulledMags)
@@ -1126,11 +1126,12 @@ void VR::NotePulledMagDrawn(int index, const float bone[12], int shells)
         {
             std::memcpy(m.drawn, bone, sizeof(m.drawn));
             m.shells = shells;
+            m.itemSize = itemSize;
             m.seen = true;
         }
 }
 
-bool VR::PulledMagDrawn(int index, float bone[12], int& shells) const
+bool VR::PulledMagDrawn(int index, float bone[12], int& shells, float* itemSize) const
 {
     std::lock_guard<std::mutex> lock(m_GunMagLock);
     for (const PulledMagItem& m : m_PulledMags)
@@ -1138,6 +1139,8 @@ bool VR::PulledMagDrawn(int index, float bone[12], int& shells) const
         {
             std::memcpy(bone, m.drawn, sizeof(m.drawn));
             shells = m.shells;
+            if (itemSize)
+                *itemSize = m.itemSize;
             return true;
         }
     return false;

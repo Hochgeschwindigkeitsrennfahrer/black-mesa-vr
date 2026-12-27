@@ -71,7 +71,7 @@ bool DrawPulledMag(void* ecx, void* state, const ModelRenderInfo_t& info, const 
                 bones[b][r][3] = at[r];
     }
     if (Hooks::m_VR)
-        Hooks::m_VR->NotePulledMagDrawn(info.entity_index, &bones[mag][0][0], shells);   // for its outline
+        Hooks::m_VR->NotePulledMagDrawn(info.entity_index, &bones[mag][0][0], shells, len);   // for its outline and its hold
     w.model = model;
     float first[3][4];
     std::memcpy(first, bones[mag], sizeof(first));

@@ -724,9 +724,17 @@ namespace PropGrip
                 && job->parts[0].model.size() > 13 && _stricmp(job->parts[0].model.c_str() + job->parts[0].model.size() - 13, "w_shotbox.mdl") == 0)
             {
                 // Shells or the box itself (Blue Shift, a model pack): its first draw tells, a frame or two after it came out.
-                float bone[12];
-                if (!game->m_VR->PulledMagDrawn(index, bone, job->shells) && MsSince(job->asked) < 100.f)
+                float bone[12], size = 0.f;
+                if (!game->m_VR->PulledMagDrawn(index, bone, job->shells, &size) && MsSince(job->asked) < 100.f)
                     return;
+                // This box is a static prop: its bones come without the item's scale, which the draw puts on round the
+                // entity's place. Without it the shells were held 2.7 units off the hand (user 2026-12-27).
+                M34& b = job->parts[0].bones[0];
+                const float len = FingerFit::Len({ b.m[0][0], b.m[1][0], b.m[2][0] });
+                if (job->shells && size > 1e-3f && len > 1e-3f)
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 4; ++c)
+                            b.m[r][c] = c < 3 ? b.m[r][c] * size / len : job->entity.m[r][3] + (b.m[r][3] - job->entity.m[r][3]) * size / len;
             }
         }
         std::lock_guard<std::mutex> lock(S.lock);
