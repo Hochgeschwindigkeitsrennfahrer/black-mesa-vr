@@ -346,7 +346,7 @@ namespace
         if (!map || !ReadAt(player, s_flags, flags) || !(flags & 1) || !ReadAt(player, s_ground, ground) || !ReadAt(player, s_origin, own))
             return;   // 1 = FL_ONGROUND
         if (ground != 0xFFFFFFFFu)
-            if (void* on = g_Game->ServerEntityByIndex(static_cast<int>(ground & 0xFFF)); on && IsLooseProp(static_cast<IHandleEntity*>(on)))
+            if (void* on = g_Game->ServerEntityByIndex(static_cast<int>(ground & Offsets::kEHandleEntryMask)); on && IsLooseProp(static_cast<IHandleEntity*>(on)))
             {
                 void* phys = nullptr;
                 Vector v{};
