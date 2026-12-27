@@ -1110,10 +1110,8 @@ public:
     uint32_t m_MenuPanelTrackEpoch = 0;
     bool MenuWorldActive() const { return m_MenuWorld; }
     void AnchorMenuWorld(const QAngle& cameraAngles);
-    void MenuWorldServerTick(void* player);
     void AllowMenuWorldMulticore();
     bool m_MenuWorldQueueAllowed = false;   // game thread, this menu map
-    int m_MenuWorldPropTries = 0;   // game thread, 0 = not looked yet, -1 = done
     int m_GameplayFrames = 0;
     uint32_t m_PresentTick = 0;
     uint32_t m_EligiblePresents = 0;

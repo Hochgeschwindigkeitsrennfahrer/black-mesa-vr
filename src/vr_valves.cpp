@@ -8983,38 +8983,6 @@ bool PropSmash::Check(Game* game, void* player, const Prop& p)
     return false;
 }
 
-// Menu map background12 (MenuInMap): the loose tumbleweed 1.2 m beside its camera turns both
-// eyes white as soon as it is in view (the flat menu never looks that way). Its own Kill input,
-// once per load; the map brings it back.
-void VR::MenuWorldServerTick(void* player)
-{
-    if (m_MenuWorldPropTries < 0 || !m_Game || !player)
-        return;
-    if (m_CurrentMapName.find("background12") == std::string::npos)
-    {
-        m_MenuWorldPropTries = -1;
-        return;
-    }
-    if (m_MenuWorldPropTries++ % 30)
-        return;
-    for (int i = 1; i < 2048; ++i)
-    {
-        void* ent = m_Game->ServerEntityByIndex(i);
-        const void* map = ent ? DataMapOf(ent) : nullptr;
-        if (!map || !NameHas(ent, map, "theyseemetumblin"))
-            continue;
-        const bool ok = SendInputOk(ent, "Kill", player);
-        Game::logMsg("Main menu in the map: tumbleweed #%d beside the camera removed (%s)", i, ok ? "ok" : "REFUSED");
-        m_MenuWorldPropTries = -1;
-        return;
-    }
-    if (m_MenuWorldPropTries > 600)
-    {
-        Game::logMsg("Main menu in the map: no tumbleweed found");
-        m_MenuWorldPropTries = -1;
-    }
-}
-
 void VR::PhysicalButtonServerTick(void* player)
 {
     static std::vector<int> s_usables;   // ReadUsable's, for UsableAhead

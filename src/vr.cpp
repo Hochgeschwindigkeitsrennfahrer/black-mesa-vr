@@ -775,6 +775,58 @@ namespace
         out += buf;
     }
 
+    bool ReadSurfaceRgb(IDirect3DDevice9* dev, IDirect3DSurface9* src, const char* what, int step, bool alphaOnly,
+        int& w, int& h, std::vector<uint8_t>& rgb, D3DSURFACE_DESC* descOut);
+
+    // BMVR_AUDIT_LUMA=1: the eye picture's mean brightness before every draw of an audited pair, logged with
+    // the draw that changed it by more than 0.01. Names the draw behind a flash or a blown-out picture. Slow (a GPU
+    // readback per draw); run with Msaa=0, the multisampled scene is not read.
+    void AuditLuma(VR* vr, IDirect3DDevice9* device, IDirect3DSurface9* rt, const void* rtKey, UINT rw, UINT rh, int eye)
+    {
+        static int s_on = -1;
+        if (s_on < 0)
+        {
+            char v[8] = {};
+            s_on = GetEnvironmentVariableA("BMVR_AUDIT_LUMA", v, sizeof(v)) && v[0] == '1';
+        }
+        static IDirect3DSurface9* s_small = nullptr;
+        static D3DFORMAT s_format = D3DFMT_UNKNOWN;
+        static const void* s_key = nullptr;
+        static int s_eye = 0;
+        static float s_luma = 0.f;
+        static char s_material[96] = {};
+        if (!s_on || !vr || !rt || !g_OrigStretchRect || (eye != 1 && eye != 2) || rw != vr->m_RenderWidth || rh != vr->m_RenderHeight)
+            return;
+        D3DSURFACE_DESC d{};
+        if (FAILED(rt->GetDesc(&d)) || (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8))
+            return;
+        if (d.Format != s_format)
+        {
+            if (s_small)
+                s_small->Release();
+            s_small = nullptr;
+            s_format = d.Format;
+            device->CreateRenderTarget(104, 104, d.Format, D3DMULTISAMPLE_NONE, 0, FALSE, &s_small, nullptr);
+        }
+        int w = 0, h = 0;
+        std::vector<uint8_t> rgb;
+        if (!s_small || FAILED(g_OrigStretchRect(device, rt, nullptr, s_small, nullptr, D3DTEXF_POINT))
+            || !ReadSurfaceRgb(device, s_small, "audit luma", 1, false, w, h, rgb, nullptr) || rgb.empty())
+            return;
+        uint64_t sum = 0;
+        for (uint8_t c : rgb)
+            sum += c;
+        const float luma = static_cast<float>(sum) / (255.f * rgb.size());
+        const bool same = rtKey == s_key && eye == s_eye;
+        if (!same || std::fabs(luma - s_luma) > 0.01f)
+            Game::logMsg("audit luma e%d RT %p before seq%u %s: %.3f, was %.3f before %s%s", eye, rtKey, g_AuditSeq,
+                t_AuditMaterial, luma, s_luma, s_material, same ? "" : " (other target)");
+        s_key = rtKey;
+        s_eye = eye;
+        s_luma = luma;
+        strcpy_s(s_material, t_AuditMaterial);
+    }
+
     // Called from every draw while an audit runs.
     void AuditDraw(IDirect3DDevice9* device, UINT prims)
     {
@@ -788,6 +840,8 @@ namespace
         device->GetRenderTarget(0, &rt);
         UINT rw = 0, rh = 0;
         const void* rtKey = AuditSurfaceKey(rt, rw, rh);
+        if (AuditLogging())
+            AuditLuma(vr, device, rt, rtKey, rw, rh, eye);
         if (rt)
             rt->Release();
         if (AuditLogging())
@@ -4032,7 +4086,6 @@ void VR::OnLevelInit(const char* newmap)
     m_MenuWorldCamera = 0;
     m_MenuWorldCameraFrames = 0;
     m_MenuWorldSinceMs = 0;
-    m_MenuWorldPropTries = 0;
     m_MenuWorldQueueAllowed = false;
     if (m_MenuWorld)
     {
@@ -5541,7 +5594,7 @@ namespace
     // 24-bit RGB. 8888, 10-bit and 16F formats; others are only logged.
     // alphaOnly: the alpha channel as grey (layers blended by alpha).
     bool ReadSurfaceRgb(IDirect3DDevice9* dev, IDirect3DSurface9* src, const char* what, int step, bool alphaOnly,
-        int& w, int& h, std::vector<uint8_t>& rgb, D3DSURFACE_DESC* descOut = nullptr)
+        int& w, int& h, std::vector<uint8_t>& rgb, D3DSURFACE_DESC* descOut)
     {
         w = h = 0;
         if (!dev || !src)
@@ -5963,7 +6016,7 @@ void VR::TakeSteamScreenshot(IDirect3DDevice9* dev, uint32_t slot)
     int w = 0, h = 0;
     std::vector<uint8_t> rgb;
     if (slot >= kOpenXrPublishSlots
-        || !ReadSurfaceRgb(dev, m_D9OpenXrPublishSurface[1][slot], "steam screenshot", 1, false, w, h, rgb))
+        || !ReadSurfaceRgb(dev, m_D9OpenXrPublishSurface[1][slot], "steam screenshot", 1, false, w, h, rgb, nullptr))
     {
         Game::logMsg("Steam screenshot: no right eye to read (slot %u)", slot);
         ShowToast("Screenshot failed", 1500);
