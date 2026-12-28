@@ -327,6 +327,23 @@ public:
     // breaks vents through it as the crowbar does (gibs, sounds, OnBreak).
     // Bytes: 55 8B EC 83 EC 78 57 8B F9 8B 0D ?? ?? ?? ?? 85 C9 75 09 33 C0 5F 8B E5 5D C2 04 00.
     static inline int kCBaseEntity_TakeDamage_Server = 0x11C290;
+    // server.dll CBreakableSurface::TraceAttack(const CTakeDamageInfo&, const Vector& dir, trace_t*, CDmgAccumulator*),
+    // thiscall, ret 0x10, vtable slot 66 (+0x108; vtable_slots.py 2026-12-28, beta 27526170 and stable 26768221 alike).
+    // Takes damage +0x30 off m_iHealth; not broken yet: Die (0x190B20) along endpos - startpos; damage type +0x3C & 0x82
+    // (bullet | club): the pane at trace endpos (+0x0C, PanePos 0x191D50) and some beside it fall out (ShatterPane 0x192300,
+    // force dir x 500) and the "GlassImpact" effect uses plane normal +0x18. Its OnTakeDamage (0x191BD0) with crush damage
+    // only calls Die: the window is marked broken with every pane still in it.
+    // Slot 65 (+0x104): CBaseEntity::PassesDamageFilter(const CTakeDamageInfo&), 0x1177F0, ret 4: m_hDamageFilter (+0xF0) null = true.
+    // Called by slot only (an identical function sits beside it): the caller has matched the class CBreakableSurface.
+    static inline int kCBreakableSurface_TraceAttack_Server = 0x192BF0;
+    static constexpr int kServerEntity_TraceAttackVtOff = 0x108;
+    // Its helpers (disassembled 2026-12-28, called by TraceAttack), only for a window that is broken already.
+    // PanePos(const Vector& at, float* across, float* up), ret 0xC: the spot in panes from m_vCorner (+0x438).
+    // bool ShatterPane(int across, int up, const Vector& force, const Vector& at), ret 0x10: that one pane falls out with
+    // its sound; false outside m_nNumWide / m_nNumHigh (+0x41C / +0x420) or when it is out already.
+    static inline int kCBreakableSurface_PanePos_Server = 0x191D50;
+    static inline int kCBreakableSurface_ShatterPane_Server = 0x192300;
+    static constexpr int kServerEntity_PassesDamageFilterVtOff = 0x104;
     // CTakeDamageInfo (server, 0x6C bytes; layout from its copy ctor 0x55850 and the
     // (inflictor, attacker, weapon, damage, type, ...) ctor ending at 0x294DD9): force +0x00,
     // position +0x0C, reported position +0x18, inflictor / attacker / weapon EHANDLE +0x24/+0x28/+0x2C

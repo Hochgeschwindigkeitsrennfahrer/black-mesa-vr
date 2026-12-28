@@ -1523,9 +1523,13 @@ namespace bmvr
     extern float g_ButtonFlatThumbSwingDeg;   // thumb in (+, toward the palm) / out
     extern float g_ButtonPalmFwdCm, g_ButtonPalmSideCm, g_ButtonPalmUpCm;   // press point from the palm centre, controller frame (side + = right)
     extern float g_ButtonPalmRadiusCm;     // press sphere round that point
-    extern bool g_PhysicalVents;           // flat hand / held gun smashes breakable vents (vr_valves.cpp)
+    extern float g_SmashBy;                // vents, windows, glass panes, fire-box glass: 0 off, 1 the held gun, 2 the gun or a bare hand
+    inline bool SmashOn() { return g_SmashBy > 0.5f; }
+    inline bool SmashByHand() { return g_SmashBy > 1.5f; }
     extern float g_VentSmashSpeedCmS;      // hand / gun speed needed for a vent smash, cm/s (0 = any)
     extern float g_VentSmashDamage;        // club damage one smash deals (TakeDamage)
+    extern float g_SmashWindowGunCmS;      // the hand's speed into the glass needed with a gun, cm/s
+    extern float g_SmashWindowHandCmS;     // ... with a bare hand
     extern bool g_PropSmash;               // a swung or thrown prop breaks windows, vents, fire-box glass (vr_prop_smash.h)
     extern float g_PropSmashCmS;           // speed into it needed, cm/s: held prop (the hand's own speed)
     extern float g_PropSmashThrowCmS;      // ... thrown prop from 2 kg (the prop's speed: ~3.7 x the hand's, ThrowScale)

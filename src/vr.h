@@ -1565,6 +1565,12 @@ public:
     // ... and the body touches its machine: the stick walks no further (it slid off the turned box's corner).
     bool StoppedAtPlunger(const Vector& wish) const;
     void PhysicalButtonServerTick(void* player);
+    // The held gun or a bare hand struck hard into a window or glass pane breaks it (vr_glass_smash.cpp). CreateMove.
+    void GlassSmashStep(void* player);
+    // This hand holds something or is on a ladder, valve or lever: no presses, no blows (0 = physical left).
+    bool HandTaken(int hand) const;
+    // Both controllers as tracked, 0 = physical left (tracking space, ControllerTrackingToWorld for the world).
+    void TrackedHands(bool (&valid)[2], Vector (&pos)[2], QAngle (&ang)[2]) const;
     // Glove index-finger point for that physical hand, 0 (off) .. 1 (pointing).
     // A push-bar door's bar in reach (m_DoorBarPalm) counts too: the charger's flat hand.
     float ButtonPointAmount(bool physicalLeft) const

@@ -91,6 +91,7 @@ MODULES = {
         kBmWeaponEquipSwitchJeInsn_Server kCBlackMesaPlayer_Weapon_CanSwitchTo_Server
         kCanSwitchToAmmoJneInsn_Server kDefaultDeployAmmoJneInsn_Server kShotgunEmptyHevPushInsn_Server kShotgunEmptySwitchReturn_Server kCBaseEntity_SetLocalAngles_Server kCBaseEntity_UpdatePhysicsShadow_Server kServerTrackTrainOwnerStoreRva kServerTrackTrainNextRva kServerSetLocalOriginRva
         kCBaseEntity_SetCollisionGroup_Server kCCollisionEvent_ShouldCollide_Server kSpRules_ShouldCollide_Server kCBaseEntity_TakeDamage_Server kCBaseEntity_GetRefEHandle_Server
+        kCBreakableSurface_TraceAttack_Server kCBreakableSurface_PanePos_Server kCBreakableSurface_ShatterPane_Server
         kCBasePlayer_SwitchToNextBestWeapon_Server kExhaustibleEmptySwitchReturn_Server
         kCBasePlayer_SetSuitUpdate_Server kCWeapon_RPG_ItemPostFrame_Server kServerGpGlobalsPtr_Server kCWeapon_RPG_Vtable_Server
         kCBasePlayer_InitVCollision_Server kPhysCreateBbox_Server kCGameMovement_LockTraceFilter_Server kCGameMovement_TracePlayerBBox_Server kCGameMovement_TestPlayerPosition_Server
@@ -120,6 +121,7 @@ SLOTS = {
     'client C_BaseAnimating 4 4': 'kIClientRenderable_LookupAttachment kIClientRenderable_GetAttachmentVec kIClientRenderable_SetupBones',
     'client C_BaseAnimating 4 1': 'kIClientRenderable_GetRenderBoundsWorldspace',
     'server CBaseEntity 0 4': 'kServerEntity_GetDataDescMapVtOff kServerEntity_ObjectCapsVtOff kServerEntity_AcceptInputVtOff',
+    'server CBreakableSurface 0 4': 'kServerEntity_TraceAttackVtOff kServerEntity_PassesDamageFilterVtOff',
     'server CBlackMesaPlayer 0 4': 'kServerPlayer_GetAmmoCountVt kServerPlayer_GiveNamedItemVt',
     'server CBlackMesaBaseWeapon 0 4': 'kServerWeapon_HasAnyAmmoVt',
     'engine CVEngineServer 0 1': 'kEngineServer_PEntityOfEntIndexVt',
