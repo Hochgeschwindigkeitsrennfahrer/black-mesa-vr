@@ -20,7 +20,7 @@
 # kModels, src/vr_valves.cpp kWheelModels / kLeverModels), so a model added
 # there moves its spots to "ok" on the next run. Keep the rules here in step
 # with AddMapEntities (rungs) and PhysicalValveServerTick / ReadLever
-# (valves, levers) when those change.
+# (valves, levers, dials) when those change.
 import argparse, glob, json, lzma, math, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,6 +64,11 @@ def load_hand_tables():
         buttons[name.lower()] = (f(mn), f(mx), rest.strip(' ,').startswith('true'))
     if not doors or not knobs or not buttons:
         sys.exit('could not read the door / knob / button tables from src/ (format changed?)')
+    global COVERED_DIAL
+    m = re.search(r'kCoveredDialButtonHu = ([\d.]+)f', val)
+    if not m:
+        sys.exit('could not read kCoveredDialButtonHu from src/vr_valves.cpp (format changed?)')
+    COVERED_DIAL = float(m.group(1))
     return doors, knobs, buttons
 HAND = None   # load_hand_tables(), set in main
 
@@ -290,6 +295,8 @@ PARENT_KIND = {'func_door': 'slide', 'func_movelinear': 'slide', 'func_door_rota
 PARENT_LABEL = {'slide': 'a part that slides (func_door / func_movelinear: drop-down fire escapes, sliding ladders)',
                 'swing': 'a part that swings (hatches, trapdoors)', 'physbox': 'a physics brush (func_physbox)',
                 'train': 'a train / lift (func_tracktrain / func_train)'}
+NOT_TURNED = {'duty_telephone_cover.mdl', 'w_crowbar.mdl'}   # moved by a button, but nothing a hand turns
+TURN_INPUTS = {'press', 'pressin', 'use', 'toggle', 'open', 'startforward', 'startbackward', 'start'}
 FREE_INPUTS = {'enablemotion', 'wake', 'break', 'enabledamageforces'}
 
 # ---------------------------------------------------------------- one map
@@ -663,19 +670,45 @@ class Map:
             self.item('lever', e, grip, 'check' if reasons else 'ok', reasons, info, sf & 2048)
 
     # ---- dial knobs (kWheelModels knob on a func_rot_button)
+    def knob_kid(self, e):
+        return next((k for k in self.kids(e) if k['model'].lower().split('/')[-1] in HAND[1]), None)
+
+    def covered_dials(self):
+        """(dial, func_button over it or None): dials Use does not reach (kCoveredDialButtonHu)."""
+        out = []
+        for e in self.ents:
+            if e.get('classname') != 'func_rot_button' or int(e.get('spawnflags', '0') or 0) & 1024 or not self.knob_kid(e):
+                continue
+            near = sorted(((length(sub(self.centre(b), vec(e.get('origin')))), i) for i, b in enumerate(self.ents)
+                           if b.get('classname') == 'func_button' and int(b.get('spawnflags', '0') or 0) & 1024 and self.brush(b)))
+            out.append((e, self.ents[near[0][1]] if near and near[0][0] < COVERED_DIAL else None))
+        return out
+
     def knobs(self):
         for e in self.ents:
-            if e.get('classname') != 'func_rot_button' or not int(e.get('spawnflags', '0') or 0) & 1024:
+            c, sf = e.get('classname'), int(e.get('spawnflags', '0') or 0)
+            if c not in ('func_rot_button', 'func_door_rotating') or not self.knob_kid(e) or abs(float(e.get('distance', '90') or 90)) < 30:
                 continue
-            k = [k for k in self.kids(e) if k['model'].lower().split('/')[-1] in HAND[1]]
-            if not k or abs(float(e.get('distance', '90') or 90)) < 30:
-                continue
-            sf = int(e.get('spawnflags', '0') or 0)
             info = ['turns %g deg' % float(e.get('distance', '90') or 90)] + (['starts locked (a script unlocks it)'] if sf & 2048 else [])
-            self.item('knob', e, vec(e.get('origin')), 'check', [('small round knob, turned by the wrist',
-                group('knob', 'Dial knobs that open doors (Xen camp airlocks, Blast Pit power / fuel / entry)',
-                      'Grip the knob, thumb on one side and fingers on the other, and turn your wrist a quarter turn. The other way should do nothing.', TUNE_VALVE))],
-                info, sf & 2048)
+            if c == 'func_door_rotating':
+                self.item('knob', e, vec(e.get('origin')), 'use', [('dial knob on a func_door_rotating: the hands turn dials on a func_rot_button only, Use only' if sf & 256
+                    else 'dial knob on a func_door_rotating without Use: look at what works it', None)], info)
+            elif sf & 1024:
+                self.item('knob', e, vec(e.get('origin')), 'check', [('small round knob, turned by the wrist',
+                    group('knob', 'Dial knobs that open doors (Xen camp airlocks, Blast Pit power / fuel / entry)',
+                          'Grip the knob, thumb on one side and fingers on the other, and turn your wrist a quarter turn. The other way should do nothing.', TUNE_VALVE))],
+                    info, sf & 2048)
+        for e, b in self.covered_dials():
+            info = ['turns %g deg' % float(e.get('distance', '90') or 90)]
+            if not b:
+                self.item('knob', e, vec(e.get('origin')), 'use', [('dial knob without Use and no usable button within %g u over it: the hands leave it alone' % COVERED_DIAL, None)], info)
+                continue
+            sf = int(b.get('spawnflags', '0') or 0)
+            # The button is what the player uses: its name and hammer id.
+            self.item('knob', b, vec(e.get('origin')), 'check', [('dial knob "%s" under an invisible button that presses it: the hand turns the dial, the button gets the Use' % e.get('targetname', ''),
+                group('knob:covered', 'Dial knobs under an invisible button (Xen camp airlock, the last two doors)',
+                      'Grip the knob and turn your wrist a quarter turn: the door opens at the end of the turn. A fingertip on it should do nothing; while locked it should refuse.', TUNE_VALVE))],
+                info + (['starts locked (a script unlocks it)'] if sf & 2048 else []), sf & 2048)
 
     # ---- doors (DoorEligible)
     DOOR_KIND = {
@@ -733,7 +766,8 @@ class Map:
         drawn = [(n, o, a) for n, o, a in props if n in HAND[2]]
         usable = [e for e in self.ents if e.get('classname') in ('func_button', 'func_rot_button')
                   and int(e.get('spawnflags', '0') or 0) & 1024 and self.brush(e)]
-        taken = set()   # buttons that work a lever (LeverButtons)
+        covering = {id(b) for _, b in self.covered_dials() if b}   # turned by hand: knobs()
+        taken = {i for i, e in enumerate(usable) if id(e) in covering}   # and buttons that work a lever (LeverButtons)
         for d in self.ents:
             if d.get('classname') != 'func_door_rotating' or not any(k['model'].lower().split('/')[-1] in self.lever_tab for k in self.kids(d)):
                 continue
@@ -831,6 +865,23 @@ class Map:
         for e in usable:
             if e.get('hammerid') not in listed and e.get('hammerid') not in lever_btn:
                 self.item('finger button', e, self.centre(e), 'use', [('no rule lists this button: look at it', None)], [])
+        # A finger button whose output works something that turns right behind it, with a model on it: a dial, wheel or lever
+        # to the player (bm_c4a1a1 a2b_button was one, listed "ok" until 2026-12-28). Any model: the tables may lack it.
+        for it in self.items:
+            if it['kind'] not in ('finger button', 'big button'):
+                continue
+            e = next((b for b in usable if b.get('hammerid') and b.get('hammerid') == it['hammerid']), None)
+            for t in sorted({t for _, t, i in e['_outputs'] if i in TURN_INPUTS} if e else ()):
+                for r in self.by_name.get(t.lower(), []):
+                    if r is e or r.get('classname') not in ('func_rot_button', 'momentary_rot_button', 'func_rotating', 'func_door_rotating'):
+                        continue
+                    km = [k['model'].lower().split('/')[-1] for k in self.kids(r) if length(sub(vec(k.get('origin')), self.centre(e))) < 16]
+                    km = [m for m in km if m not in NOT_TURNED]
+                    if km:
+                        it['tier'] = 'check'
+                        it['groups'] = sorted(set(it['groups']) | {group('button:turns:' + km[0], 'Buttons that turn a %s behind them' % km[0],
+                            'Look what moves when you press it. If it is a dial, wheel or lever you would rather grab, mark it broken with a note.')})
+                        it['reasons'].append('it works "%s" (%s) right behind it, which turns %s: a dial or lever to the player?' % (r.get('targetname'), r['classname'], km[0]))
         props = [(e['model'].lower().replace('\\', '/').split('/')[-1], vec(e.get('origin')), ent_angles(e)) for e in self.ents
                  if e.get('classname', '').startswith('prop_dynamic') and e.get('model', '').lower().endswith('.mdl')]
         props += [(n.split('/')[-1], o, a) for n, o, a in self.props]
@@ -921,6 +972,8 @@ class Map:
                     best, bd = b, length(sub(c, o))
             if not best and sf & 256:
                 best = d
+            if self.knob_kid(d):
+                continue   # a dial: knobs()
             km = kids[0].get('model', '').lower().split('/')[-1]
             lever_like = km in self.lever_tab or re.search(r'lever|handle|switch|breaker|throw', km)
             if not lever_like:
