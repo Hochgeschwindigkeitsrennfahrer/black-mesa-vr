@@ -8214,6 +8214,13 @@ namespace
         return in;
     }
 
+    // How fast a point at p that moves by `move` a second goes into the button's box, by its nearest surface.
+    float SpeedInto(const ButtonInfo& b, const Vector& p, const Vector& move)
+    {
+        constexpr float kSec = 0.02f;
+        return (ButtonDepth(b, p) - ButtonDepth(b, p - move * kSec)) / kSec;
+    }
+
     // Press depth for this button: the row, at most just short of the
     // middle of its thinnest side (a deeper point can not be reached). A
     // zone at a drawn button (passBox) is that button's surface, not an
@@ -9737,6 +9744,7 @@ void VR::PhysicalButtonStep()
     const bool gunOut = GunInHand();
     const float ucm = (m_VRScale > 1.f ? m_VRScale : 39.37f) * 0.01f;   // units per cm
     float speedCm[2] = { 0.f, 0.f };
+    Vector move[2]{};   // now, in the world, units/s (speedCm is the peak of the last kSlamWindowS)
     for (int h = 0; h < 2; ++h)
     {
         if (!valid[h])
@@ -9763,6 +9771,8 @@ void VR::PhysicalButtonStep()
             }
         const double span = nowS - hist[o].t;
         const float v = span > 0.005 && span < 0.25 ? static_cast<float>((pos[h] - hist[o].p).Length() / span) / ucm : 0.f;
+        if (v > 0.f)
+            move[h] = (ControllerTrackingToWorld(body, pos[h]) - ControllerTrackingToWorld(body, hist[o].p)) * static_cast<float>(1.0 / span);
         if (v >= s_peak[h] || nowS - s_peakT[h] > kSlamWindowS)
         {
             s_peak[h] = v;
@@ -10106,13 +10116,16 @@ void VR::PhysicalButtonStep()
             if (nowS - s_palmFreeS[h] > kSlamWindowS)
                 continue;   // the palm was already in: resting there or pulling out, not a slam
             const float need = b->smash ? bmvr::g_VentSmashSpeedCmS : bmvr::g_ButtonSlamSpeedCmS;
-            if (need > 0.f && speedCm[h] < need)
+            // A button: how fast the hand goes into it as it touches. By its peak, reaching for it quickly and laying the hand
+            // down pressed it (user 2026-12-28: 54..76 cm/s, need 35). Glass keeps the peak.
+            const float into = b->smash ? speedCm[h] : SpeedInto(*b, palm[h], move[h]) / ucm;
+            if (need > 0.f && into < need)
             {
                 if (!s_slowLogged[h])
                 {
                     s_slowLogged[h] = true;
-                    Game::logMsg("Physical button: %s palm on %s %d at %.0f cm/s, needs %.0f: no %s", h == 0 ? "left" : "right",
-                        b->smash ? "vent" : "big button", b->index, speedCm[h], need, b->smash ? "smash" : "press");
+                    Game::logMsg("Physical button: %s palm on %s %d at %.0f cm/s (peak %.0f), needs %.0f: no %s", h == 0 ? "left" : "right",
+                        b->smash ? "vent" : "big button", b->index, into, speedCm[h], need, b->smash ? "smash" : "press");
                 }
                 continue;
             }
@@ -10132,8 +10145,8 @@ void VR::PhysicalButtonStep()
             presses.push_back(b->index);
         Buzz(bmvr::haptics::Ev::ButtonPress, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         if (b->big)
-            Game::logMsg("Physical button: %s palm pressed big button %d at (%.0f,%.0f,%.0f), %.0f cm/s%s", h == 0 ? "left" : "right",
-                b->index, b->origin.x, b->origin.y, b->origin.z, speedCm[h], b->locked ? " (locked: the game refuses)" : "");
+            Game::logMsg("Physical button: %s palm pressed big button %d at (%.0f,%.0f,%.0f), %.0f cm/s into it (peak %.0f)%s", h == 0 ? "left" : "right",
+                b->index, b->origin.x, b->origin.y, b->origin.z, SpeedInto(*b, palm[h], move[h]) / ucm, speedCm[h], b->locked ? " (locked: the game refuses)" : "");
         else
             Game::logMsg("Physical button: %s finger pressed button %d at (%.0f,%.0f,%.0f)%s", h == 0 ? "left" : "right",
                 b->index, b->origin.x, b->origin.y, b->origin.z, b->locked ? " (locked: the game refuses)" : "");
