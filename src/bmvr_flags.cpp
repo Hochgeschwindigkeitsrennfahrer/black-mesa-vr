@@ -768,9 +768,14 @@ namespace bmvr
     float g_ButtonSlamSpeedCmS = 35.f;   // 60 before (user 2026-12-25: should not need such a slam)
     // Smash breakable vent covers / grates with a flat hand or the held gun (new 2026-12-21, user: not as a weapon,
     // vents only). Player row, on. Damage 12 = the vent covers' prop_data health (one push breaks them).
-    bool g_PhysicalVents = true;
+    // One row with the windows below since 2026-12-28 (user); before that a switch for vents only (PhysicalVents).
+    float g_SmashBy = 2.f;
+    static int s_oldVents = -1;
     float g_VentSmashSpeedCmS = 150.f;   // starting value, headset tuning pending
     float g_VentSmashDamage = 12.f;
+    // Windows and glass panes broken by a hard blow with the held gun or a bare hand (user 2026-12-28: "clear intent, so
+    // sufficient speed"). Speeds are starting values, headset tuning pending.
+    float g_SmashWindowGunCmS = 200.f, g_SmashWindowHandCmS = 250.f;
     // Swung or thrown props break windows, vents and fire-box glass (user 2026-12-24). Player row, on.
     bool g_PropSmash = true;
     float g_PropSmashCmS = 250.f, g_PropSmashThrowCmS = 500.f, g_PropSmashLightCmS = 900.f;   // starting values, headset tuning pending
@@ -2245,10 +2250,12 @@ namespace bmvr
                 s_oldBy[3] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalSmallButtons") == 0)
                 s_oldBy[4] = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "SmashBy") == 0)
+                g_SmashBy = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "PropSmash") == 0)
                 g_PropSmash = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalVents") == 0)
-                g_PhysicalVents = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                s_oldVents = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "ButtonFingerStraight") == 0)
             {
                 const float v = static_cast<float>(atof(val));
@@ -2277,6 +2284,8 @@ namespace bmvr
                         { "ButtonSlamSpeed", &g_ButtonSlamSpeedCmS, 0.f, 400.f },
                         { "VentSmashSpeed", &g_VentSmashSpeedCmS, 0.f, 600.f },
                         { "VentSmashDamage", &g_VentSmashDamage, 1.f, 100.f },
+                        { "SmashWindowGunSpeed", &g_SmashWindowGunCmS, 50.f, 800.f },
+                        { "SmashWindowHandSpeed", &g_SmashWindowHandCmS, 50.f, 800.f },
                         { "PropSmashSpeed", &g_PropSmashCmS, 50.f, 1500.f },
                         { "PropSmashThrowSpeed", &g_PropSmashThrowCmS, 50.f, 1500.f },
                         { "PropSmashLightSpeed", &g_PropSmashLightCmS, 50.f, 1500.f },
@@ -3773,6 +3782,17 @@ namespace bmvr
                 "PhysicalSmallButtons", "PhysicalXenLevers", "XenLeversBy", "LadderStickClimb", "ValveUseButton", "DoorUseButton" });
             Log("Physical interactions: old on/off keys migrated: ladders %g, valves %g, levers %g, doors %g, buttons %g (0 by hand, 1 both, 2 the game's way), %s",
                 g_LaddersBy, g_ValvesBy, g_LeversBy, g_DoorsBy, g_ButtonsBy, ok ? "ok" : "FAILED");
+        }
+        if (s_oldVents >= 0)
+        {
+            std::vector<std::pair<std::string, std::string>> set;
+            if (s_oldVents == 0)
+            {
+                g_SmashBy = 0.f;
+                set.emplace_back("SmashBy", "0");
+            }
+            const bool ok = WriteVrConfigValues(set, { "PhysicalVents" });
+            Log("Smash vents and glass: old vents switch (%d) migrated to %g, %s", s_oldVents, g_SmashBy, ok ? "ok" : "FAILED");
         }
         MigrateShippedUserConfig(ExeDir() + L"\\VR\\config.txt");   // after the key migrations above
         g_FoveatedAtStart = g_Foveated > 0.f;

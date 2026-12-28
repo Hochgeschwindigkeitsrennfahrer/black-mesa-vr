@@ -69,6 +69,7 @@ set(BMVR_SOURCES
   src/vr_second_prop.cpp
   src/vr_carry_weapon.cpp
   src/vr_glass_sound.cpp
+  src/vr_glass_smash.cpp
   src/vr_body_radius.cpp
   src/vr_prop_push.cpp
   src/vr_pickup.cpp

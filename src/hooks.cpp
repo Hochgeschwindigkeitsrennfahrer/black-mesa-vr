@@ -18885,6 +18885,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
         m_VR->PhysicalButtonServerTick(serverPlayer);
+        m_VR->GlassSmashStep(serverPlayer);
         // An item taken by pointing (vr_pickup.cpp): its own touch, on the player.
         m_VR->PickupServerTick(serverPlayer);
         m_VR->SatchelReleaseServerTick(serverPlayer);
