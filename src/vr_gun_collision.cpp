@@ -193,6 +193,7 @@ namespace
     // railing and moved down got pulled in through it; the solid pose holds the
     // gun on anything else).
     constexpr float kFrontFacing = 0.5f;
+    constexpr float kPastItHalf = 0.25f;     // the line down the middle of a gun, half size (HU)
     // Head-on: the raw gun this far into the surface = the full lowered pose
     // (less = that share of it, never below the least pose that clears).
     constexpr float kLowerFullPushM = 0.15f;
@@ -3123,7 +3124,20 @@ void VR::UpdateGunWallBlock()
     // short barrel is past the surface before the first trace). That is the
     // head-on case, so it lowers (user 2026-12-06: the glock only went down,
     // never in, logged lower=0.00 depth=6.3 barrel=3.5 on every contact).
-    const bool beside = bmvr::g_WeaponCollision && hitNormal.LengthSqr() > 0.25f && hitNormal.Dot(dir) >= -kFrontFacing;
+    // Unless the line through the middle of the gun is free: then only its thick outline is in a wall beside it. The MP5
+    // aimed through a door gap went fully down at the frame (user 2026-12-28).
+    auto pastIt = [&]() {
+        Ray_t ray;
+        const Vector h(kPastItHalf, kPastItHalf, kPastItHalf);
+        ray.Init(base + shape.a[0], base + shape.b[0], h * -1.f, h);
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        TraceRayProps(ray, kGunWallMask, &filter, &tr);
+        return !tr.startsolid && !(tr.fraction < 1.f);
+    };
+    const bool noNormal = hitNormal.LengthSqr() <= 0.25f;
+    const bool beside = bmvr::g_WeaponCollision
+        && (noNormal ? hitBase == 1 && shape.fromModel && pastIt() : hitNormal.Dot(dir) >= -kFrontFacing);
     if (fromBelow)
         want = 0.f;                // resting on it: no lowering (lift below)
     else if (hitBase == 2)
