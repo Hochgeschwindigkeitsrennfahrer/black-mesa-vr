@@ -566,7 +566,11 @@ struct L4D2VROpenXrBridgeState
     uint32_t helperConsumingFrameId = 0;
     uint32_t helperConsumedFrameId = 0;
     uint32_t helperConsumedCount = 0;
-    uint32_t reservedTail0 = 0;
+    // Helper -> game, headset smoothing (2026-12-28, was reservedTail0; no
+    // version bump: an old helper leaves it 0). 0 = off; else bits 0-3 =
+    // submits every Nth refresh (1 = all), bits 8-27 = time between two head
+    // poses in us. OpenXRHelper64/frame_smoother.h.
+    uint32_t helperSmoothing = 0;
     uint32_t menuQuadGeneration = 0;
     L4D2VROpenXrMenuQuadDesc menuQuad = {};
     // Helper -> game (v19). valid = 0 when the runtime has no STAGE space
@@ -584,5 +588,6 @@ struct L4D2VROpenXrBridgeState
     // point; bits 17-18 = 0 off, 1 keep fast, 2 force blocked.
     // Frame capture ("Save last frames" gesture): bit 19 = keep the ring of
     // recent images; bits 20-27 = request counter, a change writes the ring out.
+    // Bits 28-29 (2026-12-28) = headset smoothing: 0 off, 1 when slow, 2 always.
     uint32_t helperReadWaitUs = 0;
 };

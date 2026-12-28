@@ -656,6 +656,7 @@ namespace bmvr
     extern float g_FoveatedSoftEdge;
     // Panel/log status: "off", "eye-tracked", "fixed (no eye tracking)", ...
     std::string FoveationStatusText();
+    std::string HeadsetSmoothingStatusText();
     extern float g_FoveatedGazeStep;
     // Called on the D3D thread after RT0 changes: stereoEye 1/2 = this eye's
     // world pass (rate image on eye-sized targets), 0 = none. centreU/V =
@@ -1421,10 +1422,11 @@ namespace bmvr
     // controllers, e.g. for hand tremor). Off by default; strength 0..1.
     // Not the crossbow scope's own ScopeGunSmoothSec (zoomed view only).
     extern bool g_MotionSmoothing;
-    // Below the headset rate, draw on every second headset frame so each
-    // frame is shown exactly twice (VR::UpdateHalfRatePacing). Off = as fast
-    // as the game can.
-    extern bool g_HalfRatePacing;
+    // Headset smoothing (GRAPHICS > PERFORMANCE, saved): lets the headset's own
+    // software make the in-between frames. 0 = off (the helper submits every
+    // refresh), 1 = when the game is too slow, 2 = always half rate. The work
+    // is in OpenXRHelper64/frame_smoother.h.
+    extern float g_HeadsetSmoothing;
     // MulticoreMode: a Present that finds the material thread's eye copy
     // already done publishes nothing (21b1748, no old pair re-sent with the
     // next frame's pose). Off = the old Present fallback, for A/B (developer row).

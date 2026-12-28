@@ -69,7 +69,10 @@ void L4D2VR_RequestOpenXrHelperDebugMark(uint32_t seq);
 // "Save last frames": the helper writes its ring of recent images to files.
 void L4D2VR_RequestOpenXrHelperSaveFrames();
 // Cap for the helper's wait for a pair landing just after its read (us, 0 = off).
-void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs, bool stopBeforePickup, uint32_t phaseMode);
+// smoothingMode: headset smoothing, 0 off, 1 when slow, 2 always.
+void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs, bool stopBeforePickup, uint32_t phaseMode, uint32_t smoothingMode);
+// The helper's side of it: every Nth refresh submitted, time between poses. False = off (or an old helper).
+bool L4D2VR_ReadOpenXrHelperSmoothing(uint32_t& divisor, double& poseStepMs);
 void L4D2VR_PublishOpenXrOverlay(uint32_t overlayIndex, const L4D2VROpenXrOverlayDesc& overlay);
 void L4D2VR_PublishOpenXrOverlayFrame(uint32_t frameId);
 void L4D2VR_PublishOpenXrMenuQuad(const L4D2VROpenXrMenuQuadDesc& menu);

@@ -565,6 +565,8 @@ namespace bmvr
               Kind::Float, 0.f, 120.f, nullptr, &g_CpuSampleSeconds },
             { "bmvr_post_copy_swap_alpha", "VR test: post copy swap also on RGB-only passes (1); 2/3 = and clear the owed eye to alpha 0/1 (shows any use of that alpha)",
               Kind::Float, 0.f, 3.f, nullptr, &g_PostCopySwapAlpha },
+            { "bmvr_headset_smoothing", "VR: the headset's own software makes in-between frames (0 off, 1 when the game is too slow, 2 always half rate; must be on in the VR software too)",
+              Kind::Float, 0.f, 2.f, nullptr, &g_HeadsetSmoothing },
             { "bmvr_foveated", "VR: foveated rendering, coarser shading away from the centre (0 off, 1 fixed lens centre, 2 eye-tracked; needs Foveated 1/2 at game start)",
               Kind::Float, 0.f, 2.f, nullptr, &g_Foveated },
             { "bmvr_foveated_gaze_step", "VR: eye-tracked foveation moves its centre only after the gaze moved this far (tangent units, 0.02 = ~1 deg)",

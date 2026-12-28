@@ -719,7 +719,8 @@ namespace bmvr::sampler
                         .Num("p50", s_intervals[n / 2]).Num("p95", s_intervals[n * 95 / 100])
                         .Num("p99", s_intervals[n * 99 / 100]).Num("max", s_intervals[n - 1], 1)
                         .Num("fps", 1000.0 / wall, 1).Num("render_work_ms", rr - pace).Num("render_pct", 100.0 * (rr - pace) / wall, 1)
-                        .Num("main_cpu_ms", same ? 0.0 : mm).Num("pose_wait_ms", pose);
+                        .Num("main_cpu_ms", same ? 0.0 : mm).Num("pose_wait_ms", pose)
+                        .Int("headset_smoothing", static_cast<int>(bmvr::g_HeadsetSmoothing + 0.5f));
                 }
             }
         }

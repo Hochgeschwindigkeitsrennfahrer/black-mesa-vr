@@ -705,7 +705,7 @@ namespace bmvr
     bool g_MagDropItems = false;
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
-    bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
+    float g_HeadsetSmoothing = 0.f;   // player opt-in: off keeps the pacing as it was (2026-12-28)
     float g_HelperReadWaitMs = 4.0f;  // developer A/B row (2026-12-14, phase drift; 1.5 too short in the headset, user; 4 default by the user 2026-12-15): helper waits <= this for a pair landing just after its read; 0 = off
     bool g_HelperWaitStopsEarly = true;   // developer row (2026-12-15): that wait ends before SteamVR's pick-up point
     // Developer row (2026-12-15): 0 off, 1 keep fast, 2 force blocked (never loaded).
@@ -2680,8 +2680,8 @@ namespace bmvr
             }
             else if (std::strcmp(n, "MotionSmoothing") == 0)
                 g_MotionSmoothing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "HalfRatePacing") == 0)
-                g_HalfRatePacing = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "HeadsetSmoothing") == 0)
+                g_HeadsetSmoothing = static_cast<float>(std::clamp(atoi(val), 0, 2));
             else if (std::strcmp(n, "HelperReadWaitMs") == 0)
             {
                 const float v = static_cast<float>(atof(val));

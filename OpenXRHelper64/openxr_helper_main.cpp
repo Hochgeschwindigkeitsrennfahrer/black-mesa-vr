@@ -16,6 +16,7 @@
 #include "../third_party/openxr/include/openxr/openxr.h"
 #include "../third_party/openxr/include/openxr/openxr_platform.h"
 #include "../src/openxr_bridge_protocol.h"
+#include "frame_smoother.h"
 
 #include <algorithm>
 #include <array>
@@ -447,6 +448,48 @@ namespace
             m_ReturnBefore = 0.0, m_NextTryMs = 0.0, m_CheckMs = 0.0, m_SummaryMs = 0.0;
     };
     PickupPhase g_PickupPhase;
+
+    // About half a millisecond without burning a core; plain yield where the
+    // high resolution timer does not exist (older Windows, some Wine versions).
+    void ShortWait()
+    {
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+        static const HANDLE s_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        LARGE_INTEGER due;
+        due.QuadPart = -5000;
+        if (s_timer && SetWaitableTimer(s_timer, &due, 0, nullptr, nullptr, FALSE))
+            WaitForSingleObject(s_timer, 5);
+        else
+            SwitchToThread();
+    }
+
+    FrameSmoother g_Smoother;   // headset smoothing, off unless the player turned it on
+
+    void LogSmoother(Logger& log, FrameSmoother::Event e)
+    {
+        const char* what = nullptr;
+        switch (e)
+        {
+        case FrameSmoother::Event::On: what = "on"; break;
+        case FrameSmoother::Event::Slower: what = "one step slower"; break;
+        case FrameSmoother::Event::Faster: what = "one step faster"; break;
+        case FrameSmoother::Event::FullRate: what = "full rate again"; break;
+        case FrameSmoother::Event::TryFailed: what = "faster try failed"; break;
+        case FrameSmoother::Event::Stopped: what = "stopped (menu, load or setting)"; break;
+        case FrameSmoother::Event::None: break;
+        }
+        static double s_nextMs = 0.0;
+        const double now = QpcNowMs();
+        if (!what && (g_Smoother.CurrentMode() == FrameSmoother::kOff || now < s_nextMs))
+            return;
+        s_nextMs = now + 10000.0;
+        log.Print("[Smoothing] %s: mode %d, submitting every %d. refresh (%.2f ms each); last window: %.0f %% new pictures, "
+            "%.2f ms per submit, pose to picture %.1f ms, hold moved %+.1f ms",
+            what ? what : "10 s", g_Smoother.CurrentMode(), g_Smoother.Divisor(), g_Smoother.PeriodMs(), g_Smoother.WindowHits() * 100.0,
+            g_Smoother.WindowTickMs(), g_Smoother.LatencyMs(), g_Smoother.ShiftMs());
+    }
 
     std::wstring ExeDirectory()
     {
@@ -2046,6 +2089,14 @@ namespace
             const uint32_t v = m_State->helperReadWaitUs;
             std::atomic_thread_fence(std::memory_order_acquire);
             return v;
+        }
+
+        void PublishSmoothing(uint32_t word)
+        {
+            if (!m_State || m_State->helperSmoothing == word)
+                return;
+            m_State->helperSmoothing = word;
+            std::atomic_thread_fence(std::memory_order_release);
         }
 
         uint32_t ReadDebugMarkSeq() const
@@ -10533,13 +10584,22 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 XrFrameWaitInfo waitInfo{ XR_TYPE_FRAME_WAIT_INFO };
                 XrFrameState frameState{ XR_TYPE_FRAME_STATE };
                 g_PickupPhase.SetWord(m_Log, m_Bridge.ReadHelperReadWaitWord());
-                g_PickupPhase.BeforeWaitFrame(m_Log);
+                {
+                    const uint32_t word = m_Bridge.ReadHelperReadWaitWord();
+                    LogSmoother(m_Log, g_Smoother.SetMode((word & 0x80000000u) ? static_cast<int>((word >> 28) & 3u) : 0));
+                }
+                // Skipped refreshes would look like the late state to it.
+                if (g_Smoother.Divisor() == 1)
+                    g_PickupPhase.BeforeWaitFrame(m_Log);
                 const double waitFrameStartMs = QpcNowMs();
                 XrResult result = m_Xr.xrWaitFrame(m_Session, &waitInfo, &frameState);
                 if (!Succeeded(m_Log, "xrWaitFrame", result))
                     return 22;
                 g_PickupPhase.WaitFrameDone(QpcNowMs() - waitFrameStartMs, static_cast<int64_t>(frameState.predictedDisplayTime),
                     static_cast<int64_t>(frameState.predictedDisplayPeriod));
+                g_Smoother.TickStart(QpcNowMs(), static_cast<double>(frameState.predictedDisplayPeriod) / 1.0e6);
+                // Set below; one value for this whole frame.
+                bool smoothingFrame = false;
                 {
                     const double waitFrameMs = QpcNowMs();
                     if (lastWaitFrameMs > 0.0)
@@ -10605,7 +10665,9 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         locatedCount,
                         viewState.viewStateFlags,
                         frameState.predictedDisplayTime);
+                    m_Bridge.PublishSmoothing(g_Smoother.StatusWord());
                     m_Bridge.PublishHmdPose(hmdPose);
+                    g_Smoother.NotePose(static_cast<int64_t>(hmdPose.displayTime), QpcNowMs());
                     WatchHeadTracking(static_cast<uint32_t>(viewState.viewStateFlags), hmdPose);
                     // Room front: the STAGE origin moves only on a room
                     // re-setup / recenter, so ~4 Hz is plenty.
@@ -10655,7 +10717,28 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                         static uint32_t s_prevReadGeneration = 0;
                         const double readMs = QpcNowMs();
                         bool waitShortened = false;
-                        const double capMs = g_PickupPhase.LimitWait(s_readWait.Begin(readMs, m_Bridge.ReadHelperReadWaitWord(),
+                        // Headset smoothing at a slower rate: this frame goes out past the
+                        // refresh it skips, with a new pair, and never later than the cap.
+                        smoothingFrame = g_Smoother.Divisor() > 1;
+                        while (smoothingFrame)
+                        {
+                            sharedTextureFrameReady = m_Bridge.ReadSharedTextureFrame(
+                                sharedTextureFrameId, &sharedTextureFrameGeneration);
+                            const double now = QpcNowMs();
+                            const bool fresh = sharedTextureFrameReady && sharedTextureFrameGeneration != s_prevReadGeneration;
+                            static uint32_t s_notedGeneration = 0;
+                            if (fresh && s_notedGeneration != sharedTextureFrameGeneration)
+                            {
+                                s_notedGeneration = sharedTextureFrameGeneration;
+                                L4D2VROpenXrPoseDesc drawnFor{};
+                                if (m_Bridge.ReadGameRenderPose(drawnFor, nullptr))
+                                    g_Smoother.NotePair(static_cast<int64_t>(drawnFor.displayTime), now);
+                            }
+                            if ((fresh && now >= g_Smoother.HoldUntil()) || now >= g_Smoother.CapUntil())
+                                break;
+                            ShortWait();
+                        }
+                        const double capMs = smoothingFrame ? 0.0 : g_PickupPhase.LimitWait(s_readWait.Begin(readMs, m_Bridge.ReadHelperReadWaitWord(),
                             sharedTextureFrameReady && sharedTextureFrameGeneration != s_prevReadGeneration), readMs, waitShortened);
                         if (capMs > 0.0 && s_prevReadGeneration != 0)
                         {
@@ -10679,6 +10762,15 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                             s_readWait.End(m_Log, nowMs, nowMs - readMs, caught, waitShortened);
                         }
                         s_readWait.Summary(m_Log, QpcNowMs());
+                        if (g_Smoother.CurrentMode() != FrameSmoother::kOff)
+                        {
+                            // Only real 3D pairs count; menus are one flat picture.
+                            L4D2VROpenXrPoseDesc drawnFor{};
+                            const bool newPair = sharedTextureFrameReady && sharedTextureFrameGeneration != s_prevReadGeneration
+                                && m_Bridge.ReadGameRenderPose(drawnFor, nullptr)
+                                && (drawnFor.reserved1 & L4D2VR_OPENXR_POSE_FLAG_MONO) == 0;
+                            LogSmoother(m_Log, g_Smoother.TickEnd(QpcNowMs(), newPair));
+                        }
                         if (sharedTextureFrameReady)
                             s_prevReadGeneration = sharedTextureFrameGeneration;
                     }
@@ -11476,11 +11568,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                             rightRect.extent.height);
                     }
                 }
-                g_PickupPhase.BeforeEndFrame(m_Log);
+                if (!smoothingFrame)
+                    g_PickupPhase.BeforeEndFrame(m_Log);
                 result = m_Xr.xrEndFrame(m_Session, &endInfo);
                 if (!Succeeded(m_Log, "xrEndFrame", result))
                     return 26;
-                g_PickupPhase.EndFrameDone(m_Log);
+                if (!smoothingFrame)
+                    g_PickupPhase.EndFrameDone(m_Log);
                 ++compositorFrames;
                 if (m_CapWanted)
                 {

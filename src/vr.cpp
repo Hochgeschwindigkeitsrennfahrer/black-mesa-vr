@@ -5157,21 +5157,20 @@ bool VR::AwaitOpenXrCompositorFrame()
     ConsumeOpenXrTracking();
     const uint32_t prevGen = m_OpenXrLatchedPoseGeneration;
     const int64_t prevTime = m_OpenXrLatchedDisplayTime;
-    // Half-rate pacing: the pose must be at least 1.5 headset frames past the
-    // last latched one, i.e. every second helper frame.
-    const bool half = bmvr::g_HalfRatePacing && m_HalfRateActive.load(std::memory_order_relaxed);
-    const int hz = m_HeadsetNominalHz.load(std::memory_order_relaxed);
-    const int64_t minStepNs = half && prevTime > 0 ? 1500000000LL / (hz >= 60 ? hz : 90) : 0;
     auto isNew = [&]() {
-        if (m_OpenXrLastHmdPoseGeneration == prevGen && m_OpenXrLastHmdPose.displayTime == prevTime)
-            return false;
-        if (minStepNs == 0)
-            return true;
-        const int64_t step = m_OpenXrLastHmdPose.displayTime - prevTime;
-        return step <= 0 || step >= minStepNs;
+        return m_OpenXrLastHmdPoseGeneration != prevGen || m_OpenXrLastHmdPose.displayTime != prevTime;
     };
     bool gotNew = isNew();
-    const double timeoutMs = half ? 36.0 : 22.0;
+    // Headset smoothing: the helper hands out poses at the slower rate the
+    // game is asked to run at (22 ms at 45 of 90), so 22 ms would time out.
+    double timeoutMs = 22.0;
+    if (bmvr::g_HeadsetSmoothing > 0.5f)
+    {
+        uint32_t divisor = 1;
+        double stepMs = 0.0;
+        if (L4D2VR_ReadOpenXrHelperSmoothing(divisor, stepMs) && divisor > 1)
+            timeoutMs = std::clamp(stepMs * 1.8, 22.0, 90.0);
+    }
     while (!gotNew && (QpcNowMs() - t0) < timeoutMs)
     {
         if (ConsumeOpenXrTracking() && isNew())
@@ -5411,8 +5410,7 @@ void VR::PublishOpenXrResolvedEyeTextures(uint32_t frameId, bool panel2d)
         L4D2VR_PublishOpenXrMenuQuad(menu);
     }
     L4D2VR_PublishOpenXrSharedTexturePair(publishLeft, publishRight);
-    L4D2VR_PublishOpenXrHelperReadWait(static_cast<uint32_t>(bmvr::g_HelperReadWaitMs * 1000.f + 0.5f),
-        bmvr::g_HelperWaitStopsEarly, static_cast<uint32_t>(bmvr::g_HelperPhaseMode + 0.5f));
+    PublishHelperFrameOptions();
     L4D2VR_PublishOpenXrSharedTextureFrame(frameId);
     m_OpenXrLastPublishedSharedTextureFrameId.store(frameId, std::memory_order_release);
 }
@@ -24712,93 +24710,29 @@ void VR::ApplyFrameCap(int nominalHz, float sourceHz, const char* source)
     }
 }
 
-// OpenVR backend: the HMD reports its refresh rate (Prop_DisplayFrequency_Float,
-// e.g. 89.99 / 119.88 on the PS VR2), so no measuring as on OpenXR. Checked
-// every 5 s: a FrameCap change from the panel applies without a restart.
-void VR::UpdateHalfRatePacing(double now, double dt)
+void VR::PublishHelperFrameOptions()
 {
-    HalfRatePacer& p = m_HalfRatePacer;
-    if (!bmvr::g_HalfRatePacing)
-    {
-        if (m_HalfRateActive.exchange(false, std::memory_order_relaxed))
-            Game::logMsg("Half-rate pacing: off (setting)");
-        if (p.locks || p.n || p.probing)
-            p = HalfRatePacer{};
-        return;
-    }
-    const int hz = m_HeadsetNominalHz.load(std::memory_order_relaxed);
-    const double tick = 1000.0 / (hz >= 60 ? hz : 90);
-    // Lock below ~89 % of the headset rate (80 fps on 90 Hz); a probe has to
-    // reach that again to unlock.
-    const double slowMs = tick * 1.125;
-    if (dt > 250.0)
-    {
-        // Load / pause: start over at full rate.
-        if (m_HalfRateActive.exchange(false, std::memory_order_relaxed))
-            Game::logMsg("Half-rate pacing: full rate after a %.0f ms gap", dt);
-        p.windowStartMs = now;
-        p.sum = 0.0;
-        p.n = 0;
-        p.slowWindows = 0;
-        p.probing = false;
-        p.probeDelayMs = 5000.0;
-        return;
-    }
-    if (now < p.probeSettleUntilMs || p.windowStartMs <= 0.0)
-    {
-        p.windowStartMs = now;
-        p.sum = 0.0;
-        p.n = 0;
-        return;
-    }
-    p.sum += dt;
-    ++p.n;
-    if (now - p.windowStartMs < 500.0 || p.n < 10)
-        return;
-    const double avg = p.sum / p.n;
-    p.windowStartMs = now;
-    p.sum = 0.0;
-    p.n = 0;
-    if (!m_HalfRateActive.load(std::memory_order_relaxed))
-    {
-        if (p.probing)
-        {
-            // Half a second at full rate after a lock: keep it or lock again.
-            p.probing = false;
-            if (avg > slowMs)
-            {
-                m_HalfRateActive.store(true, std::memory_order_relaxed);
-                ++p.probesFailed;
-                p.probeDelayMs = (std::min)(p.probeDelayMs * 2.0, 20000.0);
-                p.nextProbeMs = now + p.probeDelayMs;
-            }
-            else
-            {
-                Game::logMsg("Half-rate pacing: full rate again (%.0f fps on a %d Hz headset, %u probes failed before)",
-                    1000.0 / avg, hz >= 60 ? hz : 90, p.probesFailed);
-                p.probesFailed = 0;
-                p.probeDelayMs = 5000.0;
-            }
-            return;
-        }
-        p.slowWindows = avg > slowMs ? p.slowWindows + 1 : 0;
-        if (p.slowWindows >= 2)
-        {
-            p.slowWindows = 0;
-            m_HalfRateActive.store(true, std::memory_order_relaxed);
-            ++p.locks;
-            p.nextProbeMs = now + p.probeDelayMs;
-            Game::logMsg("Half-rate pacing: on (%.0f fps on a %d Hz headset): every frame shown twice, full-rate try in %.0f s",
-                1000.0 / avg, hz >= 60 ? hz : 90, p.probeDelayMs / 1000.0);
-        }
-        return;
-    }
-    if (now >= p.nextProbeMs)
-    {
-        m_HalfRateActive.store(false, std::memory_order_relaxed);
-        p.probing = true;
-        p.probeSettleUntilMs = now + 150.0;
-    }
+    const uint32_t smoothing = m_HeadsetSmoothingLive.load(std::memory_order_relaxed)
+        ? static_cast<uint32_t>(bmvr::g_HeadsetSmoothing + 0.5f) : 0u;
+    L4D2VR_PublishOpenXrHelperReadWait(static_cast<uint32_t>(bmvr::g_HelperReadWaitMs * 1000.f + 0.5f),
+        bmvr::g_HelperWaitStopsEarly, static_cast<uint32_t>(bmvr::g_HelperPhaseMode + 0.5f), smoothing);
+}
+
+// "Smoothing now" row. Only what the mod does: no OpenXR call tells whether
+// the headset's software then really makes frames.
+std::string bmvr::HeadsetSmoothingStatusText()
+{
+    if (bmvr::g_HeadsetSmoothing < 0.5f)
+        return "off";
+    uint32_t divisor = 1;
+    double stepMs = 0.0;
+    if (!L4D2VR_ReadOpenXrHelperSmoothing(divisor, stepMs))
+        return "waiting for the game";
+    if (divisor <= 1)
+        return "not needed, full rate";
+    char buf[48]{};
+    _snprintf(buf, sizeof(buf) - 1, "active, game at 1/%u rate", divisor);
+    return buf;
 }
 
 void VR::NotePublishEvenness()
@@ -24808,7 +24742,6 @@ void VR::NotePublishEvenness()
     if (e.lastMs > 0)
     {
         const double dt = now - e.lastMs;
-        UpdateHalfRatePacing(now, dt);
         if (dt < 250.0)  // longer = load / pause, not pacing
         {
             const double tick = 1000.0 / 90.0;
@@ -24853,7 +24786,11 @@ void VR::LogOpenXrPublishRate()
     // The rate is the helper's measured submit rate rounded up to a standard
     // rate, only ever raised, so a stretch where the helper falls behind
     // cannot pull it down.
-    if (m_Game && haveHelperSubmitted)
+    // Not while headset smoothing skips refreshes on purpose.
+    uint32_t smoothingDivisor = 1;
+    double smoothingStepMs = 0.0;
+    L4D2VR_ReadOpenXrHelperSmoothing(smoothingDivisor, smoothingStepMs);
+    if (m_Game && haveHelperSubmitted && smoothingDivisor <= 1)
     {
         const float hz = helperDelta * scale;
         static int s_nominal;
@@ -24875,7 +24812,7 @@ void VR::LogOpenXrPublishRate()
         "paceWait=%.0f/s avg=%.2fms max=%.2fms await=%.0f/s avg=%.2fms max=%.2fms handoffWait=%.0f/s "
         "helperHz=%.0f helperFeedback=%d consumedLag=%d pairs=%.0f/s "
         "copyWait=%.0f/s avg=%.2fms max=%.2fms pairTid=%u copyTid=%u presentTid=%u "
-        "mcQueued=%.0f/s mcQueueFail=%.0f/s mcMatCopied=%.0f/s mcPresentFallback=%.0f/s mcDupSkip=%.0f/s halfRate=%d/%d",
+        "mcQueued=%.0f/s mcQueueFail=%.0f/s mcMatCopied=%.0f/s mcPresentFallback=%.0f/s mcDupSkip=%.0f/s smoothing=%d/%u",
         m_OpenXrSubmitAttempts * scale, m_OpenXrPublishes * scale,
         m_OpenXrSkippedNoNewFrame * scale, m_OpenXrSkipSameVsync * scale,
         m_OpenXrSkipStereoNoPose * scale,
@@ -24902,7 +24839,7 @@ void VR::LogOpenXrPublishRate()
         m_OpenXrPairThread, m_OpenXrCopyThread, static_cast<unsigned>(GetCurrentThreadId()),
         m_McCopyQueuedCount * scale, m_McCopyQueueFailCount * scale,
         m_McCopyMatDoneCount * scale, m_McPresentFallbackCount * scale, m_McPresentDupSkipCount * scale,
-        bmvr::g_HalfRatePacing ? 1 : 0, m_HalfRateActive.load(std::memory_order_relaxed) ? 1 : 0);
+        static_cast<int>(bmvr::g_HeadsetSmoothing + 0.5f), smoothingDivisor);
     m_McCopyQueuedCount = 0;
     m_McCopyQueueFailCount = 0;
     m_McCopyMatDoneCount = 0;
@@ -24975,8 +24912,10 @@ void VR::WaitPosesForStereoFrame(bool allowQueued)
             ConsumeOpenXrTracking();
             UpdateTracking();
             m_PosesWaitedThisFrame = true;
+            m_HeadsetSmoothingLive.store(false, std::memory_order_relaxed);
             return;
         }
+        m_HeadsetSmoothingLive.store(true, std::memory_order_relaxed);
         const bool gotNew = AwaitOpenXrCompositorFrame();
         UpdateTracking();
         m_PosesWaitedThisFrame = true;
@@ -26376,8 +26315,7 @@ bool VR::PublishMcRingBand(const OpenXrPendingPublish& pend)
     const L4D2VROpenXrSharedTextureDesc right = eyeDesc(L4D2VR_OPENXR_EYE_RIGHT);
     L4D2VR_PublishOpenXrSharedTexturePair(left, right);
     const uint32_t frameId = m_OpenXrSubmitFrameId.fetch_add(1, std::memory_order_acq_rel);
-    L4D2VR_PublishOpenXrHelperReadWait(static_cast<uint32_t>(bmvr::g_HelperReadWaitMs * 1000.f + 0.5f),
-        bmvr::g_HelperWaitStopsEarly, static_cast<uint32_t>(bmvr::g_HelperPhaseMode + 0.5f));
+    PublishHelperFrameOptions();
     L4D2VR_PublishOpenXrSharedTextureFrame(frameId);
     m_OpenXrLastPublishedSharedTextureFrameId.store(frameId, std::memory_order_release);
     ++m_OpenXrPublishes;

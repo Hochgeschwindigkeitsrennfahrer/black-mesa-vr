@@ -35,6 +35,7 @@ at eye size`).
 | `wait_idle` | Wait for the GPU to go idle around every eye submit | A stall every frame; coincided with a 1 fps crash while loading |
 | `hl2vr_eye` | Set the view setup's stereo-eye field to left/right | On Black Mesa that field indexes other renderer state: first stereo frame crashed, a retry showed a white freeze. Eyes stay mono to the engine, left then right |
 | `stereo_vis` | Clear a renderer byte believed to hold visibility state | It is the freeze-frame flag; clearing it drew an empty white frame |
+| (option, never committed) | While headset smoothing runs the game at half rate: send the wrist HUD, or the HUD plus everything within arm's reach, as a second alpha-blended projection layer so the runtime does not guess it in between | Fine in the simulator (45/s, correct in both eyes). On a Reverb G2 (WMR runtime 113.2412) the whole picture felt slower and dragged when looking around, with the frame rate still at 45 (2026-12-28). Cause not proven; probably how the runtime treats a second projection layer |
 
 ## Speed-ups that broke the picture
 

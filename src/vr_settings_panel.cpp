@@ -762,9 +762,11 @@ namespace
             { "Warn about heavy options", RowKind::Toggle, "GameVideoWarn", &bmvr::g_GameVideoWarn, nullptr, 0, 0, 0, nullptr },
             { "PERFORMANCE", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Frame cap", RowKind::Choice, "FrameCap", nullptr, &bmvr::g_FrameCapMode, 1.f, 0.f, 2.f, "Off|Headset +10|2x headset" },
-            // Below the headset rate: every frame shown twice (45 on 90 Hz) instead
-            // of an uneven 2-2-1 mix; back to full rate when the game keeps up.
-            { "Half rate when slow", RowKind::Toggle, "HalfRatePacing", &bmvr::g_HalfRatePacing, nullptr, 0, 0, 0, nullptr },
+            // The game hands over every 2nd (3rd) headset frame, evenly, and the headset's own software
+            // fills in the rest: SteamVR Motion Smoothing, WMR motion reprojection, Virtual Desktop SSW, Meta ASW.
+            // It has to be on there too; the mod cannot see whether it is.
+            { "Headset smoothing", RowKind::Choice, "HeadsetSmoothing", nullptr, &bmvr::g_HeadsetSmoothing, 1.f, 0.f, 2.f, "Off|When fps is low|Always half rate" },
+            { "Smoothing now", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "smoothing" },
             // Developer row (A/B for 21b1748): multicore, a frame already sent is not
             // sent again with the next frame's pose. Off = the old Present fallback.
             { "Multicore: no re-sent frames", RowKind::Toggle, "McDupSkip", &bmvr::g_McDupSkip, nullptr, 0, 0, 0, nullptr },
@@ -3794,6 +3796,8 @@ namespace
                                       : "Buttons are still left-handed; pick a preset to change them";
         if (r.fmt && std::strcmp(r.fmt, "foveation") == 0)
             return bmvr::FoveationStatusText();
+        if (r.fmt && std::strcmp(r.fmt, "smoothing") == 0)
+            return bmvr::HeadsetSmoothingStatusText();
         if (r.fmt && std::strcmp(r.fmt, "game_video") == 0)
         {
             const int heavy = GameVideoCount(2), notes = GameVideoCount(1);
@@ -6774,9 +6778,9 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
         s_paintedHookCounts = hookCounts;
         m_SettingsDirty = true;
     }
-    // The "Foveation now" row changes on its own (eye tracking found / paused).
+    // The "Foveation now" and "Smoothing now" rows change on their own (eye tracking found / paused, game too slow).
     static std::string s_paintedFovStatus;
-    std::string fovStatus = bmvr::FoveationStatusText();
+    std::string fovStatus = bmvr::FoveationStatusText() + "|" + bmvr::HeadsetSmoothingStatusText();
     if (fovStatus != s_paintedFovStatus)
     {
         s_paintedFovStatus = std::move(fovStatus);
