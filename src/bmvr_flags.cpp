@@ -287,7 +287,7 @@ namespace bmvr
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
     bool g_LowHealthHaptic = true;
-    float g_HeartbeatStrength = 0.15f;   // 0.40 drowned everything else (headset 2026-12-28)
+    float g_HeartbeatStrength = 0.05f;   // the user's pick in the headset (2026-12-28); 0.40 drowned everything else
     float g_LastShotHapticStrength = 1.f;
     float g_DryFireHapticStrength = 0.8f;
     static bool g_FlashlightFromSeen = false;
