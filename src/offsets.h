@@ -1292,6 +1292,10 @@ public:
     // 0x200DF0, at 0x200E3B). Fog volume info: +0x10 float water height (surface z, same struct as SDK: +0xC distance,
     // read at 0x1FA05E; +0x14 material, 0x1F9ECC). Render info = one byte of flags: 0x1 cheap, 0x2 reflect, 0x4 refract,
     // 0x8 reflect entities (set at 0x1FA0E0 when the cvar is on), 0x10 draw the surface, 0x20 opaque.
+    // CRendering3dView: fills the view's renderables list (view +0x164), thiscall(view id), ret 4; called only by
+    // BuildRenderableRenderLists 0x1F98E0. List: 15 groups of 4096 entries of 12 bytes (first field IClientRenderable*)
+    // from +8, their counts from +0xB4008. Beta 27526170.
+    static inline uint32_t kClientBuildViewRenderablesRva = 0x206DB0; // beta 27526170
     static inline uint32_t kClientDetermineWaterRenderInfoRva = 0x1F9EB0; // beta 27526170
     // CTempEnts: puts one temporary sprite into the render lists, once a frame from CTempEnts::Update (0x2D5A70);
     // thiscall (self, C_LocalTempEntity*), returns 1 (0 = the caller ends the sprite's life). 26768221: 0x2CD7A0.

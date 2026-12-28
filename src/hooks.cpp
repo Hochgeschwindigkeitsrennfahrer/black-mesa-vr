@@ -3233,11 +3233,7 @@ static void InstallCascadeSetupHook(uintptr_t client)
 // Water reflections from high above (WaterReflectWorldAboveM): with water detail High the reflection view draws
 // every prop and character the mirrored eye sees. High above the water that eye is as far below it and sees the whole
 // canyon: at the dam (bm_c2a5a) 18.8 ms a frame against 12.8 with the world only (2026-12-23). What is missing then
-// gets smaller with the height. 12 m: on the dam (bm_c2a5a, eyes 10 m above the reservoir, a jump 1.4 m more) the user saw
-// props missing at 8 m; the road beside it goes up to 18 m and needs it, 16.8 -> 11.6 ms there (2026-12-28; 90 m before).
-// The way back on is close below the switch: with 4 m the props stayed away on the whole dam after coming down that
-// road. Only the "reflect entities" flag of the view being set up is cleared, so r_waterforcereflectentities and the
-// saved settings stay as they are; with the cvar at 0 (water detail
+// gets smaller with the height. r_waterforcereflectentities and the saved settings stay as they are; with the cvar at 0 (water detail
 // Medium or Low) nothing is done. Decided once per pair of eyes and water surface, from the point between the eyes;
 // the scope picture and monitors stay as the game draws them.
 namespace
@@ -3289,6 +3285,64 @@ namespace
         return worldOnly;
     }
 
+    // DamReflectHelicoptersOnly, on the dam map only: props, soldiers and vehicles in the water's reflection cost half
+    // the frame rate there (90 -> 44 fps at the water tower, 2026-12-28) and nobody sees them in it; the Apache is seen.
+    // At any height, so nothing switches while the player falls or jumps in. The game fills the reflection view's list
+    // of props and characters, then all but the helicopters are taken out of it.
+    using BuildViewRenderablesFn = void(__thiscall*)(void* view, int viewId);
+    BuildViewRenderablesFn g_OrigBuildViewRenderables = nullptr;
+    bool g_ReflectHelicoptersOnly = false;   // main thread: for the reflection of the view being set up
+
+    bool IsHelicopter(void* renderable)
+    {
+        // IClientRenderable slot 9 = GetModel (the function hooked here uses it the same way).
+        void* model = renderable ? reinterpret_cast<void*(__thiscall*)(void*)>((*static_cast<void***>(renderable))[9])(renderable) : nullptr;
+        const char* name = model ? Hooks::m_Game->m_ModelInfo->GetModelName(model) : nullptr;
+        return name && (std::strstr(name, "apache") || std::strstr(name, "osprey"));
+    }
+
+    void __fastcall BuildViewRenderablesHook(void* view, void* edx, int viewId)
+    {
+        (void)edx;
+        g_OrigBuildViewRenderables(view, viewId);
+        constexpr int kGroups = 15, kMaxEntries = 4096;
+        constexpr size_t kEntrySize = 12, kFirstEntry = 8, kCounts = 0xB4008;
+        constexpr int kViewReflection = 3;
+        if (!g_ReflectHelicoptersOnly || viewId != kViewReflection)
+            return;
+        char* list = *reinterpret_cast<char**>(static_cast<char*>(view) + 0x164);
+        if (!list || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
+            return;
+        int before = 0, after = 0;
+        for (int g = 0; g < kGroups; ++g)
+        {
+            int& count = reinterpret_cast<int*>(list + kCounts)[g];
+            if (count <= 0 || count > kMaxEntries)
+                continue;
+            char* entries = list + kFirstEntry + g * kMaxEntries * kEntrySize;
+            int kept = 0;
+            for (int i = 0; i < count; ++i)
+            {
+                const char* e = entries + i * kEntrySize;
+                if (!IsHelicopter(*reinterpret_cast<void* const*>(e)))
+                    continue;
+                if (kept != i)
+                    std::memcpy(entries + kept * kEntrySize, e, kEntrySize);
+                ++kept;
+            }
+            before += count;
+            after += kept;
+            count = kept;
+        }
+        static int s_log, s_lastKept = -1;
+        if (after != s_lastKept && s_log < 20)
+        {
+            ++s_log;
+            Game::logMsg("Water reflection: %d of %d props and characters kept (helicopters)", after, before);
+        }
+        s_lastKept = after;
+    }
+
     // HiddenWaterNoReflection: the game sets up a reflection as soon as a map area with water may be in view, also when
     // rocks hide all of it (dam road, bm_c2a5a: 7.5 of 18 ms a frame, 2026-12-28). One answer per pair of eyes.
     bool SkipHiddenReflection()
@@ -3314,6 +3368,7 @@ namespace
     {
         (void)edx;
         g_OrigDetermineWaterInfo(self, fogVolume, info);
+        g_ReflectHelicoptersOnly = false;
         constexpr unsigned char kReflect = 0x2, kReflectEntities = 0x8;
         constexpr int kViewMain = 0;
         VR* vr = Hooks::m_VR;
@@ -3331,9 +3386,15 @@ namespace
             return;
         const float surfaceZ = *reinterpret_cast<const float*>(volume + 0x10);
         int forced = 0;
-        if (WaterReflectsWorldOnly(surfaceZ) && Hooks::m_Game
+        const bool dam = bmvr::g_DamReflectHelicoptersOnly && _stricmp(vr->m_CurrentMapName.c_str(), "bm_c2a5a") == 0;
+        if ((dam || WaterReflectsWorldOnly(surfaceZ)) && Hooks::m_Game
             && Hooks::m_Game->GetConVarInt("r_waterforcereflectentities", forced) && forced != 0)
-            *info &= static_cast<unsigned char>(~kReflectEntities);
+        {
+            if (dam && g_OrigBuildViewRenderables)
+                g_ReflectHelicoptersOnly = true;
+            else
+                *info &= static_cast<unsigned char>(~kReflectEntities);
+        }
     }
 }
 
@@ -3350,8 +3411,16 @@ static void InstallWaterInfoHook(uintptr_t client)
     }
     const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&DetermineWaterInfoHook), &g_OrigDetermineWaterInfo,
         "Water reflection from high above (frame rate)");
-    Game::logMsg("water reflection from high above: hook %s, world only above %.0f m", ok ? "on" : "FAILED",
-        bmvr::g_WaterReflectWorldAboveM);
+    static const unsigned char kList[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x3C, 0xBA, 0x08, 0x40, 0x0B, 0x00, 0x56, 0x8B, 0xF1 };
+    auto* list = reinterpret_cast<unsigned char*>(client + Offsets::kClientBuildViewRenderablesRva);
+    bool listOk = false;
+    if (std::memcmp(list, kList, sizeof(kList)) == 0)
+        listOk = HookOrNote(list, reinterpret_cast<void*>(&BuildViewRenderablesHook), &g_OrigBuildViewRenderables,
+            "Helicopters in water reflections");
+    else
+        Game::noteMissingOffset("Helicopters in water reflections");
+    Game::logMsg("water reflection from high above: hook %s, world only above %.0f m; dam: %s", ok ? "on" : "FAILED",
+        bmvr::g_WaterReflectWorldAboveM, listOk ? "helicopters only" : "world only (list hook FAILED)");
 }
 
 // Bubbles far away (WaterBubblesMaxM). The game keeps every bubble of an env_bubbles alive and in the render lists at
