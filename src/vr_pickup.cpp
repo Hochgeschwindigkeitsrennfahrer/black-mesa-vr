@@ -761,7 +761,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         m_PickupLeftIndex = 0;
     int target[2]{}, refused[2]{}, tooFar[2]{};
     bool carry[2]{};
-    float nearness[2]{};
+    float nearness[2]{}, farBy[2]{};
     for (int s = 0; s < 2; ++s)
     {
         const int hand = (s == 0) != bmvr::g_LeftHanded ? 0 : 1;
@@ -833,7 +833,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         {
             const PickupCand& c = *best[i].c;
             // Only what a press takes from here: a barrel for both hands lit from afar and was refused (user 2026-12-26).
-            // ... but shown, dashed, when nothing else can be taken there: the press seemed to do nothing (user 2026-12-27).
+            // ... but shown, with red in the orange, when nothing else can be taken there: the press seemed to do nothing (user 2026-12-27).
             PropBox box;
             const bool far_ = c.carry && !HandTakesProp(hand, c.index, c.index == prev ? PropAsk::StaysLit : PropAsk::Lit);
             if (far_ && (tooFar[s] || HeavyProps::CarriedNow().index || (c.index == HeavyPropGripped() && HeavyPropInHand(hand == 0))
@@ -847,6 +847,9 @@ void VR::UpdatePickupTargets(const Vector& body)
             if (far_)
             {
                 tooFar[s] = c.index;
+                farBy[s] = HeavyPropTooFar(hand, c.index, kCarryReach);
+                if (!refused[s])
+                    nearness[s] = std::clamp(1.f - std::max(best[i].dist - c.radius, 0.f) / kCarryReach, 0.f, 1.f);
                 continue;
             }
             if (!c.carry)
@@ -890,7 +893,12 @@ void VR::UpdatePickupTargets(const Vector& body)
             tooFar[s] = 0;
         m_PickupTooFar[s].store(tooFar[s], std::memory_order_relaxed);
     }
-    // Drawn once, and whole when the other hand is at it.
+    // Drawn once, without the red when the other hand is at it; both on their way: the nearer one counts.
+    if (tooFar[0] && tooFar[0] == tooFar[1])
+    {
+        farBy[0] = std::min(farBy[0], farBy[1]);
+        nearness[0] = std::max(nearness[0], nearness[1]);
+    }
     for (int s = 0; s < 2; ++s)
         if (tooFar[s] == target[1 - s] || (s == 1 && tooFar[1] == tooFar[0]))
             tooFar[s] = 0;
@@ -1007,11 +1015,9 @@ void VR::UpdatePickupTargets(const Vector& body)
         g.active = true;
         g.index = shown;
         g.nearness = nearness[s];
-        g.tooFar = !target[s] && shown == tooFar[s];
-        g.centre[0] = c->centre.x;
-        g.centre[1] = c->centre.y;
-        g.centre[2] = c->centre.z;
-        g.carry = carry[s] || g.tooFar;
+        const bool far_ = !target[s] && shown == tooFar[s];
+        g.tooFar = far_ ? farBy[s] : 0.f;
+        g.carry = carry[s] || far_;
         g.refused = !target[s] && shown == refused[s] || IsEmptyMagazine(shown);
         PropBox box;
         g.bothHands = g.carry && PropHandsFor(shown, box) == PropHands::Both;

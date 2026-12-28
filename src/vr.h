@@ -2617,8 +2617,7 @@ public:
         bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
         bool refused = false;       // an item the player has no room or need for now: red (user 2026-12-26: dark looked like a bug)
         bool bothHands = false;     // a prop that is lifted with both hands: orange (user 2026-12-27)
-        bool tooFar = false;        // ... the hand has to get to it first: dashed (user 2026-12-27)
-        float centre[3]{};
+        float tooFar = 0.f;         // ... the hand has to get to it first, 1 = far .. 0 = there: red inside the orange (user 2026-12-28)
         DWORD sinceMs = 0;          // lit since (fade in)
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };
@@ -2810,6 +2809,7 @@ public:
     // Whether hand h takes it now, from where it is.
     enum class PropAsk { Lit, StaysLit, Grip, Second };   // the highlight; one already lit; the grip; a second prop
     bool HandTakesProp(int h, int index, PropAsk ask) const;
+    float HeavyPropTooFar(int h, int index, float most) const;   // a prop for both hands: 0 = that hand lights it, 1 = `most` away
     bool HandOnHeldProp(int h, float reach) const;   // touching what the other hand carries
     bool PropMayBeUsed(int h, int index) const;   // only what is lit is picked up
     static constexpr int kUseCapsCarry = 0x10;

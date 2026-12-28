@@ -404,7 +404,6 @@ float4 gAxis : register(c3);   // xyz = the part's long axis (its own frame), w 
 float4 gAxis2 : register(c4);  // xyz = its second axis
 float4 gHot : register(c5);    // rgb = the hot core colour, w = scanline strength (0 = plain fill)
 float4 gOutside : register(c6); // plane in the part's frame: only where xyz . p + w > 0 (0 0 0 1 = everywhere)
-float4 gDash : register(c7);    // xy = the prop's centre in pixels, z = dashes round it (0 = a whole outline)
 
 // The weapon wheel's hologram (vr_weapon_menu.cpp kWheelPs) on a gun part,
 // (user 2026-12-12: the same treatment, kept to the guide's own outline
@@ -447,10 +446,6 @@ float TapeGlitch(float t, float nearness, float s)
 float4 main(PS_INPUT i) : COLOR0
 {
     clip(dot(i.localPos, gOutside.xyz) + gOutside.w);
-    // Dashes by the angle round the prop's centre: every layer of the shell at a pixel agrees, and so do both eyes.
-    float2 fromCentre = i.vpos.xy + 0.5 - gDash.xy;
-    float dash = frac(atan2(fromCentre.y, fromCentre.x + 1e-4) * 0.15915494 * gDash.z);
-    clip(gDash.z > 0.0 ? 0.6 - dash : 1.0);
     float t = gEye.w;
     float g = TapeGlitch(t, saturate(gParams.x), gAxis.w);
     float seed = fmod(floor(t * 24.0), 89.0) * 2.11 + 0.5;
@@ -1314,6 +1309,7 @@ namespace
     // All are cleared before and after every guide draw.
     constexpr DWORD kGhostInsideBit = 0x40u;
     constexpr DWORD kGhostOutlineBit = 0x20u;
+    constexpr float kTooFarCm = 0.6f;   // the red line of a prop for both hands, at its widest
     constexpr DWORD kGhostGlowBit = 0x10u;
     constexpr DWORD kGhostBits = kGhostInsideBit | kGhostOutlineBit | kGhostGlowBit;
 
@@ -1429,6 +1425,7 @@ bool VrHandRendererD3D9::DrawGhost(
         device->SetVertexShaderConstantF(0, wvpRows.data(), 4);
         device->SetVertexShaderConstantF(kBoneConstantStart, palette.front().v.data(), static_cast<UINT>(palette.size() * 3u));
     };
+    float red = 0.f;   // of this pass: 0 = the prop's own colour, 1 = the red of what cannot be taken
     auto pass = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
         const float inflate[4] = { inflateCm * params.worldUnitsPerCm, 0.f, 0.f, 0.f };
         device->SetVertexShaderConstantF(4, inflate, 1);
@@ -1449,8 +1446,13 @@ bool VrHandRendererD3D9::DrawGhost(
         static constexpr Tint kRed{ { 1.0f, 0.06f, 0.04f }, { 1.0f, 0.35f, 0.28f } };
         static constexpr Tint kOrange{ { 1.0f, 0.29f, 0.0f }, { 1.0f, 0.38f, 0.0f } };
         const Tint& tint = params.refused ? kRed : params.bothHands ? kOrange : blue ? kBlue : kAmber;
-        const float color[4] = { tint.base[0], tint.base[1], tint.base[2], a };
-        const float hot[4] = { tint.hot[0], tint.hot[1], tint.hot[2], std::clamp(params.scanlines, 0.f, 1.f) };
+        float color[4] = { 0.f, 0.f, 0.f, a };
+        float hot[4] = { 0.f, 0.f, 0.f, std::clamp(params.scanlines, 0.f, 1.f) };
+        for (int i = 0; i < 3; ++i)
+        {
+            color[i] = tint.base[i] + (kRed.base[i] - tint.base[i]) * red;
+            hot[i] = tint.hot[i] + (kRed.hot[i] - tint.hot[i]) * red;
+        }
         const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
         const float p2[4] = { std::clamp(params.nearness, 0.f, 1.f),
             params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f, ringPlace, mode };
@@ -1492,21 +1494,6 @@ bool VrHandRendererD3D9::DrawGhost(
     // as drawn, so the second pass only fills what the first left.
     static const float kEverywhere[4] = { 0.f, 0.f, 0.f, 1.f };
     device->SetPixelShaderConstantF(6, kEverywhere, 1);
-    float dash[4] = {};
-    if (params.dashed)
-    {
-        float clipPos[4];
-        for (int r = 0; r < 4; ++r)
-            clipPos[r] = wvpRows[r * 4] * params.dashCentre[0] + wvpRows[r * 4 + 1] * params.dashCentre[1]
-                + wvpRows[r * 4 + 2] * params.dashCentre[2] + wvpRows[r * 4 + 3];
-        if (clipPos[3] > 1.f)
-        {
-            dash[0] = vp.X + (0.5f + 0.5f * clipPos[0] / clipPos[3]) * vp.Width;
-            dash[1] = vp.Y + (0.5f - 0.5f * clipPos[1] / clipPos[3]) * vp.Height;
-            dash[2] = 18.f;
-        }
-    }
-    device->SetPixelShaderConstantF(7, dash, 1);
     auto layer = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
         if (depthDim)
         {
@@ -1531,14 +1518,29 @@ bool VrHandRendererD3D9::DrawGhost(
         // 2. Outline: the part pushed out, only outside the silhouette, each
         //    pixel once (its bit set as it is drawn).
         stencilState(D3DCMP_EQUAL, 0u, kGhostBits, kGhostOutlineBit, D3DSTENCILOP_INVERT);
-        layer(params.outlineCm, 1.f, 1.f);
+        //    A prop for both hands that is too far away: first a red line against it, the orange outside that. Nearer it
+        //    gets thinner, and turns orange at the very end, so nothing is left of it, and no gap, where the prop can be gripped.
+        const float tooFar = std::clamp(params.tooFar, 0.f, 1.f);
+        const float insetCm = kTooFarCm * tooFar;
+        if (insetCm > 0.f)
+        {
+            red = std::min(1.f, tooFar * 5.f);
+            layer(insetCm, 1.f, 1.f);
+            red = 0.f;
+        }
+        const float outlineCm = params.outlineCm + insetCm;
+        layer(outlineCm, 1.f, 1.f);
         // 3. Colour bleed (the weapon wheel's): the outline shifted to either
         //    side, only the sliver past the real outline shows (red one side,
         //    blue the other). None at rest (no shift: all of it is behind the
         //    outline), faint with the hand / magazine near, more in a glitch.
         stencilState(D3DCMP_EQUAL, 0u, kGhostBits, kGhostGlowBit, D3DSTENCILOP_INVERT);
-        layer(params.outlineCm, 3.f, 1.f);
-        layer(params.outlineCm, 4.f, 1.f);
+        //    Not on a prop for both hands: its red side grew with the hand coming nearer, where red means too far away.
+        if (!params.bothHands)
+        {
+            layer(outlineCm, 3.f, 1.f);
+            layer(outlineCm, 4.f, 1.f);
+        }
         // 4. Glow round the outline, the weapon wheel's: smooth and breathing
         //    (user 2026-12-12: not two hard rings). Eight thin rings out to
         //    1.6x glowCm, each only where nothing is drawn yet; the shader
@@ -1548,7 +1550,7 @@ bool VrHandRendererD3D9::DrawGhost(
         for (int ring = 0; ring < kGlowRings; ++ring)
         {
             const float place = (ring + 0.5f) / kGlowRings;
-            layer(params.outlineCm + params.glowCm * 1.6f * (ring + 1) / kGlowRings, 2.f, 0.26f, place);
+            layer(outlineCm + params.glowCm * 1.6f * (ring + 1) / kGlowRings, 2.f, 0.26f, place);
         }
         // 5. Fill: inside the silhouette, each pixel once (its bit cleared as
         //    it is drawn), so the insides never add up.

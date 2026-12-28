@@ -2741,8 +2741,7 @@ bool BmVrGloves::DrawForEye(
                 gp.time = g.carry ? 0.f : s_time;
                 gp.refused = g.refused;
                 gp.bothHands = g.bothHands;
-                gp.dashed = g.tooFar;
-                std::copy(std::begin(g.centre), std::end(g.centre), gp.dashCentre);
+                gp.tooFar = g.tooFar;
                 gp.brightness = fade * std::clamp(bmvr::g_ReloadGuideStrength, 0.2f, 2.f);
                 gp.nearness = g.nearness;
                 gp.worldUnitsPerCm = (sourceUnitsPerMeter > 1.f ? sourceUnitsPerMeter : 39.37f) * 0.01f;

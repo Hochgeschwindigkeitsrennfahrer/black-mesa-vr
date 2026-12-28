@@ -330,6 +330,16 @@ bool VR::HandTakesProp(int h, int index, PropAsk ask) const
         : !CarriedNow().index && gap <= (ask == PropAsk::StaysLit ? kHeavyReach : kHeavyReach - 1.f);
 }
 
+float VR::HeavyPropTooFar(int h, int index, float most) const
+{
+    PropBox box;
+    M34 room;
+    if (!m_Game || !ServerPropBox(m_Game->ServerEntityByIndex(index), box) || !HeavyHandRoom(h, room))
+        return 1.f;
+    constexpr float kThere = kHeavyReach - 1.f;   // as HandTakesProp
+    return std::clamp((Gap(HeavyToWorld(room).Origin(), box) - kThere) / (most - kThere), 0.f, 1.f);
+}
+
 // The heavy prop that hand is at (at = true), or only points at. 0 = none, or something else there is meant.
 int VR::HeavyPropAtHand(int h, bool& at)
 {

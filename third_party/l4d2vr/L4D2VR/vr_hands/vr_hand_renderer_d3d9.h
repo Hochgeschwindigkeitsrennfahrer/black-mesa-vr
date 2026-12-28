@@ -33,8 +33,7 @@ struct VrGhostParams
 {
     bool refused = false;       // red: seen, but it cannot be taken now (pickup highlight)
     bool bothHands = false;     // orange: a prop that is lifted with both hands (pickup highlight)
-    bool dashed = false;        // ... and too far away for that: a broken outline round dashCentre (world)
-    float dashCentre[3]{};
+    float tooFar = 0.f;         // ... 1 = far too far away for that, 0 = near enough: a red line inside the orange that goes
     float time = 0.f;                    // s, one value per frame
     float brightness = 1.f;              // fade-in * setting
     float nearness = 0.f;                // 0..1, the hand at the part
