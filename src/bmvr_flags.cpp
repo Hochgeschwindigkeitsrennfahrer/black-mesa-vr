@@ -699,9 +699,10 @@ namespace bmvr
     bool g_VrClipHandSnap = true;
     bool g_GripApproach = true;
     bool g_PistolAutoGrip = true;
-    bool g_VrClipHandRpg = true;
-    bool g_VrClipHandRpgFlip = true;
     bool g_VrMagDiscard = false;     // off in every preset, player opt-in (user 2026-12-15; Simulation had it 2026-12-08)
+    // TODO: off for now, a beta (user 2026-12-28). On again, as a player row and in the Simulation preset only, once it has been
+    // played with every gun in the headset (vr_settings_panel.cpp: IsDevRow, StyleSetsBuiltIn).
+    bool g_MagDropItems = false;
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
@@ -838,12 +839,10 @@ namespace bmvr
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;
     float g_AmmoHudHealthGap = 0.f;
-    // User's headset tuning 2026-12-14 (centre-pivot rows, 5d2b2b3): RPG rocket and satchel bag in the hand.
+    // User's headset tuning 2026-12-14 (centre-pivot rows, 5d2b2b3): satchel bag in the hand.
     float g_SatchelGripCurl = 0.f;
-    float g_RpgThumbCurl = 0.f, g_RpgThumbSwing = 30.f, g_SatchelThumbCurl = 0.f, g_SatchelThumbSwing = 10.f;
+    float g_SatchelThumbCurl = 0.f, g_SatchelThumbSwing = 10.f;
     float g_SatchelBagDepth = 1.f;
-    float g_RpgFistCurl = 0.f, g_RpgFistOutCm = 6.5f;
-    float g_RpgHandTurn = -15.f, g_RpgHandRoll = 0.f, g_RpgHandSpin = 15.f, g_RpgHandFwdCm = 2.5f, g_RpgHandUpCm = 9.5f, g_RpgHandSideCm = -11.5f;
     float g_SatchelBagTurn = kSatchelBagRows[0], g_SatchelBagInCm = kSatchelBagRows[3], g_SatchelBagUpCm = kSatchelBagRows[4];
     float g_SatchelBagRoll = kSatchelBagRows[1], g_SatchelBagSpin = kSatchelBagRows[2], g_SatchelBagSideCm = kSatchelBagRows[5];
     // Detonator hand trim on top of the palm match (SatchelRadioToRightHand),
@@ -2294,16 +2293,6 @@ namespace bmvr
                         { "SatchelRadioUp", &g_SatchelRadioUpCm, -15.f, 15.f },
                         { "SatchelThumbCurl", &g_SatchelThumbCurl, -1.f, 1.f },
                         { "SatchelThumbSwing", &g_SatchelThumbSwing, -60.f, 60.f },
-                        { "RpgFistCurl", &g_RpgFistCurl, 0.f, 1.f },
-                        { "RpgFistOut", &g_RpgFistOutCm, -5.f, 10.f },
-                        { "RpgThumbCurl", &g_RpgThumbCurl, -1.f, 1.f },
-                        { "RpgThumbSwing", &g_RpgThumbSwing, -60.f, 60.f },
-                        { "RpgHandTurn", &g_RpgHandTurn, -180.f, 180.f },
-                        { "RpgHandRoll", &g_RpgHandRoll, -180.f, 180.f },
-                        { "RpgHandSpin", &g_RpgHandSpin, -180.f, 180.f },
-                        { "RpgHandFwd", &g_RpgHandFwdCm, -30.f, 30.f },
-                        { "RpgHandUp", &g_RpgHandUpCm, -30.f, 30.f },
-                        { "RpgHandSide", &g_RpgHandSideCm, -30.f, 30.f },
                     };
                     for (const R& r : kRows)
                         if (std::strcmp(n, r.key) == 0)
@@ -2611,6 +2600,8 @@ namespace bmvr
                 g_CaptionScale = std::clamp(static_cast<float>(std::atof(val)), 0.5f, 2.f);
             else if (std::strcmp(n, "VrMagDiscard") == 0)
                 g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "MagDropItems") == 0)
+                g_MagDropItems = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuAConfirm") == 0)
                 ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
             else if (std::strcmp(n, "ActionGrabAnyTime") == 0)
@@ -2725,10 +2716,6 @@ namespace bmvr
                 s_pistolAutoSeen = true;
                 g_PistolAutoGrip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             }
-            else if (std::strcmp(n, "VrClipHandRpg") == 0)
-                g_VrClipHandRpg = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "VrClipHandRpgFlip") == 0)
-                g_VrClipHandRpgFlip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrGunRightHand") == 0)
                 g_VrGunRightHand = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrEngineOffHand") == 0)

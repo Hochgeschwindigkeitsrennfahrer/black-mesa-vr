@@ -11,7 +11,7 @@
 #include "vr_prop_touch.h"
 #include "vr_mag_reload.h"
 #include "vr_clip_hand_poses.h"
-#include "vr_pulled_mag_fit.h"
+#include "vr_ammo_item.h"
 #include "vr_shell_bundle.h"
 #include "vr.h"
 
@@ -143,11 +143,41 @@ namespace PropGrip
             return h;
         }
 
-        // An MP5 magazine in the hand's pose for one from the pouch (ApplyMagReloadBonesInner's place for it, hooks.cpp), as
-        // the gun's own magazine is drawn on the item (vr_pulled_mag_draw.h). model: the item's space in its entity, scaled.
-        Hold MagHold(const Glove& glove, M34 model)
+        // The items held as the same thing from the pouch. even: BakedHold; baked: MagGrip's pose.
+        struct HeldAmmo { const char* model; int weapon, pose, even, baked; };
+        constexpr HeldAmmo kHeldAmmo[] = {
+            { "w_9mmarclip.mdl", MagReload::kWeaponMp5, ClipHandPose::kMp5Mag, 0, 1 },
+            { "w_9mmclip.mdl", MagReload::kWeaponGlock, ClipHandPose::kGlockMag, 2, 3 },
+            { "w_crossbow_clip.mdl", MagReload::kWeaponCrossbow, ClipHandPose::kXbowMag, 0, 4 },
+            { "w_rpgammo.mdl", MagReload::kWeaponRpg, ClipHandPose::kRpgRocket, 1, 5 },
+        };
+        const HeldAmmo* HeldAmmoOf(const std::string& model)
         {
-            const PulledMag::Fit& fit = PulledMag::kFits[bmvr::IsBlueShift() ? 1 : 0];
+            for (const HeldAmmo& a : kHeldAmmo)
+                if (const size_t n = std::strlen(a.model); model.size() > n && _stricmp(model.c_str() + model.size() - n, a.model) == 0)
+                    return bmvr::IsBlueShift() && a.weapon == MagReload::kWeaponCrossbow ? nullptr : &a;   // its hold is a single bolt's
+            return nullptr;
+        }
+
+        // The bones of a static prop come without the item's scale, which the draw puts on round the entity's place. Without
+        // it the shells were held 2.7 units off the hand (user 2026-12-27).
+        void ScaleBone(M34& b, const M34& entity, float size)
+        {
+            const float len = FingerFit::Len({ b.m[0][0], b.m[1][0], b.m[2][0] });
+            if (!(size > 1e-3f && len > 1e-3f))
+                return;
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 4; ++c)
+                    b.m[r][c] = c < 3 ? b.m[r][c] * size / len : entity.m[r][3] + (b.m[r][3] - entity.m[r][3]) * size / len;
+        }
+
+        // A magazine or rocket in the hand's pose for one from the pouch (ApplyMagReloadBonesInner's place for it, hooks.cpp), as
+        // the gun's own magazine is drawn on the item (vr_pulled_mag_draw.h). model: the item's space in its entity, scaled.
+        Hold MagHold(const Glove& glove, M34 model, const HeldAmmo& ammo)
+        {
+            AmmoItem::Def fit;
+            if (!AmmoItem::Of(ammo.weapon, fit))
+                return {};
             const float size = bmvr::g_ViewmodelScale;
             const float len = FingerFit::Len({ model.m[0][0], model.m[1][0], model.m[2][0] });
             if (!(len > 1e-3f))
@@ -163,7 +193,7 @@ namespace PropGrip
             item = Mul(model, item);
             item.m[0][3] = item.m[1][3] = item.m[2][3] = 0.f;
             item.Move(at - item.Point({ fit.gunMid[0] * size, fit.gunMid[1] * size, fit.gunMid[2] * size }));
-            return BakedHold(glove, ClipHandPose::Get(ClipHandPose::kMp5Mag), item, 0, 1);
+            return BakedHold(glove, ClipHandPose::Get(ammo.pose), item, ammo.even, ammo.baked);
         }
 
         // Once per model and reason.
@@ -717,24 +747,32 @@ namespace PropGrip
             if (job->parts.empty())
                 for (int i = 0; i < partCount; ++i)
                     studio(parts[i]);
-            if (job->glove->mag.ok && game->m_VR && game->m_VR->IsPulledMagazine(index) && job->parts.size() == 1 && !job->parts[0].bones.empty()
-                && job->parts[0].model.size() > 15 && _stricmp(job->parts[0].model.c_str() + job->parts[0].model.size() - 15, "w_9mmarclip.mdl") == 0)
-                job->known = MagHold(*job->glove, Mul(FingerFit::Hand::Inverse(job->entity), job->parts[0].bones[0]));
-            else if (game->m_VR && game->m_VR->IsPulledMagazine(index) && job->parts.size() == 1 && !job->parts[0].bones.empty()
-                && job->parts[0].model.size() > 13 && _stricmp(job->parts[0].model.c_str() + job->parts[0].model.size() - 13, "w_shotbox.mdl") == 0)
+            const bool ours = game->m_VR && game->m_VR->IsPulledMagazine(index) && job->parts.size() == 1 && !job->parts[0].bones.empty();
+            const HeldAmmo* ammo = ours && job->glove->mag.ok ? HeldAmmoOf(job->parts[0].model) : nullptr;
+            const bool dropped = ammo && game->m_VR->PulledRounds(index) >= 0;   // out of the player's gun: at the gun's size
+            float drawnAt[12];
+            int none = 0;
+            if (ammo && ammo->weapon == MagReload::kWeaponRpg && !game->m_VR->PulledMagDrawn(index, drawnAt, none))
+            {
+                if (MsSince(job->asked) < 100.f)
+                    return;
+                ammo = nullptr;   // drawn as the canister it is
+            }
+            if (ammo && (dropped || ammo->weapon == MagReload::kWeaponMp5))
+            {
+                M34& b = job->parts[0].bones[0];
+                if (AmmoItem::Def def; dropped && AmmoItem::Of(ammo->weapon, def))
+                    ScaleBone(b, job->entity, bmvr::g_ViewmodelScale * def.drawn / (bmvr::IsBlueShift() ? def.lengthShift : def.length));
+                job->known = MagHold(*job->glove, Mul(FingerFit::Hand::Inverse(job->entity), b), *ammo);
+            }
+            else if (ours && job->parts[0].model.size() > 13 && _stricmp(job->parts[0].model.c_str() + job->parts[0].model.size() - 13, "w_shotbox.mdl") == 0)
             {
                 // Shells or the box itself (Blue Shift, a model pack): its first draw tells, a frame or two after it came out.
                 float bone[12], size = 0.f;
                 if (!game->m_VR->PulledMagDrawn(index, bone, job->shells, &size) && MsSince(job->asked) < 100.f)
                     return;
-                // This box is a static prop: its bones come without the item's scale, which the draw puts on round the
-                // entity's place. Without it the shells were held 2.7 units off the hand (user 2026-12-27).
-                M34& b = job->parts[0].bones[0];
-                const float len = FingerFit::Len({ b.m[0][0], b.m[1][0], b.m[2][0] });
-                if (job->shells && size > 1e-3f && len > 1e-3f)
-                    for (int r = 0; r < 3; ++r)
-                        for (int c = 0; c < 4; ++c)
-                            b.m[r][c] = c < 3 ? b.m[r][c] * size / len : job->entity.m[r][3] + (b.m[r][3] - job->entity.m[r][3]) * size / len;
+                if (job->shells)
+                    ScaleBone(job->parts[0].bones[0], job->entity, size);
             }
         }
         std::lock_guard<std::mutex> lock(S.lock);

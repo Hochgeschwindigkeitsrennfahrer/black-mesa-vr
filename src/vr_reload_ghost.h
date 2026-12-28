@@ -31,6 +31,7 @@ namespace ReloadGhost
         kXbowHandle,   // Black Mesa crossbow: its cocking handle (draw it back)
         kGlockRound,   // not a guide: Black Mesa's glock has no round, a racked one is
                        // the MP5's (same 9 mm), drawn solid brass (vr_hands.cpp)
+        kRocket,       // not a guide: the RPG's rocket on the floor, outlined when pointed at
         kCount,
     };
     // Meshes: the running game's parts, then the same parts of Juniez's

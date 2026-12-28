@@ -220,13 +220,20 @@ namespace MagReload
     extern std::atomic<unsigned> g_DropTick; // a magazine left the gun/hand at this GetTickCount
     extern std::atomic<int> g_DropFrom;     // 0 = from the gun, 1 = from the hand
     extern std::atomic<unsigned> g_357EjectTick; // .357 cylinder open: old bullets fall out from here
-    extern std::atomic<bool> g_EjectedEmpty;    // the magazine that left the gun last had no rounds
+    extern std::atomic<bool> g_EjectedEmpty;    // the magazine that left the gun (or the hand) last had no rounds
+    extern std::atomic<int> g_HandRounds;       // in the one in the hand; kFullMag = a full one
+    inline constexpr int kFullMag = 99;
+    // How fast one falls (units/s^2). The game's props fall with 600, which looked heavy; 386 as real things do looked too
+    // light (user 2026-12-28).
+    inline constexpr float kItemFallGravity = 500.f;
     extern std::atomic<int> g_DisplayClip;  // ammo HUD count while on (-1 = the game's)
     // Added to the HUD reserve: shotgun shells the game's background reload
     // already took into its tube that the hands have not loaded yet (they
     // still come off the hip), so the reserve does not drop by a tube's worth
     // when the gun runs dry (user 2026-11-19). 0 for every other gun.
     extern std::atomic<int> g_DisplayReserveExtra;
+    extern std::atomic<int> g_DisplayReserve;       // the reserve that goes on top of
+    extern std::atomic<uint32_t> g_DisplayGun;      // the gun these three are for (client handle)
 
     // Stock clip scrubbed by the hands: sequence label + cycle, frozen (the
     // gun body is held at its idle pose so only the moving parts animate).
@@ -349,8 +356,6 @@ namespace MagReload
     // (0..2) and unit knuckle-line direction pinky -> index (3..5).
     extern std::atomic<float> g_LeftTunnelLocal[6];
     extern std::atomic<unsigned> g_LeftTunnelMs;
-    // RPG rocket in the left hand, held through a closed fist (VrClipHandRpg).
-    bool RocketInFist();
     extern std::atomic<int> g_LeftClipPose;
     extern std::atomic<unsigned> g_LeftClipMs;
     extern std::atomic<float> g_LeftClipWrist[12];

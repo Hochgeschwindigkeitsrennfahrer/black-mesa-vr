@@ -125,6 +125,32 @@ namespace VrPhys
         return m;
     }
 
+    // The game hears of its impacts and scrapes (CALLBACK_GLOBAL_COLLISION 1, _FRICTION 2) or not: no impact sounds then.
+    // Slots 22 / 23 (+0x58 / +0x5C) write and read the word at +0x34; vphysics.dll tells the game of a hit only when both
+    // objects have bit 1 there (0x14330), of a scrape by bit 2 (0x4738) (disassembled 2026-12-28). Checked by their code.
+    inline bool SetImpactCalls(void* phys, bool on)
+    {
+        constexpr int kSetVt = 0x58, kGetVt = 0x5C;
+        static const unsigned char kSet[] = { 0x55, 0x8B, 0xEC, 0x66, 0x8B, 0x45, 0x08, 0x66, 0x89, 0x41, 0x34 };
+        static const unsigned char kGet[] = { 0x66, 0x8B, 0x41, 0x34, 0xC3 };
+        bool ok = false;
+        BMVR_TRY
+        {
+            void* get = phys ? ServerDataMap::Vfn(phys, kGetVt) : nullptr;
+            void* set = phys ? ServerDataMap::Vfn(phys, kSetVt) : nullptr;
+            if (get && set && std::memcmp(get, kGet, sizeof kGet) == 0 && std::memcmp(set, kSet, sizeof kSet) == 0)
+            {
+                using Get = unsigned short(__thiscall*)(void*);
+                using Set = void(__thiscall*)(void*, unsigned short);
+                const unsigned short now = reinterpret_cast<Get>(get)(phys);
+                reinterpret_cast<Set>(set)(phys, static_cast<unsigned short>(on ? now | 3 : now & ~3));
+                ok = true;
+            }
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
     // The game's "in the player's hands" (FVPHYSICS_PLAYER_HELD): some 35 places in the server ask for it, and scripts take a
     // prop out of the hands only with it. The two slots are checked by their code (a read and a write of the
     // same word), no address needed.

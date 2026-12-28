@@ -35,7 +35,7 @@ PICKS = [
     ("kShell", "shotgun shell", "shotgun", "shell_reload1", 0.425, "bone_shell", "bone_shell", "L",
      "shell at the loading port"),
     ("kRpgRocket", "rpg rocket", "rpg", "gun_reload1", 0.300, "RPG_Projectile", "RPG_Projectile", "L",
-     "rocket at the muzzle (not drawn: VrClipHandRpg holds it through a fist)"),
+     "rocket at the muzzle (not used: vr_rocket_grip.h)"),
     ("kPinHold", "grenade pin held", "grenade", "pinpullthrow", 0.125, "Grenad_Pin1", "Grenad_Pin1", "L",
      "fingers on the ring, pin still in"),
     ("kPinPulled", "grenade pin pulled", "grenade", "pinpullthrow", 0.150, "Grenad_Pin1", "Grenad_Pin1", "L",

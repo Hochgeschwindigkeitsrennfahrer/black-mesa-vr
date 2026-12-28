@@ -2643,10 +2643,15 @@ public:
     bool ItemWanted(int index) const;                         // the player has room for it
     bool TakeItemInHand(int h, int index);
     bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
-    bool TakeHeldMagazineForGun(const char* ammo);                       // the off hand has a magazine of its kind at the gun: it is the reload's now
+    // The off hand has a magazine of its kind: it is the reload's now. rounds: its own, 0 = empty, -1 = a full one.
+    bool TakeHeldMagazineForGun(int weapon, int* rounds = nullptr);
+    unsigned HeldMagTaken(unsigned seen, float bone[12]) const;   // 0 = none since `seen`; where it was last drawn
+    int CreditDroppedMagazine(void* player, void* item);      // its rounds to the reserve, once; 0: not one that was dropped
     bool MagazineWentInGun(int entityIndex) const;            // ... and its item is not drawn any more (any thread)
     std::atomic<int> m_MagInGun{ 0 };
     std::atomic<DWORD> m_MagInGunMs{ 0 };
+    float m_MagTakenAt[12]{};                                 // under m_GunMagLock
+    std::atomic<unsigned> m_MagTaken{ 0 };
     bool HandAtGunMagazine(int h) const;                      // of the gun in the other hand
     void UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&was)[2]);
     bool m_AtGunMag = false;
@@ -2672,19 +2677,51 @@ public:
     }
     bool DroppedGunEmptied(int entityIndex) const;            // its magazine was pulled (any thread)
     bool IsStashItem(void* server) const;                     // in the hand, or just let go
-    struct StashMag   // pulled out of a dropped gun
-    {
-        int index = 0;        // 0 = none
-        void* server = nullptr;
-        int rounds = 0, type = -1;
-    };
-    StashMag m_StashMags[8];
-    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; int rounds = 0, shells = 0; float itemSize = 0.f; bool seen = false; } m_PulledMags[8];   // out of guns; an MP5 one is drawn and held as the gun's own, shells (> 0) as loose ones
+    struct PulledMagItem { std::atomic<int> index{ 0 }; void* server = nullptr; float drawn[12]{}; int rounds = -1, shells = 0, part = 0; float itemSize = 0.f; bool seen = false; float lying = 1.f, lyingT = 0.f; float item[12]{}; bool itemSeen = false; } m_PulledMags[24];   // out of guns; an MP5 one is drawn and held as the gun's own, shells (> 0) as loose ones
     int m_PulledMagNext = 0;
-    void NotePulledMag(int index, void* server, int rounds = 0);
+    void NotePulledMag(int index, void* server, int rounds = -1);
     int PulledRounds(int index) const;
-    void NotePulledMagDrawn(int index, const float bone[12], int shells, float itemSize);  // where the gun's magazine is drawn for it (render thread)
-    bool PulledMagDrawn(int index, float bone[12], int& shells, float* itemSize = nullptr) const;     // false: drawn as the item itself
+    // Dropped with nothing in it (render thread). A magazine off the map's floor has no known rounds: not one of these.
+    void NotePulledMagDrawn(int index, const float bone[12], int shells, float itemSize, int part);  // where the gun's magazine is drawn for it (render thread)
+    bool PulledMagDrawn(int index, float bone[12], int& shells, float* itemSize = nullptr, int* part = nullptr) const;     // false: drawn as the item itself
+    void NotePulledItemDrawn(int index, const float bone[12]);  // drawn as the item itself: its one bone (render thread)
+    bool PulledItemDrawn(int index, float bone[12]) const;
+    float PulledMagLying(int index);                          // 0 in the hand .. 1 let go for a moment (render thread)
+    // What the player let go of, as an ammo item with its rounds (developer row "Dropped magazines as items (beta)"; vr_pickup.cpp).
+    bool DropsAmmoItems(int weapon) const;                    // for this gun (vr_ammo_item.h)
+    // It left the gun or the hand at g_DropTick. `rounds` are out of the gun already, `fromReserve` are taken here, as many
+    // as there are. False: nothing in it; with orEmpty it lies there all the same (an empty magazine).
+    bool DropAmmoItem(int weapon, int rounds, int fromReserve, unsigned dropTick, bool fromHand, bool orEmpty);
+    // Its falling drawing (hooks.cpp): free now, bone matrix and speed; and whether the item is drawn in its place.
+    void NoteMagFree(unsigned dropTick, const float bone[12], const Vector& vel, const Vector& body);
+    // That drawing goes on until the item, which follows the same path, has hit something (the client shows it ~0.1 s late).
+    void NoteMagFallDrawn(unsigned dropTick);
+    bool DropHasItem(unsigned dropTick) const { return dropTick && m_DropItemTick.load(std::memory_order_acquire) == dropTick; }
+    bool DroppedMagStillFalls(int entityIndex);               // the item is not drawn yet
+    bool DroppedMagIsItem(unsigned dropTick) const { return dropTick && m_DropDrawnTick.load(std::memory_order_acquire) == dropTick; }
+    void AmmoDropServerTick(void* player);
+    void* SpawnAmmoItem(void* player, const char* cls, float drawn, float length, int rounds, const Vector& at, const QAngle& ang,
+        const Vector& vel, int& index, const char*& why);
+    bool IsEmptyMagazine(int index) const;                    // lies there or is held, but nothing takes it
+    bool DroppedMagWaits(void* item) const;                   // walking over it does not take it (yet)
+    // Round the touch of an item with rounds of its own: the game gives a full magazine.
+    struct MagTouch { void* player = nullptr; int type = -1, rounds = 0, before = 0, most = 0; };
+    MagTouch BeginMagTouch(void* item, void* other) const;
+    void EndMagTouch(const MagTouch& t) const;
+    struct AmmoDrop { int weapon = 0, rounds = 0, type = -1; unsigned tick = 0, epoch = 0; double asked = 0.0; Vector at{}; };
+    std::vector<AmmoDrop> m_AmmoDrops;                        // game thread
+    struct MagFree { unsigned tick = 0; float bone[12]{}; Vector vel{}, body{}; double t = 0.0; } m_MagFree[4];   // under m_GunMagLock
+    int m_MagFreeNext = 0;
+    struct DroppedMag { int index = 0; void* server = nullptr; bool away = false; double t = 0.0; Vector v{}; bool moving = false; double heldT = 0.0, soundT = 0.0; unsigned tick = 0; Vector v0{}, body{}; double freeT = 0.0; bool hit = false; } m_DroppedMags[20];   // the oldest goes when full
+    unsigned m_DroppedMagEpoch = 0;
+    double m_MagMarkT = 0.0, m_MagFallT = 0.0;
+    void StepDroppedMags(double now);                         // how they fall, and their sound on the floor
+    std::atomic<int> m_DropItemIndex{ 0 };
+    std::atomic<unsigned> m_DropItemTick{ 0 }, m_DropDrawnTick{ 0 };
+    std::atomic<unsigned> m_DropLandMs{ 0 };                  // the item of m_DropItemTick hit something, 0 = still falling
+    std::atomic<unsigned> m_FallDrawnTick{ 0 }, m_FallDrawnMs{ 0 };
+    std::atomic<unsigned> m_DropSeenTick{ 0 };                // the client has the item of that drop
+    bool EjectedMagOnItsWay() const;                          // out of the gun, not an item to be seen yet: it needs the reload's drawing
     int m_StashPull = 0, m_StashPullHand = 0;                 // asked for: that gun's magazine into that hand
     int m_StashWait = 0;                                      // the new magazine, to be taken as soon as it is there
     double m_StashPullT = 0.0;
@@ -3578,6 +3615,8 @@ private:
     void ApplyViewmodelBasisOffsets();
     void ApplyTwoHandWeaponAim();
     float LeftSupportGripValue() const;
+    // The off hand's Use button takes gun parts as its grip does (user 2026-12-28). True: this press is the gun's, not the game's Use.
+    bool UseTakesGunPart(bool pressed);
     // The off hand's trigger, 0..1 (raw OpenXR, else its action).
     float OffHandTriggerValue() const;
     bool UpdateShoulderGestures(bool paused);
@@ -3673,6 +3712,9 @@ private:
     DWORD m_CollisionDbgDueMs[3]{};   // gun / crowbar, free left, free right hand
     std::string CollisionDebugText() const;   // "collision ..." + "collision_sweep ..." lines of the newest update
     static void LogCollisionLines(const std::string& prefix, const std::string& text);
+    std::atomic<bool> m_UseGripsGun{ false };      // the off hand's Use button is down on a gun part (UseTakesGunPart)
+    std::atomic<bool> m_SqueezeTakesGrip{ false }; // a squeeze now takes the support grip (ApplyTwoHandWeaponAim)
+    bool m_SqueezeTakesPart = false;               // or the slide / handle / seated magazine (UpdateMagReload, as Use: game thread)
     std::atomic<bool> m_SupportNearGun{ false };   // support hand at the gun (ApplyTwoHandWeaponAim)
     bool m_TwoHandGripWasDown = false;   // TwoHandGripToggle press edge
     bool m_OffhandGripBoneValid = false;

@@ -1501,6 +1501,12 @@ bool VR::IsCarriedPart(IHandleEntity* ent) const
 {
     if (!ent || !m_Game)
         return false;
+    // Dropped magazines, shells and rockets: their collision models are up to 12 units of air round them, the gun jumped off a
+    // shell let go at it (user 2026-12-28). Hands and guns pass them.
+    for (const PulledMagItem& m : m_PulledMags)
+        if (const int i = m.index.load(std::memory_order_relaxed))
+            if (C_BaseEntity* e = m_Game->GetClientEntity(i); e && static_cast<IHandleEntity*>(e) == ent)
+                return true;
     int idx[3 * Carry::kMaxChildren + 7];
     int n = 0;
     if (const int heavy = HeavyPropGripped(); heavy && !m_HandTraceHeavyProp)

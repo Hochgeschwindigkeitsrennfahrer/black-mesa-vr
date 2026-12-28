@@ -37,6 +37,7 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part) // a mesh (MeshOf)
         { "357_loader", "models/weapons/v_357.mdl", { "speed_loader", nullptr, nullptr }, false },
         { "crossbow_handle", "models/weapons/v_crossbow.mdl", { "handle", nullptr, nullptr }, false },
         { "glock_round", "models/weapons/v_mp5.mdl", { "Shell_New", nullptr, nullptr }, false },
+        { "rpg_rocket", "models/weapons/v_rpg.mdl", { "RPG_Projectile", nullptr, nullptr }, false },
     };
     // Black Mesa: Blue Shift's own viewmodels (bshift_models_dir.vpk), same
     // bone names (each magazine carries its top round as a child) except the
@@ -54,6 +55,7 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part) // a mesh (MeshOf)
         // The crossbow's handle: the slider its knob is part of.
         { "crossbow_handle", "models/weapons/v_crossbow.mdl", { "slider_export_bone", nullptr, nullptr }, false },
         { "none", nullptr, { nullptr, nullptr, nullptr }, false },
+        { "none", nullptr, { nullptr, nullptr, nullptr }, false },
     };
     static const PartDef kNoneDef{ "none", nullptr, { nullptr, nullptr, nullptr }, false };
     // Juniez's Classic Weapons Pack (its vpk, BmHands::GhostPart).
@@ -69,6 +71,7 @@ const ReloadGhost::PartDef& ReloadGhost::Def(int part) // a mesh (MeshOf)
         { "pack_357_loader", "models/weapons/v_357_classic.mdl", { "speed_loader", nullptr, nullptr }, false },
         // Its knob is part of the slider: carriage x -2.25..2.53, knob up to 4.14.
         { "pack_crossbow_handle", "models/weapons/v_crossbow_classic.mdl", { "slider_export_bone", nullptr, nullptr }, false, 2.4f },
+        { "none", nullptr, { nullptr, nullptr, nullptr }, false },
         { "none", nullptr, { nullptr, nullptr, nullptr }, false },
     };
     if (part < 0 || part >= kMeshCount)

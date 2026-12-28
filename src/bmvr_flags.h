@@ -1315,14 +1315,13 @@ namespace bmvr
     extern bool g_GripApproach;
     // Pistols: a free hand at the grip holds it without a squeeze, a two-hand hold in every way (VR::ApplyTwoHandWeaponAim).
     extern bool g_PistolAutoGrip;
-    // RPG rocket held through a closed left fist (along the knuckle line).
-    extern bool g_VrClipHandRpg;
-    // That rocket's tail out of the pinky side (default, user 2026-11-19); off = thumb side.
-    extern bool g_VrClipHandRpgFlip;
     // Manual reloads: rounds left in an ejected magazine / an opened .357
     // cylinder are lost (not topped up again); a chambered MP5/glock round
     // stays. Only while there is reserve ammo (user, 2026-11-18).
     extern bool g_VrMagDiscard;
+    // A magazine, shell or rocket let go of lies there as the game's ammo item with its rounds; at the ammo pouch it goes back
+    // to the reserve (vr_pickup.cpp). Beta, developer row.
+    extern bool g_MagDropItems;
     // Reload guides (vr_reload_ghost.h): an orange hologram of the part the
     // next manual-reload step needs (magazine well, slide/handle, shotgun
     // port/pump, grenade pin). On by default; needs Physical weapons.
@@ -1706,17 +1705,15 @@ namespace bmvr
     // for the weapon in the hand (what "Reset tab" puts back).
     bool AmmoHudRowDefault(const float* f, float& def);
     extern float g_SatchelBagDepth;
-    extern float g_RpgFistCurl, g_RpgFistOutCm;
-    extern float g_RpgHandTurn, g_RpgHandRoll, g_RpgHandSpin, g_RpgHandFwdCm, g_RpgHandUpCm, g_RpgHandSideCm; // RPG rocket in the left hand: finger curl, rocket out of the palm (cm)
     // Turn, roll, spin (degrees), in, up, right (cm): the defaults for the bag hung from the open hand. In the baked hold only
     // what a row differs from them counts.
     inline constexpr float kSatchelBagRows[6] = { -20.f, 25.f, 95.f, -3.5f, 15.f, -5.5f };
     extern float g_SatchelBagTurn, g_SatchelBagInCm, g_SatchelBagUpCm; // satchel bag hand tuning
     extern float g_SatchelBagRoll, g_SatchelBagSpin, g_SatchelBagSideCm; // satchel bag top this far into the fist (units at scale 1)
     extern float g_SatchelGripCurl; // left glove fist round the satchel bag top
-    // Thumb on top of the finger curl while the left fist holds the RPG rocket / satchel bag:
+    // Thumb on top of the finger curl while the left fist holds the satchel bag:
     // curl added to the fingers' (clamped 0-1), swing in/out (degrees, as the lever rows).
-    extern float g_RpgThumbCurl, g_RpgThumbSwing, g_SatchelThumbCurl, g_SatchelThumbSwing;
+    extern float g_SatchelThumbCurl, g_SatchelThumbSwing;
     extern float g_SatchelRadioFwdCm, g_SatchelRadioSideCm, g_SatchelRadioUpCm; // detonator hand trim (cm, controller frame)
     extern float g_PauseSkipPaints; // pause-menu paints dropped at the start of each pause
     extern bool g_TripmineFaceAim;

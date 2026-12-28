@@ -1,6 +1,6 @@
 #pragma once
 // Part of vr_hands.cpp (included inside its anonymous namespace): the hand on an MP5 magazine it picked up is the one on a
-// magazine from the pouch (ClipHandPose::kMp5Mag), not a fitted one (user 2026-12-26); the same for a single shotgun shell. The right glove gets it mirrored:
+// magazine from the pouch (ClipHandPose::kMp5Mag), not a fitted one (user 2026-12-26); the same for a single shotgun shell and the other guns' (2026-12-28). The right glove gets it mirrored:
 // both games' R_ bones have the L_ ones' axes with the wrist's y turned round (its finger bases sit up to 0.5 units elsewhere).
 bool MagGripOf(const VrHandMeshAsset& asset, HandRig& rig, const VrHandMatrix4& world, const Vector& controller,
     const QAngle& controllerAng, PropGrip::MagGrip& out)
@@ -12,10 +12,11 @@ bool MagGripOf(const VrHandMeshAsset& asset, HandRig& rig, const VrHandMatrix4& 
     const size_t n = asset.sourceBoneBind.size();
     if (wrist < 0 || middle < 0 || static_cast<size_t>(wrist) >= n || static_cast<size_t>(middle) >= n)
         return false;
-    for (int k = 0; k < 2; ++k)
+    static constexpr int kIds[PropGrip::MagGrip::kPoses] = { ClipHandPose::kMp5Mag, ClipHandPose::kShell, ClipHandPose::kGlockMag, ClipHandPose::kXbowMag, ClipHandPose::kRpgRocket };
+    for (int k = 0; k < PropGrip::MagGrip::kPoses; ++k)
     {
         float fingers[15][12];
-        std::memcpy(fingers, ClipHandPose::Get(k ? ClipHandPose::kShell : ClipHandPose::kMp5Mag).fingers, sizeof(fingers));
+        std::memcpy(fingers, ClipHandPose::Get(kIds[k]).fingers, sizeof(fingers));
         if (rig.rightHand)
             for (float (&m)[12] : fingers)
                 for (int r = 0; r < 3; ++r)
