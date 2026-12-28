@@ -707,6 +707,13 @@ void VR::UpdatePickupFlight(int s, bool handValid, const Vector& palm)
     m_PickupFlightEnt[s].store(f.state != PickupFlight::kNone ? f.index : 0, std::memory_order_release);
 }
 
+// Dead hands take nothing: items and props still lit up, and the gun just dropped could be picked up (user 2026-12-28).
+bool VR::PlayerDead() const
+{
+    void* player = ServerPlayer(m_Game);
+    return player && IntField(player, DataMapOf(player), "m_iHealth", 1) <= 0;
+}
+
 void VR::UpdatePickupTargets(const Vector& body)
 {
     NotePickupWalk(body);
@@ -723,7 +730,8 @@ void VR::UpdatePickupTargets(const Vector& body)
     bool carryOk = !CarriedPropClientEntity();   // nothing carried: a prop may be lit
     const bool base = bmvr::PickupGrabOn() && m_IsVREnabled && m_ControllerPoseValid && m_Game
         && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
-        && !m_LadderActive.load(std::memory_order_relaxed) && body.LengthSqr() > 1.f && !m_PickupCands.empty();
+        && !m_LadderActive.load(std::memory_order_relaxed) && body.LengthSqr() > 1.f && !m_PickupCands.empty()
+        && !PlayerDead();
     const bool satchel = SatchelHandsActive();
     Vector head{};
     {
@@ -1097,7 +1105,7 @@ bool VR::PropMayBeUsed(int h, int index) const
 
 bool VR::PickupOnUsePress(bool left)
 {
-    if (!bmvr::PickupGrabOn())
+    if (!bmvr::PickupGrabOn() || PlayerDead())
         return false;
     const bool off = left != bmvr::g_LeftHanded;   // the targets are by role: [0] off, [1] gun hand
     int s = off ? 0 : 1;
@@ -2194,7 +2202,7 @@ void VR::PickupServerTick(void* player)
 void VR::TakePickup(void* player, int index, int s)
 {
     m_PickupResult[s].store(2, std::memory_order_release);
-    if (!player || !m_Game)
+    if (!player || !m_Game || PlayerDead())   // died while it flew to the hand: it goes back
         return;
     const bool left = s == 0;
     void* ent = m_Game->ServerEntityByIndex(index);

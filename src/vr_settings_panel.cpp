@@ -554,7 +554,8 @@ namespace
             { "Health/ammo on the hands", RowKind::Toggle, "VrHandHud", &bmvr::g_HandHud, nullptr, 0, 0, 0, nullptr },
             { "HUD style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudstyle" },
             // Health, armor, air and hazards at the end of the off hand's wrist; the ammo at the gun hand's,
-            // not beside the gun (user 2026-12-25). On through HUD style "Wrists"; these three are developer rows (IsDevRow).
+            // not beside the gun (user 2026-12-25). Never shown (IsPresetOnlyRow): on through HUD style "Wrists", in the table
+            // to be saved and reset with it. Its looks are developer rows (IsDevRow).
             { "HUD inside the wrists", RowKind::Toggle, "VrWristHud", &bmvr::g_VrWristHud, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 1.f, "Arcs|Arcs: armor plates" },
             { "Wrist HUD: round arcs", RowKind::Toggle, "VrWristHudRound", &bmvr::g_VrWristHudRound, nullptr, 0, 0, 0, nullptr },
@@ -1351,6 +1352,10 @@ namespace
         return rows;
     }
 
+    // A setting only its preset row switches: no row on the panel, not even a developer row (it did the same twice).
+    // It stays in the table, which is what gets saved, reset and written to a capture.
+    bool IsPresetOnlyRow(const Row& r) { return r.b == &bmvr::g_VrWristHud; }
+
     // Single developer rows inside a player section (user's panel review,
     // 2026-11-19): shown only with "Show developer rows", like a DevSection.
     bool IsDevRow(const Row& r)
@@ -1365,7 +1370,7 @@ namespace
             "MagDropItems",   // beta (user 2026-12-28)
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
-            "VrWristHud", "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
+            "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
@@ -2621,6 +2626,7 @@ namespace
             const int hand = RowHand(rows[i]);
             hidden[i] = ((inDev || IsDevRow(rows[i])) && !IsHeading(k) && !devRows && !DevRowShownChanged(i))
                 || k == RowKind::ColumnBreak
+                || IsPresetOnlyRow(rows[i])
                 || (k == RowKind::Bind && BindRowHidden(rows[i]))
                 || (k == RowKind::BindPicture && !PictureShown(hand))
                 || (k != RowKind::BindPicture && hand >= 0 && PictureShown(hand))
@@ -3200,7 +3206,7 @@ namespace
             return !g_Roomscale || !g_RoomscaleLean || !g_RoomscaleCloser;
         if (is({ "DamageFlashStrength" }))
             return !g_DamageFlash;
-        if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "AmmoHudLayout", "AmmoHudScale", "HudLeadingZeros", "VrWristHud", "hudspot" }))
+        if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "AmmoHudLayout", "AmmoHudScale", "HudLeadingZeros", "hudspot" }))
             return !g_HandHud || (g_VrWristHud && is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "hudspot" }));
         if (is({ "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel" }))
             return !g_HandHud || !g_VrWristHud || (g_IsBlueShift && is({ "VrWristHudLook", "VrWristHudRound", "VrWristHudArcsLevel" }))   // no arcs there
@@ -3391,7 +3397,7 @@ namespace
             return PresetRowChanged(r);
         if (r.kind != RowKind::Toggle && r.kind != RowKind::Number && r.kind != RowKind::Choice)
             return false;
-        if (PresetCoverMatched(r) == 1)
+        if (IsPresetOnlyRow(r) || PresetCoverMatched(r) == 1)
             return false;   // set by a named preset: the preset row carries the mark
         // Key-less rows (bmvr_* fixes, tests, tuning) count too: "Reset tab" puts them back,
         // so they must be marked and counted (user 2026-11-22: render fixes were not).

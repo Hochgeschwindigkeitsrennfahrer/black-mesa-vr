@@ -308,6 +308,8 @@ VR::PropHands VR::PropHandsFor(int index, PropBox& box) const
 
 bool VR::HandTakesProp(int h, int index, PropAsk ask) const
 {
+    if (PlayerDead())
+        return false;
     const bool lit = ask == PropAsk::Lit || ask == PropAsk::StaysLit;
     if (lit && index > 0 && index == HeavyPropGripped() && HeavyPropInHand(h == 0))
         return false;
@@ -345,7 +347,7 @@ int VR::HeavyPropAtHand(int h, bool& at)
 {
     at = false;
     M34 room;
-    if (!m_Game || !m_Game->m_ClientEntityList || !HeavyHandRoom(h, room))
+    if (!m_Game || PlayerDead() || !m_Game->m_ClientEntityList || !HeavyHandRoom(h, room))
         return 0;
     const V3 hand = HeavyToWorld(room).Origin();
     PropBox box;

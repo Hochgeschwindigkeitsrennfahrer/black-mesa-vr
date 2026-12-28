@@ -2595,6 +2595,7 @@ public:
     // Pickup reach from the hand (u): 2 m (user 2026-12-13).
     float PickupReach() const;
     void UpdatePickupTargets(const Vector& body);
+    bool PlayerDead() const;   // the local player, by the server's health
     // Use pressed on that hand (UpdateUseGrab): true = it took the press for
     // the item it points at (the hand's Use stays off until released).
     bool PickupOnUsePress(bool left);
