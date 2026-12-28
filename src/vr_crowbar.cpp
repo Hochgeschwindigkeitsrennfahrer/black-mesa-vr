@@ -892,6 +892,7 @@ void VR::SampleThrowHand()
     const int carryHand = m_CarryThrowHand.load(std::memory_order_acquire);
     const bool leftHand = carryHand >= 0 ? carryHand == 1 : m_ThrowFromLeft.load(std::memory_order_relaxed);
     Vector hand = leftHand ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
+    SampleThrowLook(body);
     const double now = ThrowNowSec();
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     // The gun hand held at a wall (UpdateThrowableHandBlock): the throw
@@ -1331,6 +1332,8 @@ bool VR::TryGetThrowVelocity(Vector& out, bool atRelease)
     out = world;
     return true;
 }
+
+int VR::ThrowNumber() const { return g_ThrowSeq; }
 
 void VR::LogLastThrow() const
 {

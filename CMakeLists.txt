@@ -71,6 +71,7 @@ set(BMVR_SOURCES
   src/vr_body_radius.cpp
   src/vr_prop_push.cpp
   src/vr_pickup.cpp
+  src/vr_throw_gaze.cpp
   src/bmvr_lzma.cpp
   src/bmvr_vamap.cpp
   src/vr_sound_cuts.cpp

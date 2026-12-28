@@ -3105,6 +3105,10 @@ public:
     bool TryGetThrowVelocity(Vector& out, bool atRelease = false);
     bool TryGetThrowOrigin(Vector& out);
     void LogLastThrow() const;
+    int ThrowNumber() const;
+    // Log only: where the player looked for a throw, and where it went (vr_throw_gaze.cpp).
+    void SampleThrowLook(const Vector& body);
+    void NoteThrowLook(void* grenade, const Vector& from, const Vector& vel, int number);
     // HL2VR physical crowbar (vr_crowbar.mdl on the hand, tip-velocity hits).
     static bool IsCrowbarWeaponModel(const char* model);
     bool IsCrowbarEquipped() const;

@@ -26852,8 +26852,12 @@ void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse
     m_VR->LogLastThrow();
     g_VrSpawnWhat = "VR frag throw";
     g_VrGrenadeSpawn = g_VrSpawnByHand = m_VR->TryGetThrowOrigin(g_VrSpawnPoint);
+    const bool placed = g_VrGrenadeSpawn;
+    const Vector thrown = *velocity;
     void* grenade = hkGrenadeCreate.fOriginal(type, velocity, angImpulse, owner, thrower, kSpawnAtThrowPosition);
     g_VrGrenadeSpawn = g_VrSpawnByHand = false;
+    if (placed)
+        m_VR->NoteThrowLook(grenade, g_VrSpawnPoint, thrown, m_VR->ThrowNumber());
     return grenade;
 }
 
