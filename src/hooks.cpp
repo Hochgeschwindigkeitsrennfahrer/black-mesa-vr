@@ -50,6 +50,7 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "vr_glow_smooth.h"
 #include "vr_grip_approach.h"
 #include "vr_menu_saves.h"
+#include "vr_save_list.h"
 #include "vr_handle_approach.h"
 #include "vr_pin_ring.h"
 #include "vr_tripmine_hold.h"
@@ -4740,6 +4741,23 @@ int Hooks::initSourceHooks()
     if (!bmvr::g_OrigMenuFileRead && HookOrNote(bmvr::MenuFileReadTarget(m_Game->m_BaseFileSystem),
         reinterpret_cast<void*>(&bmvr::MenuFileRead), &bmvr::g_OrigMenuFileRead, "Menu file read (Load Game with many saves)"))
         Game::logMsg("Menu saves: file read hook on");
+    if (!bmvr::g_OrigListSaves)
+    {
+        void* fs = m_Game->m_FileSystem;
+        if (!fs || !BMVR_OFFSET_OK(kClientListSavesRva) || !BMVR_OFFSET_OK(kIFileSystem_GetSearchPathVt)
+            || !BMVR_OFFSET_OK(kIFileSystem_FindNextVt) || !BMVR_OFFSET_OK(kIFileSystem_FindFirstExVt))
+            Game::noteMissingOffset("Save list (menu hitches with many saves)");
+        else if (HookOrNote((*static_cast<void***>(fs))[Offsets::kIFileSystem_FindFirstExVt], reinterpret_cast<void*>(&bmvr::SaveFindFirst),
+                     &bmvr::g_OrigSaveFindFirst, "Save list, first file")
+            && HookOrNote((*static_cast<void***>(fs))[Offsets::kIFileSystem_FindNextVt], reinterpret_cast<void*>(&bmvr::SaveFindNext),
+                &bmvr::g_OrigSaveFindNext, "Save list, next file")
+            && HookOrNote(reinterpret_cast<void*>(m_Game->m_BaseClient + Offsets::kClientListSavesRva), reinterpret_cast<void*>(&bmvr::ListSaves),
+                &bmvr::g_OrigListSaves, "Save list (menu hitches with many saves)"))
+        {
+            bmvr::SaveListReady(fs);
+            Game::logMsg("Save list: only new or changed saves are read");
+        }
+    }
     if (!g_OrigSineProxyOnBind)
     {
         if (!o.SineProxyOnBind.valid)

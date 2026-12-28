@@ -21,7 +21,7 @@ namespace bmvr
             const char* name;
             const char* mark;      // only this file has it
             const char* comment;   // gives up the room for the edits
-            Edit edits[2];
+            Edit edits[6];
         };
 
         const Page kPages[] =
@@ -37,10 +37,23 @@ namespace bmvr
             { "card", "Item { id: carouselItem\n",
                 "// Save type pill (Load / Save Game only). Built only when there is a label: New\n"
                 "        // Game's chapter cards would otherwise each create a blur they never show.\n",
-                { { "source: carouselItem.thumbnailUrl\n",
-                    "source: carouselItem.carousel && carouselItem.opacity > 0 ? carouselItem.thumbnailUrl : \"\"\n" },
-                  { "active: carouselItem.captionLabel.length > 0",
-                    "active: carouselItem.carousel !== null && carouselItem.opacity > 0 && carouselItem.captionLabel.length > 0" } } },
+                { { "property Item carousel: null\n", "property Item carousel: null; property bool near: carousel !== null && opacity > 0\n" },
+                  { "source: carouselItem.thumbnailUrl\n", "source: near ? carouselItem.thumbnailUrl : \"\"\n" },
+                  { "active: carouselItem.captionLabel.length > 0", "active: near && carouselItem.captionLabel.length > 0" },
+                  // Laying out the titles was a third of the time a card takes to make.
+                  { "undefined\n            text: carouselItem.chapterName\n", "undefined\n            text: near ? carouselItem.chapterName : \"\"\n" },
+                  { "width: parent.width\n                    text: carouselItem.chapterName\n",
+                    "width: parent.width\n                    text: near ? carouselItem.chapterName : \"\"\n" },
+                  { "text: carouselItem.subtitle\n", "text: near ? carouselItem.subtitle : \"\"\n" } } },
+            // The list of saves, made at every opening of the menu too: two dates per comparison, thousands of them.
+            { "save list", "function getSaveGames() {\n",
+                "// maps/<map>.txt, the multiplayer loading screen info: \n"
+                "    // a name, the recommended players, and Images / Descriptions keyed by info_observer_menu id.\n"
+                "    // Image paths are relative to materials/vgui, without the aspect ratio suffix.\n"
+                "    // Returns { name, players, images: [{ key, path }], descriptions: [{ key, text }] }.\n",
+                { { ".sort(function (a, b) {\n                return new Date(b.dateCreated) - new Date(a.dateCreated);\n            }).map(function (save) {\n",
+                    ".map(function (e) { return { e: e, t: +new Date(e.dateCreated) }; }).sort(function (a, b) {\n"
+                    "                return b.t - a.t;\n            }).map(function (d) {\n                var save = d.e;\n" } } },
         };
 
         bool ReplaceOnce(std::string& text, const char* from, const std::string& to)
@@ -76,9 +89,9 @@ namespace bmvr
                 if (ok)
                     std::memcpy(data, text.data(), size);
                 static std::atomic<int> s_log{ 0 };
-                if (s_log++ < 6)
+                if (s_log++ < 9)
                     Game::logMsg("Menu saves: %s page %s (%u bytes)", page.name,
-                        ok ? "draws only the cards near the visible ones" : "is not the known one, left as it is",
+                        ok ? "changed (only cards near the visible ones, dates once)" : "is not the known one, left as it is",
                         static_cast<unsigned>(size));
                 return;
             }
@@ -95,7 +108,8 @@ namespace bmvr
         (void)edx;
         const int got = g_OrigMenuFileRead(ecx, out, size, file);
         // Every file read of the game comes through here: size and first word sort out all but the menu's pages.
-        if (got > 4096 && got < 65536 && std::memcmp(out, "import QtQuick", 14) == 0)
+        if (got > 4096 && got < 131072
+            && (std::memcmp(out, "import QtQuick", 14) == 0 || std::memcmp(out, "pragma Singleton", 16) == 0))
             PatchMenuFile(static_cast<char*>(out), static_cast<size_t>(got));
         return got;
     }
