@@ -9856,6 +9856,7 @@ void VR::PhysicalButtonStep()
     Vector tip[2]{}, tipLocal[2]{};
     Vector palm[2]{};
     Vector palmSkin[2]{};   // the palm's surface over that centre (controller frame)
+    Vector palmAlong[2]{}, palmAcross[2]{};   // that surface's directions: to the knuckles, to the side
     for (int h = 0; h < 2; ++h)
     {
         const bool left = h == 0;
@@ -9874,7 +9875,7 @@ void VR::PhysicalButtonStep()
         // glove (any finger pose), then the ButtonPalm* rows (controller
         // frame, cm); else on the controller.
         Vector palmLocal(0.f, 0.f, 0.f);
-        Vector palmOut(0.f, left ? 1.f : -1.f, 0.f);
+        Vector palmOut(0.f, left ? 1.f : -1.f, 0.f), palmTo(1.f, 0.f, 0.f);
         {
             float rel[EngineOffHand::kJoints][12];
             int anchor = -1;
@@ -9894,7 +9895,11 @@ void VR::PhysicalButtonStep()
                     if (n.Dot(palmOut) < 0.f)   // the left palm faces right
                         n = n * -1.f;
                     if (VectorNormalize(n) > 0.1f)
+                    {
                         palmOut = n;
+                        palmTo = knuckles * 0.25f - Vector(rel[0][3], rel[0][7], rel[0][11]);
+                        VectorNormalize(palmTo);
+                    }
                     if (!s_palmLogged)
                     {
                         s_palmLogged = true;
@@ -9921,6 +9926,8 @@ void VR::PhysicalButtonStep()
         tipLocal[h] = local;
         constexpr float kPalmSkinHu = 1.5f;   // palm centre (between the joints) to the glove's skin, measured on its mesh
         palmSkin[h] = palmLocal + palmOut * kPalmSkinHu;
+        palmAlong[h] = palmTo;
+        palmAcross[h] = CrossProduct(palmOut, palmTo);
         tip[h] = ctrl + f * local.x + r * local.y + u * local.z;
         palm[h] = ctrl + f * (palmLocal.x + bmvr::g_ButtonPalmFwdCm * ucm) + r * (palmLocal.y + bmvr::g_ButtonPalmSideCm * ucm)
             + u * (palmLocal.z + bmvr::g_ButtonPalmUpCm * ucm);
@@ -10055,6 +10062,17 @@ void VR::PhysicalButtonStep()
                 stop[h].normal = zone->top;
                 stop[h].face = zone->topAt;
                 stop[h].tipLocal = flat ? palmSkin[h] : tipLocal[h];
+                if (flat)
+                {
+                    stop[h].along = palmAlong[h];
+                    stop[h].across = palmAcross[h];
+                    stop[h].centre = zone->origin;
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        stop[h].centre += axes[k] * ((zone->mn[k] + zone->mx[k]) * 0.5f);
+                        stop[h].radius = std::max(stop[h].radius, (zone->mx[k] - zone->mn[k]) * 0.5f);
+                    }
+                }
                 continue;
             }
             float out = 0.f;

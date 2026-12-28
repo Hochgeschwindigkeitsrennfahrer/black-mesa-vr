@@ -2418,7 +2418,27 @@ void VR::UpdateFreeHandsSolid()
         if (!atRecess && atButton)
         {
             const Vector& t = button[hnd].tipLocal;
-            const float in = (button[hnd].face - (drawn + f * t.x + r * t.y + u * t.z)).Dot(button[hnd].normal);
+            auto world = [&](const Vector& l) { return f * l.x + r * l.y + u * l.z; };
+            float in = (button[hnd].face - (drawn + world(t))).Dot(button[hnd].normal);
+            // A flat hand at another angle than a tilted button went in with its heel or fingers (laser and rocket consoles,
+            // headset 2026-12-28): all of the palm that is over the button stays out, not its middle alone.
+            if (button[hnd].radius > 0.f && in > -4.f && in < 12.f)
+            {
+                constexpr float kBack = -2.f, kFront = 4.f, kSide = 1.5f, kStep = 0.5f, kMostMore = 3.f;   // u: heel, first finger joints, half the width
+                const Vector mid = drawn + world(t), along = world(button[hnd].along), across = world(button[hnd].across);
+                float most = in;
+                for (float a = kBack; a <= kFront; a += kStep)
+                    for (float b = -kSide; b <= kSide; b += kStep)
+                    {
+                        const Vector p = mid + along * a + across * b;
+                        const float deep = (button[hnd].face - p).Dot(button[hnd].normal);
+                        const Vector off = p + button[hnd].normal * deep - button[hnd].centre;
+                        const Vector flatOff = off - button[hnd].normal * off.Dot(button[hnd].normal);
+                        if (flatOff.LengthSqr() < button[hnd].radius * button[hnd].radius)
+                            most = std::max(most, deep);
+                    }
+                in = std::min(most, std::max(in, 0.f) + kMostMore);
+            }
             if (in > 0.f && in < 12.f)
                 drawn += button[hnd].normal * in;
             static DWORD s_restMs[2];
