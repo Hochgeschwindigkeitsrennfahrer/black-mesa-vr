@@ -9064,7 +9064,7 @@ void PropSmash::Scan(Game* game)
     {
         ButtonInfo b;
         bool window = false;
-        if (ReadPropTarget(game, i, b, window))
+        if (ReadPropTarget(game, i, b, window) || (window = ReadWindow(game, i, b, true)))   // broken ones: what is left in them
         {
             g_PropTargets.push_back(i);
             windows += window ? 1 : 0;
@@ -9173,7 +9173,10 @@ bool PropSmash::Check(Game* game, void* player, const Prop& p)
         ButtonInfo b;
         bool window = false;
         const int index = g_PropTargets[n];
-        if (index == p.index || !ReadPropTarget(game, index, b, window))
+        if (index == p.index)
+            continue;
+        const bool left = !ReadPropTarget(game, index, b, window);   // no whole target: a broken window's last panes?
+        if (left && !ReadWindow(game, index, b, true))
             continue;
         const Vector ax[3] = { b.f, b.r * -1.f, b.u };
         int thin = 0;
@@ -9199,8 +9202,32 @@ bool PropSmash::Check(Game* game, void* player, const Prop& p)
         for (int i = 0; i < p.steps; ++i)
             speed = (std::max)(speed, p.v[i].Dot(into));
         const float gap = fabsf(c[thin] - mid) - 0.5f * (b.mx[thin] - b.mn[thin]) - e[thin];
-        if (gap > kPropGapHu + speed * kPropLookSec)
+        if (gap > (left ? 0.f : kPropGapHu) + speed * kPropLookSec)
             continue;
+        if (left)
+        {
+            // As the hand and the gun (vr_glass_smash.cpp): every pane it touches falls out, at any speed (user 2026-12-28:
+            // a keyboard thrown through a broken window took nothing along and made no sound).
+            constexpr float kStepHu = 6.f;   // half a pane
+            const int a1 = thin == 1 ? 0 : 1, a2 = thin == 2 ? 0 : 2;
+            const float r1 = e[a1] * kPropInPlane, r2 = e[a2] * kPropInPlane;
+            const int n1 = (std::min)(static_cast<int>(r1 * 2.f / kStepHu) + 2, 8), n2 = (std::min)(static_cast<int>(r2 * 2.f / kStepHu) + 2, 8);
+            Vector push = p.steps ? p.v[0] : Vector(0.f, 0.f, 0.f);
+            if (const float l = push.Length(); l > 300.f)
+                push = push * (300.f / l);
+            int fell = 0;
+            for (int i = 0; i < n1; ++i)
+                for (int j = 0; j < n2; ++j)
+                {
+                    const float o1 = c[a1] + r1 * (2.f * i / (n1 - 1) - 1.f), o2 = c[a2] + r2 * (2.f * j / (n2 - 1) - 1.f);
+                    if (o1 > b.mn[a1] && o1 < b.mx[a1] && o2 > b.mn[a2] && o2 < b.mx[a2])
+                        fell += DropPane(game, index, b.origin + ax[thin] * mid + ax[a1] * o1 + ax[a2] * o2, push) ? 1 : 0;
+                }
+            static int s_left = 0;
+            if (fell && s_left++ < 100)
+                Game::logMsg("Prop smash: %s prop %d touches broken window %d: %d pane(s) fall out", p.held ? "held" : "thrown", p.index, index, fell);
+            continue;
+        }
         const float cmS = speed * 2.54f;
         static int s_soft = 0;
         if (cmS < p.needCmS)
