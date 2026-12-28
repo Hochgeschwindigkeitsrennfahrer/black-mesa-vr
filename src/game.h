@@ -195,11 +195,15 @@ public:
     // go back to the player's reserve, on the server, and both entities are sent
     // to the client. weaponHandle: the gun's client handle. Returns the rounds
     // moved (0 = nothing to move or not possible); reserve = the count after it.
-    int ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int& reserve);
-    // The server's own clip of the active weapon (-1 = not available). A clip
-    // the mod wrote there is not sent to the client copy until the game
-    // changes it itself (no network state change is flagged).
+    // mayFill: also up to `keep`, out of the reserve (then < 0 = so many went into the gun).
+    int ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int& reserve, bool mayFill = false);
+    // The server's own clip of the active weapon (-1 = not available); the client's copy follows a frame or two later.
     int ReadServerActiveWeaponClip();
+    // The same for the player's reserve of its ammo (-1 = not available, or the game counts otherwise).
+    int ReadServerActiveWeaponReserve();
+    // Every reserve count the mod writes: the client is told too, else it shows (and the reload worked with) the old one
+    // until the game changes that ammo itself (user 2026-12-28: stashed magazines did not count, then came back at once).
+    bool WriteServerReserve(int type, int rounds);
     // Server CBaseEntity of an entity index (single player: the server is in
     // this process), via VEngineServer021 PEntityOfEntIndex; nullptr if none.
     void* ServerEntityByIndex(int index);

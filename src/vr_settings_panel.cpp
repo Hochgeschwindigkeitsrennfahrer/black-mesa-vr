@@ -530,6 +530,8 @@ namespace
             // player row since 2026-12-08).
             { "Grab bolt/magazine any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
             { "+1 round when chambered", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
+            // Developer row for now (g_MagDropItems). Not the .357's (user 2026-12-28).
+            { "Dropped magazines as items (beta)", RowKind::Toggle, "MagDropItems", &bmvr::g_MagDropItems, nullptr, 0, 0, 0, nullptr },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
             { "Hand pose from reload clips", RowKind::Toggle, "VrClipHandPose", &bmvr::g_VrClipHandPose, nullptr, 0, 0, 0, nullptr },
             { "Hand locks onto bolt/slide", RowKind::Toggle, "VrClipHandSnap", &bmvr::g_VrClipHandSnap, nullptr, 0, 0, 0, nullptr },
@@ -554,8 +556,11 @@ namespace
             // Health, armor, air and hazards at the end of the off hand's wrist; the ammo at the gun hand's,
             // not beside the gun (user 2026-12-25). On through HUD style "Wrists"; these three are developer rows (IsDevRow).
             { "HUD inside the wrists", RowKind::Toggle, "VrWristHud", &bmvr::g_VrWristHud, nullptr, 0, 0, 0, nullptr },
-            { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 4.f, "Oval|Arcs|Arcs: double|Arcs: blocks|Numbers only" },
+            { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 1.f, "Arcs|Arcs: armor plates" },
+            { "Wrist HUD: round arcs", RowKind::Toggle, "VrWristHudRound", &bmvr::g_VrWristHudRound, nullptr, 0, 0, 0, nullptr },
+            { "Wrist HUD: tighter round arcs", RowKind::Toggle, "VrWristHudSnug", &bmvr::g_VrWristHudSnug, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD numbers stay level", RowKind::Toggle, "VrWristHudLevel", &bmvr::g_VrWristHudLevel, nullptr, 0, 0, 0, nullptr },
+            { "Wrist HUD arcs stay level", RowKind::Toggle, "VrWristHudArcsLevel", &bmvr::g_VrWristHudArcsLevel, nullptr, 0, 0, 0, nullptr },
             // Health HUD placement presets (rows Up..Roll below): On top / Back of hand / Palm.
             { "Health HUD placement", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudspot" },
             { "Health HUD size", RowKind::Number, "HandHudSize", nullptr, &bmvr::g_HandHudSize, 0.25f, 1.f, 6.f, "%.2f" },
@@ -566,6 +571,7 @@ namespace
             { "Leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
             { "Red edges when hit", RowKind::Toggle, "DamageFlash", &bmvr::g_DamageFlash, nullptr, 0, 0, 0, nullptr },
             { "Hit flash strength", RowKind::Number, "DamageFlashStrength", nullptr, &bmvr::g_DamageFlashStrength, 0.1f, 0.1f, 1.f, "%.1f" },
+            { "Low health vibration", RowKind::Toggle, "LowHealthHaptic", &bmvr::g_LowHealthHaptic, nullptr, 0, 0, 0, nullptr },
             // Hands and the weapon menu (user 2026-11-19 one group with the HUD; split 2026-12-11).
             // The developer rows (size, gun hand, roll) only show with "Show developer rows";
             // the tab reset covers them.
@@ -591,6 +597,8 @@ namespace
             { "Toggle grip", RowKind::Toggle, "TwoHandGripToggle", &bmvr::g_TwoHandGripToggle, nullptr, 0, 0, 0, nullptr },
             // The off hand goes onto the part a squeeze would take (vr_grip_approach.h); off = only once it holds it.
             { "Hand moves to grips", RowKind::Toggle, "GripApproach", &bmvr::g_GripApproach, nullptr, 0, 0, 0, nullptr },
+            // Pistols: takes hold there without a squeeze (user 2026-12-27: as in Alyx; not to everyone's taste, so the setup asks).
+            { "Auto-attach pistol grip (Alyx style)", RowKind::Toggle, "PistolAutoGrip", &bmvr::g_PistolAutoGrip, nullptr, 0, 0, 0, nullptr },
             { "Grip area scale", RowKind::Number, "TwoHandGripScale", nullptr, &bmvr::g_TwoHandGripScale, 0.1f, 0.5f, 3.f, "%.1fx" },
             // Developer rows (user 2026-12-22, headset feel test), vr_virtual_stock.h.
             { "Virtual stock", RowKind::Choice, "VirtualStock", nullptr, &bmvr::g_VirtualStock, 1.f, 0.f, 2.f, "Off|Light|Strong" },
@@ -1154,20 +1162,6 @@ namespace
             { "Detonator hand: forward", RowKind::Number, "SatchelRadioFwd", nullptr, &bmvr::g_SatchelRadioFwdCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
             { "Detonator hand: right", RowKind::Number, "SatchelRadioSide", nullptr, &bmvr::g_SatchelRadioSideCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
             { "Detonator hand: up", RowKind::Number, "SatchelRadioUp", nullptr, &bmvr::g_SatchelRadioUpCm, 0.5f, -15.f, 15.f, "%+.1f cm" },
-            // RPG rocket held through the left fist (user 2026-12-14: re-added to retune; rows were
-            // removed 2026-11-24). Turn/roll/spin about the left controller's right/forward/up axes,
-            // round the rocket's own centre; forward/up/right move the rocket (hooks.cpp, VrClipHandRpg).
-            { "RPG ROCKET IN THE HAND", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Rocket hand: finger curl", RowKind::Number, "RpgFistCurl", nullptr, &bmvr::g_RpgFistCurl, 0.05f, 0.f, 1.f, "%.2f" },
-            { "Rocket hand: thumb curl (vs fingers)", RowKind::Number, "RpgThumbCurl", nullptr, &bmvr::g_RpgThumbCurl, 0.05f, -1.f, 1.f, "%+.2f" },
-            { "Rocket hand: thumb in/out", RowKind::Number, "RpgThumbSwing", nullptr, &bmvr::g_RpgThumbSwing, 5.f, -60.f, 60.f, "%+.0f\xB0" },
-            { "Rocket: out of the palm", RowKind::Number, "RpgFistOut", nullptr, &bmvr::g_RpgFistOutCm, 0.5f, -5.f, 10.f, "%+.1f cm" },
-            { "Rocket: tip toward / away", RowKind::Number, "RpgHandTurn", nullptr, &bmvr::g_RpgHandTurn, 5.f, -180.f, 180.f, "%+.0f\xB0" },
-            { "Rocket: roll", RowKind::Number, "RpgHandRoll", nullptr, &bmvr::g_RpgHandRoll, 5.f, -180.f, 180.f, "%+.0f\xB0" },
-            { "Rocket: spin", RowKind::Number, "RpgHandSpin", nullptr, &bmvr::g_RpgHandSpin, 5.f, -180.f, 180.f, "%+.0f\xB0" },
-            { "Rocket: forward", RowKind::Number, "RpgHandFwd", nullptr, &bmvr::g_RpgHandFwdCm, 0.5f, -30.f, 30.f, "%+.1f cm" },
-            { "Rocket: up", RowKind::Number, "RpgHandUp", nullptr, &bmvr::g_RpgHandUpCm, 0.5f, -30.f, 30.f, "%+.1f cm" },
-            { "Rocket: right", RowKind::Number, "RpgHandSide", nullptr, &bmvr::g_RpgHandSideCm, 0.5f, -30.f, 30.f, "%+.1f cm" },
             // G-Man gesture (grip while he is in view); "Force gesture" shows it anywhere.
             // Middle finger rows = the push-button finger model (straighten, then per joint).
             { "G-MAN GESTURE TUNING", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -1368,9 +1362,10 @@ namespace
             "LadderBodyFollowsArms", "LadderCentreHead", "LadderHandBack", "LadderHandWrap", "VrNearZ", "MenuHeightOffsetMeters", "MenuCursorSmoothSec",
             "PickupCarryGlow",   // user 2026-12-15: not for players
             "PickupStash", "StashFloorMag",   // experiment (user 2026-12-26)
+            "MagDropItems",   // beta (user 2026-12-28)
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
-            "VrWristHud", "VrWristHudLook", "VrWristHudLevel",   // players: HUD style "Wrists" (user 2026-12-26)
+            "VrWristHud", "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
@@ -2896,6 +2891,7 @@ namespace
         { kWizHands, "ValvesBy", "By hand: grip a valve wheel and turn it.", "valves" },
         { kWizHands, "ButtonsBy", "By hand: push buttons with your index finger.", "buttons" },
         { kWizHands, "LaddersBy", "By hand: grip the rungs and climb.\nStick: climb with the stick, as in a flat game.", "ladders" },
+        { kWizHands, "PistolAutoGrip", "On: your free hand takes a pistol's grip from the side or\nbehind by itself. Off: squeeze the grip button to hold it.", "pistolgrip" },
         { kWizControls, "Preset", "Ready-made button layouts." },
     };
     // Choice cards; `lines` split at '\n'.
@@ -3206,9 +3202,10 @@ namespace
             return !g_DamageFlash;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "AmmoHudLayout", "AmmoHudScale", "HudLeadingZeros", "VrWristHud", "hudspot" }))
             return !g_HandHud || (g_VrWristHud && is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "hudspot" }));
-        if (is({ "VrWristHudLook", "VrWristHudLevel" }))
-            return !g_HandHud || !g_VrWristHud;
-        if (is({ "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrClipHandRpg", "VrClipHandRpgFlip", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagSlideIn", "MagCaptureEasy",
+        if (is({ "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel" }))
+            return !g_HandHud || !g_VrWristHud || (g_IsBlueShift && is({ "VrWristHudLook", "VrWristHudRound", "VrWristHudArcsLevel" }))   // no arcs there
+                || (!g_VrWristHudLevel && is({ "VrWristHudArcsLevel" })) || (!g_VrWristHudRound && is({ "VrWristHudSnug" }));
+        if (is({ "VrMagDiscard", "VrClipHandPose", "VrClipHandSnap", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagDropItems", "MagSlideIn", "MagCaptureEasy",
                 "CrossbowLeftHandle", "ActionGrabAnyTime", "FastFireAfterReload", "ShotgunSlamFire" }))
             return !g_PhysicalWeapons;
         if (is({ "MotionSmoothingStrength" }))

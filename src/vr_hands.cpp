@@ -2689,17 +2689,18 @@ bool BmVrGloves::DrawForEye(
                 }
                 // An MP5 magazine drawn as the gun's own: that one's shape, where it is drawn (user 2026-12-26: the
                 // outline was the ammo item's, much larger). Kept while it fades: the item can be gone by then.
-                static struct { int index = 0, shells = 0; float bone[12]{}; } s_mag[2];
-                int shells = 0;
-                if (float at[12]; g_Game->m_VR->PulledMagDrawn(g.index, at, shells))
+                static struct { int index = 0, shells = 0, part = 0; float bone[12]{}; } s_mag[2];
+                int shells = 0, part = 0;
+                if (float at[12]; g_Game->m_VR->PulledMagDrawn(g.index, at, shells, nullptr, &part))
                 {
                     s_mag[s].shells = shells;
+                    s_mag[s].part = part;
                     s_mag[s].index = g.index;
                     std::copy(std::begin(at), std::end(at), s_mag[s].bone);
                 }
                 else if (g.active)
                     s_mag[s].index = 0;
-                const int magPart = s_mag[s].shells ? ReloadGhost::kShotgunShell : ReloadGhost::kMp5Mag;
+                const int magPart = s_mag[s].part;
                 if (s_mag[s].index)
                     m_Impl->LoadReloadGhosts();
                 const bool asMag = g.index > 0 && s_mag[s].index == g.index && m_Impl->ghostLoaded[magPart];
@@ -2901,7 +2902,6 @@ bool BmVrGloves::DrawForEye(
             // the fist closes round its top. The left grip is Use there, so
             // the glove otherwise stayed open with the bag under the palm
             // (user screenshot 2026-11-19).
-            // Same for the RPG rocket held through the fist (RocketInFist).
             unsigned bagMs = 0;
             // The Black Mesa crossbow's lever: a fist round it, as a crowbar
             // is held (user 2026-12-02; was the pinch).
@@ -2909,7 +2909,7 @@ bool BmVrGloves::DrawForEye(
                 && MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeaponCrossbow
                 && MagReload::StringDrawn(MagReload::Def(MagReload::kWeaponCrossbow));
             const bool bagGrip = !rightHand && !rungGrip
-                && (MagReload::RocketInFist() || xbowLever
+                && (xbowLever
                     || ((bagMs = MagReload::g_SatchelBagMs.load(std::memory_order_relaxed)) != 0
                         && GetTickCount() - bagMs < 200));
             if (rungGrip || bagGrip)
@@ -2917,19 +2917,18 @@ bool BmVrGloves::DrawForEye(
                 // Round the rung / bag top: one fixed curl, thumb over the fingers.
                 for (int f = 0; f < 5; ++f)
                     summary.flFingerCurl[f] = rungGrip ? rungCurl
-                        : (xbowLever ? 0.85f : (MagReload::RocketInFist() ? bmvr::g_RpgFistCurl : bmvr::g_SatchelGripCurl));
+                        : (xbowLever ? 0.85f : bmvr::g_SatchelGripCurl);
                 if (rungGrip && rungThumb >= 0.f)
                     summary.flFingerCurl[0] = rungThumb;   // lever grip tuning
                 if (rungGrip)
                     thumbSwing = rungThumbSwing;
-                // Rocket / bag: the thumb's own rows (user 2026-12-14: no pose
+                // Bag: the thumb's own rows (user 2026-12-14: no pose
                 // worked with the thumb tied to the fingers).
                 if (!rungGrip && !xbowLever)
                 {
-                    const bool rocket = MagReload::RocketInFist();
                     summary.flFingerCurl[0] = std::clamp(summary.flFingerCurl[0]
-                        + (rocket ? bmvr::g_RpgThumbCurl : bmvr::g_SatchelThumbCurl), 0.f, 1.f);
-                    thumbSwing = rocket ? bmvr::g_RpgThumbSwing : bmvr::g_SatchelThumbSwing;
+                        + bmvr::g_SatchelThumbCurl, 0.f, 1.f);
+                    thumbSwing = bmvr::g_SatchelThumbSwing;
                 }
                 gmanThumb = 0.f;
                 straightMiddle = 0.f;

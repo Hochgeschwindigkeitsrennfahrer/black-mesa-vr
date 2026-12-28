@@ -409,7 +409,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
             if (!ReadClientBasics(ent, origin, moveType, effects) || !std::isfinite(origin.x))
                 continue;
             const float d2 = (origin - body).LengthSqr();
-            const bool propNear = wantProps && moveType == kMoveTypeVPhysics && d2 < kScanRadius * kScanRadius;
+            const bool propNear = wantProps && moveType == kMoveTypeVPhysics && d2 < kScanRadius * kScanRadius && !IsPulledMagazine(e);
             const bool pickupNear = wantPickups && !(effects & Offsets::kEF_NODRAW) && d2 < pickupScan * pickupScan;
             const bool npcNear = moveType != kMoveTypeVPhysics && d2 < kNpcScanRadius * kNpcScanRadius;
             if (!propNear && !pickupNear && !npcNear)

@@ -217,8 +217,11 @@ namespace bmvr
     bool g_VrHandsDebugBoxes = false;
     bool g_HandHud = true;
     bool g_VrWristHud = false;
-    float g_VrWristHudLook = 1.f;
+    float g_VrWristHudLook = 0.f;
     bool g_VrWristHudLevel = true;
+    bool g_VrWristHudSnug = false;
+    bool g_VrWristHudRound = false;
+    bool g_VrWristHudArcsLevel = false;
     bool g_DamageFlash = true;
     float g_DamageFlashStrength = 0.6f;
     float g_HandHudSize = 2.5f;
@@ -283,6 +286,7 @@ namespace bmvr
     float g_FlashlightFrom = 0.f;
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
+    bool g_LowHealthHaptic = true;
     float g_LastShotHapticStrength = 1.f;
     float g_DryFireHapticStrength = 0.8f;
     static bool g_FlashlightFromSeen = false;
@@ -694,9 +698,11 @@ namespace bmvr
     bool g_VrClipHandPose = true;
     bool g_VrClipHandSnap = true;
     bool g_GripApproach = true;
-    bool g_VrClipHandRpg = true;
-    bool g_VrClipHandRpgFlip = true;
+    bool g_PistolAutoGrip = true;
     bool g_VrMagDiscard = false;     // off in every preset, player opt-in (user 2026-12-15; Simulation had it 2026-12-08)
+    // TODO: off for now, a beta (user 2026-12-28). On again, as a player row and in the Simulation preset only, once it has been
+    // played with every gun in the headset (vr_settings_panel.cpp: IsDevRow, StyleSetsBuiltIn).
+    bool g_MagDropItems = false;
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
@@ -833,12 +839,10 @@ namespace bmvr
     float g_AmmoHudForward = 0.f, g_AmmoHudSide = 0.f, g_AmmoHudUp = 0.f, g_AmmoHudTilt = 0.f, g_AmmoHudTurn = 0.f, g_AmmoHudRoll = 0.f, g_AmmoHudSize = 2.f;
     float g_AmmoHudHealthSide = 0.f;
     float g_AmmoHudHealthGap = 0.f;
-    // User's headset tuning 2026-12-14 (centre-pivot rows, 5d2b2b3): RPG rocket and satchel bag in the hand.
+    // User's headset tuning 2026-12-14 (centre-pivot rows, 5d2b2b3): satchel bag in the hand.
     float g_SatchelGripCurl = 0.f;
-    float g_RpgThumbCurl = 0.f, g_RpgThumbSwing = 30.f, g_SatchelThumbCurl = 0.f, g_SatchelThumbSwing = 10.f;
+    float g_SatchelThumbCurl = 0.f, g_SatchelThumbSwing = 10.f;
     float g_SatchelBagDepth = 1.f;
-    float g_RpgFistCurl = 0.f, g_RpgFistOutCm = 6.5f;
-    float g_RpgHandTurn = -15.f, g_RpgHandRoll = 0.f, g_RpgHandSpin = 15.f, g_RpgHandFwdCm = 2.5f, g_RpgHandUpCm = 9.5f, g_RpgHandSideCm = -11.5f;
     float g_SatchelBagTurn = kSatchelBagRows[0], g_SatchelBagInCm = kSatchelBagRows[3], g_SatchelBagUpCm = kSatchelBagRows[4];
     float g_SatchelBagRoll = kSatchelBagRows[1], g_SatchelBagSpin = kSatchelBagRows[2], g_SatchelBagSideCm = kSatchelBagRows[5];
     // Detonator hand trim on top of the palm match (SatchelRadioToRightHand),
@@ -1130,6 +1134,7 @@ namespace bmvr
     // FlashlightOnSquare / SettingsTriangleHold / CrouchStickHold were in
     // config.txt (turned into Bind.* mappings once, see InitFromDisk).
     static bool g_LegacyBindKeysSeen = false;
+    static bool s_pistolAutoSeen = false;
 
     const char* UserConfigHeaderMarker() { return "# Black Mesa VR: only the settings you changed"; }
     const char* UserConfigHeader()
@@ -1490,8 +1495,14 @@ namespace bmvr
                 g_VrWristHud = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudLevel") == 0)
                 g_VrWristHudLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrWristHudSnug") == 0)
+                g_VrWristHudSnug = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrWristHudRound") == 0)
+                g_VrWristHudRound = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "VrWristHudArcsLevel") == 0)
+                g_VrWristHudArcsLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudLook") == 0)
-                g_VrWristHudLook = static_cast<float>(std::clamp(atoi(val), 0, 4));
+                g_VrWristHudLook = atoi(val) == 1 ? 1.f : 0.f;
             else if (std::strcmp(n, "DamageFlash") == 0)
                 g_DamageFlash = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "DamageFlashStrength") == 0)
@@ -1741,6 +1752,8 @@ namespace bmvr
                 if (v >= 0 && v <= 2)
                     g_LastShotHaptic = static_cast<float>(v);
             }
+            else if (std::strcmp(n, "LowHealthHaptic") == 0)
+                g_LowHealthHaptic = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "DryFireHaptic") == 0)
             {
                 const int v = atoi(val);
@@ -2280,16 +2293,6 @@ namespace bmvr
                         { "SatchelRadioUp", &g_SatchelRadioUpCm, -15.f, 15.f },
                         { "SatchelThumbCurl", &g_SatchelThumbCurl, -1.f, 1.f },
                         { "SatchelThumbSwing", &g_SatchelThumbSwing, -60.f, 60.f },
-                        { "RpgFistCurl", &g_RpgFistCurl, 0.f, 1.f },
-                        { "RpgFistOut", &g_RpgFistOutCm, -5.f, 10.f },
-                        { "RpgThumbCurl", &g_RpgThumbCurl, -1.f, 1.f },
-                        { "RpgThumbSwing", &g_RpgThumbSwing, -60.f, 60.f },
-                        { "RpgHandTurn", &g_RpgHandTurn, -180.f, 180.f },
-                        { "RpgHandRoll", &g_RpgHandRoll, -180.f, 180.f },
-                        { "RpgHandSpin", &g_RpgHandSpin, -180.f, 180.f },
-                        { "RpgHandFwd", &g_RpgHandFwdCm, -30.f, 30.f },
-                        { "RpgHandUp", &g_RpgHandUpCm, -30.f, 30.f },
-                        { "RpgHandSide", &g_RpgHandSideCm, -30.f, 30.f },
                     };
                     for (const R& r : kRows)
                         if (std::strcmp(n, r.key) == 0)
@@ -2597,6 +2600,8 @@ namespace bmvr
                 g_CaptionScale = std::clamp(static_cast<float>(std::atof(val)), 0.5f, 2.f);
             else if (std::strcmp(n, "VrMagDiscard") == 0)
                 g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "MagDropItems") == 0)
+                g_MagDropItems = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuAConfirm") == 0)
                 ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
             else if (std::strcmp(n, "ActionGrabAnyTime") == 0)
@@ -2701,11 +2706,16 @@ namespace bmvr
             else if (std::strcmp(n, "VrClipHandSnap") == 0)
                 g_VrClipHandSnap = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GripApproach") == 0)
+            {
                 g_GripApproach = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "VrClipHandRpg") == 0)
-                g_VrClipHandRpg = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "VrClipHandRpgFlip") == 0)
-                g_VrClipHandRpgFlip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                if (!s_pistolAutoSeen)
+                    g_PistolAutoGrip = g_GripApproach;   // one switch before PistolAutoGrip: off stays off
+            }
+            else if (std::strcmp(n, "PistolAutoGrip") == 0)
+            {
+                s_pistolAutoSeen = true;
+                g_PistolAutoGrip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            }
             else if (std::strcmp(n, "VrGunRightHand") == 0)
                 g_VrGunRightHand = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrEngineOffHand") == 0)
@@ -3619,9 +3629,6 @@ namespace bmvr
         InstallCrashHandler();
         StartWatchdog();
         DetectCampaignSession();
-        // Blue Shift: the arcs cut into the guard's sleeves (user 2026-12-26), numbers only.
-        if (g_IsBlueShift)
-            g_VrWristHudLook = 4.f;
         CapturePanelDefaults();   // before config.txt: the panel saves only values that differ
         ReadUserConfig(ExeDir() + L"\\VR\\config.txt");
         // Old grab-zone switches (user 2026-11-19: one row per zone, Off as a

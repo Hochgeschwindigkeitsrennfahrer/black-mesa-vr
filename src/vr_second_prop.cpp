@@ -2,6 +2,7 @@
 // an item on its way to its place on the body; what is in the other one makes no difference (user 2026-12-27; until then
 // the game carried the first and the mod the second).
 // Not here: props that want both hands (vr_heavy_props.cpp).
+#include "vr_ammo_item.h"
 #include "vr_dropped_gun.h"
 #include "vr.h"
 #include "game.h"
@@ -186,37 +187,55 @@ bool VR::ItemInOtherHand(int h) const
         && Gap(HeavyToWorld(room).Origin(), box) <= kGripReach;
 }
 
-// The gun in the hand has no magazine and the off hand brings one that came out of another gun or off the floor: from here
-// on it is one as from the pouch (user 2026-12-26: it had to be put away and taken out again). Its rounds go to the reserve,
-// which the reload takes from.
-bool VR::TakeHeldMagazineForGun(const char* ammo)
+// The gun in the hand wants a magazine, shell or rocket and the off hand holds one that was picked up: from here on it is one
+// as from the pouch, wherever the hand is (user 2026-12-28: it stayed a prop until the hands were 35 cm apart). Its rounds go
+// to the reserve, which the reload takes from.
+bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
 {
+    AmmoItem::Def def;
+    if (!AmmoItem::Of(weapon, def))
+        return false;
+    if (!bmvr::g_MagDropItems && weapon != MagReload::kWeaponMp5 && weapon != MagReload::kWeaponGlock)
+        return false;
+    // The one just ejected first: taken at once this one ended its drawing, so it came up at the player instead of falling off
+    // the gun (user 2026-12-28: from the right shoulder).
+    if (EjectedMagOnItsWay())
+        return false;
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     const int h = bmvr::g_LeftHanded ? 1 : 0;
     if (!m_Game || !m_Game->m_EngineClient || !bmvr::StashOn() || !HeldIn(h).index || !S.slot[h].item || S.slot[h].openT > 0.0
-        || !OffHandTrackingValid() || !GunHandPhysTrackingValid())
+        || !OffHandTrackingValid())
         return false;
     const int index = HeldIn(h).index;
-    if (!IsPulledMagazine(index))
-        return false;
-    // Hand to hand: before the magazine is at the well, where the reload's own rail takes it.
-    constexpr float kNearM = 0.35f;
-    const Vector body = BodyOrigin();
-    const float apart = (ControllerTrackingToWorld(body, OffHandPosAbs()) - ControllerTrackingToWorld(body, GunHandPhysPosAbs())).Length()
-        / (m_VRScale > 1.f ? m_VRScale : 39.37f);
-    if (!(apart < kNearM))
-        return false;
     void* player = m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer());
     void* mag = m_Game->ServerEntityByIndex(index);
     char cls[64];
-    if (!player || !mag || std::strcmp(ServerItemClass(mag, cls), ammo) != 0)
+    if (!player || !mag || std::strcmp(ServerItemClass(mag, cls), def.cls) != 0)
         return false;
-    const bool room = ItemWanted(index);
-    if (!room && !SendEntityInput(mag, "Kill", player))
+    // An empty one goes into the hand and the gun as any other (user 2026-12-28), with nothing for the reserve.
+    const bool empty = IsEmptyMagazine(index);
+    if (empty && !rounds)
         return false;
+    // One that was dropped: its own rounds, without the pickup's sound, also past a full reserve (this reload takes them out).
+    const int own = empty ? 0 : CreditDroppedMagazine(player, mag);
+    const bool room = !empty && !own && ItemWanted(index);
+    // A whole box of shells is not gone for the one that goes in.
+    if (!empty && !own && !room && weapon == MagReload::kWeaponShotgun)
+        return false;
+    if (!room && !SendEntityInput(mag, "Kill", player) && !own)
+        return false;
+    float at[12];
+    if (int shells = 0; PulledMagDrawn(index, at, shells))
+    {
+        std::lock_guard<std::mutex> drawn(m_GunMagLock);
+        std::memcpy(m_MagTakenAt, at, sizeof(at));
+        m_MagTaken.fetch_add(1, std::memory_order_release);
+    }
     m_MagInGunMs.store(GetTickCount(), std::memory_order_relaxed);
     m_MagInGun.store(index, std::memory_order_release);
     CarryLetGo(player, h, nullptr, "for the gun");
+    if (rounds)
+        *rounds = empty ? 0 : own ? own : -1;
     if (room)
         StashPutAway(h, index);
     S.had[h] = false;
@@ -224,7 +243,7 @@ bool VR::TakeHeldMagazineForGun(const char* ammo)
     // This squeeze is the reload's: it read the grip as open while the hand held a prop.
     m_GripGrab[h] = false;
     m_OffGripSpent.store(false, std::memory_order_relaxed);
-    Game::logMsg("Put away: magazine %d goes into the gun, hands %.0f cm apart%s", index, apart * 100.f, room ? "" : " (reserve full)");
+    Game::logMsg("Put away: %s %d is the reload's now%s", def.cls, index, empty ? ", empty" : own ? ", its own rounds" : room ? "" : " (reserve full)");
     return true;
 }
 
@@ -377,7 +396,7 @@ void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
         const bool free = !handsOwned && !ladder && !s_handle[h] && !m_ValvePin[h].valid && !m_LadderPin[h].valid
             && !m_LadderTouch[h].load(std::memory_order_acquire) && !m_ValveTouch[h].load(std::memory_order_acquire)
             && !m_ZoneTakesGrip[off ? 0 : 1] && !m_WeaponMenuOpen && !m_SettingsOpen
-            && (off ? !m_TwoHandActive && !m_SupportNearGun.load(std::memory_order_acquire) && !MagReload::OffHandSqueezeIsGuns()
+            && (off ? !TwoHandGripSqueezed() && !m_SupportNearGun.load(std::memory_order_acquire) && !MagReload::OffHandSqueezeIsGuns()
                     && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kInHand && !SatchelHandsActive()
                 : m_EmptyHands || !m_HasHeldWeapon);
         if (!free)
@@ -447,7 +466,7 @@ void VR::UpdateHeldProp(int h, bool pressed)
     const StashPlace place = s.item && bmvr::StashOn() ? ItemStashPlace(index) : StashPlace::None;
     bool put = false, itself = false;
     if (open)
-        put = place != StashPlace::None && HandAtStashPlace(h, place);
+        put = place != StashPlace::None && HandAtStashPlace(h, place) && !IsEmptyMagazine(index);
     else if (place != StashPlace::None)
     {
         const bool there = HandAtStashPlace(h, place);

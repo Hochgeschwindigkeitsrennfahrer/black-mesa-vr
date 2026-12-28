@@ -403,12 +403,67 @@ bool Game::SetServerActiveWeaponClip(int expectClip, int newClip, bool allowRais
             ok = false;
         }
     }
+    if (ok)
+        MarkServerEntityChanged(static_cast<int>(ActiveWeaponHandle() & Offsets::kEHandleEntryMask));
     Game::logMsg("Mag discard: server clip %d (expected %d) -> %s", serverClip, expectClip,
         ok ? std::to_string(newClip).c_str() : "not changed");
     return ok;
 }
 
-int Game::ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int& reserve)
+namespace
+{
+    // The game's own count has to agree with the field, else it moved: -1. Inside BMVR_TRY.
+    int CheckedReserve(char* player, int type)
+    {
+        const int ammo = reinterpret_cast<int*>(player + Offsets::kServerPlayer_Ammo)[type];
+        using tGetAmmoCount = int(__thiscall*)(void*, int);
+        void** vt = *reinterpret_cast<void***>(player);
+        const int counted = reinterpret_cast<tGetAmmoCount>(vt[Offsets::kServerPlayer_GetAmmoCountVt / 4])(player, type);
+        if (ammo == counted)
+            return counted;
+        static bool s_told = false;
+        if (!std::exchange(s_told, true))
+            Game::logMsg("Reserve ammo field %d, the game counts %d: not used", ammo, counted);
+        return -1;
+    }
+}
+
+int Game::ReadServerActiveWeaponReserve()
+{
+    char* weapon = static_cast<char*>(ServerActiveWeapon());
+    char* player = m_EngineClient ? static_cast<char*>(ServerEntityByIndex(m_EngineClient->GetLocalPlayer())) : nullptr;
+    if (!weapon || !player || !BMVR_OFFSET_OK(kServerPlayer_GetAmmoCountVt))
+        return -1;
+    int reserve = -1;
+    BMVR_TRY
+    {
+        const int type = *reinterpret_cast<const int*>(weapon + Offsets::kServerWeapon_PrimaryAmmoType);
+        if (type >= 0 && type < 32)
+            reserve = CheckedReserve(player, type);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { reserve = -1; }
+    return reserve;
+}
+
+bool Game::WriteServerReserve(int type, int rounds)
+{
+    const int index = m_EngineClient ? m_EngineClient->GetLocalPlayer() : 0;
+    char* player = static_cast<char*>(ServerEntityByIndex(index));
+    if (!player || type < 0 || type >= 32 || rounds < 0)
+        return false;
+    bool ok = false;
+    BMVR_TRY
+    {
+        reinterpret_cast<int*>(player + Offsets::kServerPlayer_Ammo)[type] = rounds;
+        ok = true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    if (ok)
+        MarkServerEntityChanged(index);
+    return ok;
+}
+
+int Game::ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int& reserve, bool mayFill)
 {
     // The client list checks the handle's serial: a gun that is gone (stripped,
     // its index reused) gives 0 here.
@@ -424,20 +479,14 @@ int Game::ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int&
         int* clip = reinterpret_cast<int*>(weapon + Offsets::kServerWeapon_Clip1);
         const int type = *reinterpret_cast<const int*>(weapon + Offsets::kServerWeapon_PrimaryAmmoType);
         // maxClip + 1: a full magazine and a round in the chamber.
-        if (type >= 0 && type < 32 && *clip > keep && *clip <= maxClip + 1)
+        if (type >= 0 && type < 32 && keep <= maxClip + 1 && *clip <= maxClip + 1 && (*clip > keep || (mayFill && *clip >= 0 && *clip < keep)))
         {
             int* ammo = reinterpret_cast<int*>(player + Offsets::kServerPlayer_Ammo) + type;
-            // The game's own count has to agree with the field, else it moved.
-            using tGetAmmoCount = int(__thiscall*)(void*, int);
-            void** vt = *reinterpret_cast<void***>(player);
-            const int counted = reinterpret_cast<tGetAmmoCount>(vt[Offsets::kServerPlayer_GetAmmoCountVt / 4])(player, type);
-            if (*ammo != counted)
-                Game::logMsg("Reserve ammo field %d, the game counts %d: not written", *ammo, counted);
-            else if (counted >= 0)
+            if (const int counted = CheckedReserve(player, type); counted >= 0)
             {
-                moved = *clip - keep;
+                moved = (std::max)(*clip - keep, -counted);
                 *ammo += moved;
-                *clip = keep;
+                *clip -= moved;
                 reserve = *ammo;
             }
         }
@@ -446,7 +495,7 @@ int Game::ReturnClipToReserve(uint32_t weaponHandle, int keep, int maxClip, int&
     {
         moved = 0;
     }
-    if (moved > 0)
+    if (moved != 0)
     {
         MarkServerEntityChanged(index);
         MarkServerEntityChanged(playerIndex);
@@ -2336,13 +2385,18 @@ bool Game::ReadWristHudValues(int& health, int& armor, int& clip, int& reserve, 
         clip = clip2;
     // Manual magazines: what is really in the gun (no magazine = 0, the
     // shotgun's own shell count).
-    if (const int shown = MagReload::g_DisplayClip.load(std::memory_order_relaxed); shown >= 0)
-        clip = shown;
+    const bool manual = MagReload::g_DisplayClip.load(std::memory_order_relaxed) >= 0
+        && MagReload::g_DisplayGun.load(std::memory_order_relaxed) == ActiveWeaponHandle();   // not the last gun's after a switch
+    if (manual)
+        clip = MagReload::g_DisplayClip.load(std::memory_order_relaxed);
     const int ammoType = rdInt(weapon, g_nvPrimaryAmmoType);
     if (player && g_nvAmmoBase >= 0 && ammoType >= 0 && ammoType < 32)
         reserve = rdInt(player, g_nvAmmoBase + 4 * ammoType);
-    if (reserve >= 0 && MagReload::g_DisplayClip.load(std::memory_order_relaxed) >= 0)
+    if (reserve >= 0 && manual)
     {
+        // Both from the same moment: rounds on their way between gun and reserve showed twice or not at all for a frame.
+        if (const int counted = MagReload::g_DisplayReserve.load(std::memory_order_relaxed); counted >= 0)
+            reserve = counted;
         reserve += MagReload::g_DisplayReserveExtra.load(std::memory_order_relaxed);
         if (reserve < 0)
             reserve = 0;

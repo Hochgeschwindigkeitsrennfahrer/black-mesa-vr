@@ -8,6 +8,7 @@
 // does not glow. With "Grabbing" walking over an item does not take it (BlockWalkOverPickup).
 // Which entities are items: vr_prop_push.cpp's nearby scan (FindPickupTaker;
 // the suit is left to the game's own pickup scene).
+#include "vr_ammo_item.h"
 #include "vr_dropped_gun.h"
 #include "vr.h"
 #include "game.h"
@@ -318,6 +319,17 @@ namespace
 
     thread_local bool t_TakingPickup = false;   // this touch is the hand's
     thread_local bool t_SpawningMag = false;    // GiveNamedItem's touch: the magazine is for the hand
+    // The rounds of a magazine that came out of a gun, in the item itself (m_iHealth, which items do not use and saves keep):
+    // the game's item always gives a full one.
+    constexpr int kMagMark = 0x424D5600;
+    // m_fEffects. server.dll CBaseEntity::KeyValue "disableshadows" (0x12089E in 27526170, disassembled 2026-12-28): AddEffects(0x10).
+    constexpr int kEfNoShadow = 0x10;
+    int MarkedRounds(void* item)   // 0 = an empty magazine, -1 = none of ours
+    {
+        const int v = item ? IntField(item, DataMapOf(item), "m_iHealth", 0) : 0;
+        return (v & ~0xFF) == kMagMark ? v & 0xFF : -1;
+    }
+
     constexpr double kLetGoSec = 1.0;           // so long after it was let go the player's own touch still does nothing
 
     uintptr_t ServerBase()
@@ -475,6 +487,8 @@ bool VR::PickupWouldTake(void* server, int touchOff) const
     const void* map = nullptr;
     if (!player || !FindPickupTaker(server, touchOff, taker) || !(map = DataMapOf(taker.item)))
         return false;
+    if (MarkedRounds(taker.item) == 0)
+        return false;   // an empty magazine
     // Switched off by the map: the touch returns at once (offsets.h).
     unsigned char on = 1;
     if (ReadAt(taker.item, FindField(map, "m_bEnabled", kFieldBoolean), on) && !on)
@@ -504,6 +518,9 @@ bool VR::BlockWalkOverPickup(void* item, void* other) const
 {
     if (t_SpawningMag || (!t_TakingPickup && m_Game && other && other == ServerPlayer(m_Game) && IsStashItem(item)))
         return true;
+    if (m_Game && other && other == ServerPlayer(m_Game))
+        if (const int rounds = MarkedRounds(item); rounds == 0 || (rounds > 0 && !t_TakingPickup && DroppedMagWaits(item)))
+            return true;   // the touch gives a full magazine: never for an empty one
     if (t_TakingPickup || bmvr::g_PickupMode >= 0.5f || !m_PickupWalked || !m_IsVREnabled || !m_ControllerPoseValid || !m_Game || !item
         || !other || other != ServerPlayer(m_Game))
         return false;
@@ -691,7 +708,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         carryOk = (carryOk && !holding && !m_GrabUseEntityHeld);
         for (int s = 0; s < 2; ++s)
             carryFor[s] = carryOk || HandMayTakeSecond((s == 0) != bmvr::g_LeftHanded ? 0 : 1);   // or one in the other hand only
-        eligible[0] = base && valid[0] && !m_TwoHandActive && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
+        eligible[0] = base && valid[0] && !TwoHandGripSqueezed() && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
         eligible[1] = base && valid[1] && (m_EmptyHands || !m_HasHeldWeapon) && !(holding && m_GrabHandLeft == bmvr::g_LeftHanded);
     }
     for (int s = 0; s < 2; ++s)
@@ -794,7 +811,9 @@ void VR::UpdatePickupTargets(const Vector& body)
                 char cls[64];
                 if (map && bmvr::StashOn() && DroppedGunEmptied(c.index) && OwnsWeapon(player, ClassName(c.server, cls), m_Game))
                     continue;
-                if (!map || c.index == m_PickupLeftIndex || !PickupWouldTake(c.server, FindField(map, "m_pfnTouch", kFieldFunction)))
+                // An empty magazine can be taken in the hand, red all the same (user 2026-12-28).
+                if (!(bmvr::StashOn() && IsEmptyMagazine(c.index))
+                    && (!map || c.index == m_PickupLeftIndex || !PickupWouldTake(c.server, FindField(map, "m_pfnTouch", kFieldFunction))))
                 {
                     if (!refused[s] && map && !hands.Has(c.index))
                     {
@@ -909,6 +928,9 @@ void VR::UpdatePickupTargets(const Vector& body)
                               fw.y * scale, -rt.y * scale, up.y * scale, o.y,
                               fw.z * scale, -rt.z * scale, up.z * scale, o.z };
         std::memcpy(g.world, m, sizeof(m));
+        // A dropped one is drawn smaller than its scale says (SpawnAmmoItem: the game applies it twice; user 2026-12-28, the
+        // Glock's and the crossbow's outlines were too large): as it was drawn.
+        PulledItemDrawn(shown, g.world);
         // The bones as the game draws it (user 2026-12-13: the grenade's
         // outline was off; a dropped health kit is a limp ragdoll).
         static float s_bones[Offsets::kMaxStudioBones][12];
@@ -944,7 +966,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         g.centre[1] = c->centre.y;
         g.centre[2] = c->centre.z;
         g.carry = carry[s] || g.tooFar;
-        g.refused = !target[s] && shown == refused[s];
+        g.refused = !target[s] && shown == refused[s] || IsEmptyMagazine(shown);
         PropBox box;
         g.bothHands = g.carry && PropHandsFor(shown, box) == PropHands::Both;
         if (static int s_logged = 0, s_logs = 0; g.bothHands && shown != s_logged && s_logs < 40)
@@ -1186,13 +1208,20 @@ void VR::NoteEmptiedGun(int index, void* server)
 
 void VR::NotePulledMag(int index, void* server, int rounds)
 {
-    if (IsPulledMagazine(index))
-        return;
-    PulledMagItem& m = m_PulledMags[m_PulledMagNext++ % 8];
-    m.server = server;
     std::lock_guard<std::mutex> lock(m_GunMagLock);
-    m.seen = false;
+    // The game gives a gone item's index to the next one: its slot starts anew.
+    PulledMagItem* slot = nullptr;
+    for (PulledMagItem& k : m_PulledMags)
+        if (k.index.load(std::memory_order_relaxed) == index)
+            slot = &k;
+    if (slot && slot->server == server && (rounds < 0 || slot->rounds == rounds))
+        return;
+    PulledMagItem& m = slot ? *slot : m_PulledMags[m_PulledMagNext++ % std::size(m_PulledMags)];
+    m.server = server;
+    m.seen = m.itemSeen = false;
     m.rounds = rounds;
+    m.lying = 0.f;
+    m.lyingT = 0.f;
     m.index.store(index, std::memory_order_relaxed);
 }
 
@@ -1205,7 +1234,7 @@ int VR::PulledRounds(int index) const
     return 0;
 }
 
-void VR::NotePulledMagDrawn(int index, const float bone[12], int shells, float itemSize)
+void VR::NotePulledMagDrawn(int index, const float bone[12], int shells, float itemSize, int part)
 {
     std::lock_guard<std::mutex> lock(m_GunMagLock);
     for (PulledMagItem& m : m_PulledMags)
@@ -1213,12 +1242,13 @@ void VR::NotePulledMagDrawn(int index, const float bone[12], int shells, float i
         {
             std::memcpy(m.drawn, bone, sizeof(m.drawn));
             m.shells = shells;
+            m.part = part;
             m.itemSize = itemSize;
             m.seen = true;
         }
 }
 
-bool VR::PulledMagDrawn(int index, float bone[12], int& shells, float* itemSize) const
+bool VR::PulledMagDrawn(int index, float bone[12], int& shells, float* itemSize, int* part) const
 {
     std::lock_guard<std::mutex> lock(m_GunMagLock);
     for (const PulledMagItem& m : m_PulledMags)
@@ -1226,6 +1256,8 @@ bool VR::PulledMagDrawn(int index, float bone[12], int& shells, float* itemSize)
         {
             std::memcpy(bone, m.drawn, sizeof(m.drawn));
             shells = m.shells;
+            if (part)
+                *part = m.part;
             if (itemSize)
                 *itemSize = m.itemSize;
             return true;
@@ -1237,6 +1269,16 @@ bool VR::MagazineWentInGun(int entityIndex) const
 {
     return entityIndex > 0 && m_MagInGun.load(std::memory_order_acquire) == entityIndex
         && GetTickCount() - m_MagInGunMs.load(std::memory_order_relaxed) < 1000;
+}
+
+unsigned VR::HeldMagTaken(unsigned seen, float bone[12]) const
+{
+    const unsigned n = m_MagTaken.load(std::memory_order_acquire);
+    if (n == seen || GetTickCount() - m_MagInGunMs.load(std::memory_order_relaxed) > 150)
+        return 0;
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    std::memcpy(bone, m_MagTakenAt, sizeof(m_MagTakenAt));
+    return n;
 }
 
 bool VR::DroppedGunEmptied(int entityIndex) const
@@ -1312,7 +1354,7 @@ bool VR::StashOnUsePress(int h)
     EndPickupGlowNow(s);
     if (place == StashPlace::Chest)
         ShowUsageHint(UsageHint::StashHealth, "PUT AWAY AT YOUR CHEST");
-    else if (place == StashPlace::Pouch)
+    else if (place == StashPlace::Pouch && !IsEmptyMagazine(index))
         ShowAmmoZoneHint(UsageHint::StashAmmo, "PUT AWAY");
     return true;
 }
@@ -1374,32 +1416,9 @@ void VR::StashServerTick(void* player)
     for (int h = 0; h < 2; ++h)
         if (const int index = std::exchange(m_StashPut[h], 0))
         {
-            StashMag* mag = nullptr;
-            for (StashMag& m : m_StashMags)
-                if (m.index == index && m.server == m_Game->ServerEntityByIndex(index))
-                    mag = &m;
-            int before = 0, most = 0;
-            const int ammoOff = mag ? Offsets::kServerPlayer_Ammo + mag->type * 4 : 0;
-            if (mag)
-            {
-                AmmoRoom(player, mag->type, &most);
-                most += MagOutRounds(mag->type);
-                ReadAt(player, ammoOff, before);
-            }
             const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
             TakePickup(player, index, s);
             const bool taken = m_PickupResult[s].load(std::memory_order_relaxed) == 1;
-            if (mag && taken)
-            {
-                // The item gives a full magazine: what was in the gun counts.
-                int after = before;
-                ReadAt(player, ammoOff, after);
-                const int want = std::min(before + mag->rounds, std::max(most, before));
-                if (after > before && want != after)
-                    WriteAt(player, ammoOff, want);
-                Game::logMsg("Put away: magazine of %d rounds, reserve %d -> %d (the item alone: %d)", mag->rounds, before, want, after);
-                *mag = StashMag{};
-            }
             Game::logMsg("Put away: entity %d %s", index, taken ? "taken" : "not needed, it drops");
         }
     // A magazine asked for: a real ammo item, put where the gun lies.
@@ -1409,8 +1428,7 @@ void VR::StashServerTick(void* player)
         const void* map = ent ? DataMapOf(ent) : nullptr;
         char cls[64];
         const int clipOff = map ? FindField(map, "m_iClip1", kFieldInteger) : -1;
-        const uintptr_t give = ServerBase() + Offsets::kCBasePlayer_GiveNamedItem_Server;
-        int rounds = 0, type = -1;
+        int rounds = 0;
         Vector at{};
         QAngle ang{};
         void* mag = nullptr;
@@ -1418,11 +1436,8 @@ void VR::StashServerTick(void* player)
         const DroppedGun::Def* def = map ? DroppedGun::Of(ClassName(ent, cls)) : nullptr;
         if (!def)
             why = "the gun is gone";
-        else if (!ReadAt(ent, clipOff, rounds) || rounds <= 0 || !ReadAt(ent, Offsets::kServerWeapon_PrimaryAmmoType, type) || type < 0 || type >= 32)
+        else if (!ReadAt(ent, clipOff, rounds) || rounds <= 0)
             why = "no rounds in it";
-        else if (!BMVR_OFFSET_OK(kCBasePlayer_GiveNamedItem_Server)
-            || reinterpret_cast<uintptr_t>(Vfn(player, Offsets::kServerPlayer_GiveNamedItemVt)) != give)
-            why = "GiveNamedItem is not where it was";
         else if (!ReadAt(ent, FindField(map, "m_vecAbsOrigin", kFieldPositionVector), at) || !ReadAt(ent, FindField(map, "m_angAbsRotation", kFieldVector), ang))
             why = "no place";
         for (const PickupCand& c : m_PickupCands)
@@ -1431,47 +1446,17 @@ void VR::StashServerTick(void* player)
         bool left = false;
         if (HeldGun(left) == gun)
             GunMagazineAt(gun, at);
-        if (!why)
+        int index = 0;
+        if (!why && (mag = SpawnAmmoItem(player, def->ammo, def->drawn, OnBlueShiftMap() ? def->lengthShift : def->length, rounds, at, ang,
+                Vector(0.f, 0.f, 0.f), index, why)) != nullptr)
         {
-            t_SpawningMag = true;
-            BMVR_TRY
-            {
-                using Fn = void*(__thiscall*)(void*, const char*, int, int, int, int);
-                mag = reinterpret_cast<Fn>(give)(player, def->ammo, 0, -1, -1, 0);
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER) { mag = nullptr; }
-            t_SpawningMag = false;
-            const void* mm = mag ? DataMapOf(mag) : nullptr;
-            void* phys = nullptr;
-            std::uint32_t handle = 0;
-            if (!mm || !ReadAt(mag, Offsets::kServerEntity_RefEHandle, handle)
-                || m_Game->ServerEntityByIndex(static_cast<int>(handle & Offsets::kEHandleEntryMask)) != mag)
-                why = "no magazine made";
-            else
-            {
-                // Drawn as the gun's own magazine (vr_pulled_mag_draw.h); this is the size of what the hand holds, and of the
-                // item where that is not possible. As long as the one pulled out of the gun in hand (user 2026-12-26: it was tiny): that one is 8.52 units
-                // in v_mp5 and drawn at the guns' scale, this model 14.89 (Blue Shift's 10.89). The game applies the scale twice to it
-                // (0.5 drew with bones of length 0.25), so the square root.
-                WriteAt(mag, FindField(mm, "m_flModelScale", kFieldFloat), std::sqrt(bmvr::g_ViewmodelScale * def->drawn / (OnBlueShiftMap() ? def->lengthShift : def->length)));
-                ReadAt(mag, FindField(mm, "m_pPhysicsObject", kFieldCustom), phys);
-                const Vector still(0.f, 0.f, 0.f);
-                if (!phys || !VrPhys::SetPosition(phys, at, ang) || !VrPhys::SetVelocity(phys, still))
-                    Game::logMsg("Put away: the magazine starts at the player (physics object %p)", phys);
-                m_StashWait = static_cast<int>(handle & Offsets::kEHandleEntryMask);
-                m_StashPullT = now;
-                WriteAt(ent, clipOff, 0);
-                NoteEmptiedGun(gun, ent);
-                StashMag* slot = &m_StashMags[0];
-                for (StashMag& m : m_StashMags)
-                    if (!m.index || m_Game->ServerEntityByIndex(m.index) != m.server)
-                        slot = &m;
-                *slot = { m_StashWait, mag, rounds, type };
-                NotePulledMag(m_StashWait, mag, rounds);
-                m_StashHeld[m_StashPullHand][0] = m_StashHeld[m_StashPullHand][1] = mag;
-                m_StashHeldT[m_StashPullHand] = now;
-                Game::logMsg("Put away: %s with %d rounds (ammo type %d) out of gun %d (%s) = entity %d", def->ammo, rounds, type, gun, def->weapon, m_StashWait);
-            }
+            m_StashWait = index;
+            m_StashPullT = now;
+            WriteAt(ent, clipOff, 0);
+            NoteEmptiedGun(gun, ent);
+            m_StashHeld[m_StashPullHand][0] = m_StashHeld[m_StashPullHand][1] = mag;
+            m_StashHeldT[m_StashPullHand] = now;
+            Game::logMsg("Put away: %s with %d rounds out of gun %d (%s) = entity %d", def->ammo, rounds, gun, def->weapon, m_StashWait);
         }
         if (why)
             Game::logMsg("Put away: no magazine out of entity %d: %s", gun, why);
@@ -1492,9 +1477,536 @@ void VR::StashServerTick(void* player)
     }
 }
 
+// A real ammo item with `rounds` in it, at a place and with a speed; drawn as the gun's own magazine (vr_pulled_mag_draw.h).
+void* VR::SpawnAmmoItem(void* player, const char* cls, float drawn, float length, int rounds, const Vector& at, const QAngle& ang,
+    const Vector& vel, int& index, const char*& why)
+{
+    const uintptr_t give = ServerBase() + Offsets::kCBasePlayer_GiveNamedItem_Server;
+    void* mag = nullptr;
+    if (!BMVR_OFFSET_OK(kCBasePlayer_GiveNamedItem_Server)
+        || reinterpret_cast<uintptr_t>(Vfn(player, Offsets::kServerPlayer_GiveNamedItemVt)) != give)
+    {
+        why = "GiveNamedItem is not where it was";
+        return nullptr;
+    }
+    t_SpawningMag = true;
+    BMVR_TRY
+    {
+        using Fn = void*(__thiscall*)(void*, const char*, int, int, int, int);
+        mag = reinterpret_cast<Fn>(give)(player, cls, 0, -1, -1, 0);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { mag = nullptr; }
+    t_SpawningMag = false;
+    const void* mm = mag ? DataMapOf(mag) : nullptr;
+    std::uint32_t handle = 0;
+    if (!mm || !ReadAt(mag, Offsets::kServerEntity_RefEHandle, handle)
+        || m_Game->ServerEntityByIndex(static_cast<int>(handle & Offsets::kEHandleEntryMask)) != mag)
+    {
+        why = "no magazine made";
+        return nullptr;
+    }
+    index = static_cast<int>(handle & Offsets::kEHandleEntryMask);
+    // The size of what the hand holds, and of the item where the gun's own magazine cannot be drawn. As long as the one pulled out of
+    // the gun in hand (user 2026-12-26: it was tiny): that one is 8.52 units in v_mp5 and drawn at the guns' scale, this model
+    // 14.89 (Blue Shift's 10.89). The game applies the scale twice to it (0.5 drew with bones of length 0.25), so the square root.
+    WriteAt(mag, FindField(mm, "m_flModelScale", kFieldFloat), std::sqrt(bmvr::g_ViewmodelScale * drawn / length));
+    WriteAt(mag, FindField(mm, "m_iHealth", kFieldInteger), kMagMark | std::clamp(rounds, 0, 255));
+    // The game's shadow is a blob as large as the whole item (user 2026-12-28).
+    if (const int fx = FindField(mm, "m_fEffects", kFieldInteger); fx > 0)
+        WriteAt(mag, fx, IntField(mag, mm, "m_fEffects", 0) | kEfNoShadow);
+    void* phys = nullptr;
+    ReadAt(mag, FindField(mm, "m_pPhysicsObject", kFieldCustom), phys);
+    // Its impact is that of a 5 kg box: StepDroppedMags plays a light one.
+    VrPhys::SetImpactCalls(phys, false);
+    if (!phys || !VrPhys::SetPosition(phys, at, ang) || !VrPhys::SetVelocity(phys, vel))
+        Game::logMsg("Magazine item: %s starts at the player (physics object %p)", cls, phys);
+    NotePulledMag(index, mag, rounds);
+    return mag;
+}
+
+VR::MagTouch VR::BeginMagTouch(void* item, void* other) const
+{
+    MagTouch t;
+    if (!m_Game || !item || !other || other != ServerPlayer(m_Game) || (t.rounds = MarkedRounds(item)) <= 0)
+        return t;
+    ItemAmmoRoom(item, other, m_Game, &t.type);
+    if (t.type < 0 || t.type >= 32 || AmmoRoom(other, t.type, &t.most) < 0
+        || !ReadAt(other, Offsets::kServerPlayer_Ammo + t.type * 4, t.before))
+        return MagTouch{};
+    t.player = other;
+    return t;
+}
+
+void VR::EndMagTouch(const MagTouch& t) const
+{
+    const int off = Offsets::kServerPlayer_Ammo + t.type * 4;
+    int after = t.before;
+    if (!t.player || !ReadAt(t.player, off, after) || after <= t.before)
+        return;
+    const int want = std::min(t.before + t.rounds, std::max(t.most, t.before));
+    if (want != after)
+        m_Game->WriteServerReserve(t.type, want);
+    Game::logMsg("Magazine item: %d rounds in it, reserve %d -> %d (the item alone: %d)", t.rounds, t.before, want, after);
+}
+
+int VR::CreditDroppedMagazine(void* player, void* item)
+{
+    const int rounds = MarkedRounds(item);
+    void* gun = m_Game ? m_Game->ServerActiveWeapon() : nullptr;
+    int type = -1, have = 0;
+    if (rounds <= 0 || !player || !gun || !ReadAt(gun, Offsets::kServerWeapon_PrimaryAmmoType, type) || type < 0 || type >= 32
+        || !ReadAt(player, Offsets::kServerPlayer_Ammo + type * 4, have) || have < 0
+        || !m_Game->WriteServerReserve(type, have + rounds))
+        return 0;
+    WriteAt(item, FindField(DataMapOf(item), "m_iHealth", kFieldInteger), kMagMark);   // empty until it is gone
+    Game::logMsg("Magazine item: %d rounds in it, reserve %d -> %d", rounds, have, have + rounds);
+    return rounds;
+}
+
+bool VR::IsEmptyMagazine(int index) const
+{
+    return index > 0 && m_Game && MarkedRounds(m_Game->ServerEntityByIndex(index)) == 0;
+}
+
+bool VR::DroppedMagWaits(void* item) const
+{
+    if (bmvr::g_PickupMode < 0.5f)
+        return true;   // the hands take it
+    // Not at once: it would be back before it lay on the floor.
+    for (const DroppedMag& d : m_DroppedMags)
+        if (d.server == item && d.index && m_DroppedMagEpoch == m_LoadEpoch)
+            return !d.away;
+    return false;
+}
+
+bool VR::DropsAmmoItems(int weapon) const
+{
+    AmmoItem::Def def;
+    return bmvr::g_MagDropItems && m_Game && AmmoItem::Of(weapon, def) && BMVR_OFFSET_OK(kCBasePlayer_GiveNamedItem_Server);
+}
+
+bool VR::DropAmmoItem(int weapon, int rounds, int fromReserve, unsigned dropTick, bool fromHand, bool orEmpty)
+{
+    void* player = ServerPlayer(m_Game);
+    void* gun = m_Game ? m_Game->ServerActiveWeapon() : nullptr;
+    AmmoDrop d;
+    if (!player || !gun || !ReadAt(gun, Offsets::kServerWeapon_PrimaryAmmoType, d.type) || d.type < 0 || d.type >= 32)
+        d.type = -1;
+    int have = 0;
+    const int off = Offsets::kServerPlayer_Ammo + d.type * 4;
+    if (d.type >= 0 && fromReserve > 0 && ReadAt(player, off, have) && have > 0)
+        if (const int take = std::min(have, fromReserve); m_Game->WriteServerReserve(d.type, have - take))
+            rounds += take;
+    if (rounds <= 0 && !orEmpty)
+        return false;
+    d.weapon = weapon;
+    d.rounds = rounds;
+    d.tick = dropTick;
+    d.epoch = m_LoadEpoch;
+    d.asked = NowMs();
+    QAngle none{};
+    if (!fromHand || !CarryHandPose(!bmvr::g_LeftHanded, d.at, none))
+        d.at = GetRecommendedViewmodelAbsPos(BodyOrigin());
+    m_AmmoDrops.push_back(d);
+    return rounds > 0;
+}
+
+void VR::NoteMagFree(unsigned dropTick, const float bone[12], const Vector& vel, const Vector& body)
+{
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    for (const MagFree& f : m_MagFree)
+        if (f.tick == dropTick)
+            return;
+    MagFree& f = m_MagFree[m_MagFreeNext++ % std::size(m_MagFree)];
+    f.tick = dropTick;
+    std::memcpy(f.bone, bone, sizeof(f.bone));
+    f.vel = vel;
+    f.body = body;
+    f.t = NowMs();
+}
+
+void VR::NoteMagFallDrawn(unsigned dropTick)
+{
+    m_FallDrawnMs.store(GetTickCount(), std::memory_order_relaxed);
+    m_FallDrawnTick.store(dropTick, std::memory_order_release);
+}
+
+// The falling drawing keeps the gun's or hand's speed and its angle; the item, new at the player and moved there, turned and
+// swung into place where it took over at once (user 2026-12-28).
+bool VR::EjectedMagOnItsWay() const
+{
+    constexpr unsigned kLongest = 450;   // out of view its item is never drawn
+    const unsigned tick = MagReload::g_DropTick.load(std::memory_order_relaxed);
+    if (!tick || MagReload::g_DropFrom.load(std::memory_order_relaxed) != 0 || GetTickCount() - tick >= kLongest
+        || m_DropSeenTick.load(std::memory_order_acquire) == tick)
+        return false;
+    for (const AmmoDrop& d : m_AmmoDrops)
+        if (d.tick == tick)
+            return true;
+    return DropHasItem(tick);
+}
+
+bool VR::DroppedMagStillFalls(int entityIndex)
+{
+    if (entityIndex <= 0 || m_DropItemIndex.load(std::memory_order_acquire) != entityIndex)
+        return false;
+    const unsigned tick = m_DropItemTick.load(std::memory_order_acquire);
+    m_DropSeenTick.store(tick, std::memory_order_release);
+    if (m_DropDrawnTick.load(std::memory_order_relaxed) == tick)
+        return false;
+    // The next one is in the hand already: the reload's drawing is that one now.
+    const bool taken = MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand;
+    constexpr unsigned kShownLateMs = 100, kDrawnMs = 60;
+    const unsigned now = GetTickCount(), land = m_DropLandMs.load(std::memory_order_relaxed);
+    if (!taken && m_FallDrawnTick.load(std::memory_order_acquire) == tick && now - m_FallDrawnMs.load(std::memory_order_relaxed) < kDrawnMs
+        && !(land && now - land >= kShownLateMs))
+        return true;
+    m_DropDrawnTick.store(tick, std::memory_order_release);
+    return false;
+}
+
+void VR::NotePulledItemDrawn(int index, const float bone[12])
+{
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    for (PulledMagItem& m : m_PulledMags)
+        if (index > 0 && m.index.load(std::memory_order_relaxed) == index)
+        {
+            m.itemSeen = bmvr::seh::CopyGuarded(m.item, bone, sizeof(m.item));
+        }
+}
+
+bool VR::PulledItemDrawn(int index, float bone[12]) const
+{
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    for (const PulledMagItem& m : m_PulledMags)
+        if (index > 0 && m.itemSeen && m.index.load(std::memory_order_relaxed) == index)
+        {
+            std::memcpy(bone, m.item, sizeof(m.item));
+            return true;
+        }
+    return false;
+}
+
+namespace
+{
+    // The falling drawing's path (hooks.cpp, `fall`): t seconds after it went free.
+    constexpr float kFallGravity = MagReload::kItemFallGravity, kFallTau = 0.25f;
+    float WalkFades() { return 1.f - std::clamp(bmvr::g_DroppedMagWalkCarry, 0.f, 1.f); }
+    Vector FallSpeed(const Vector& v, const Vector& body, float t)
+    {
+        return v - body * (WalkFades() * (1.f - std::exp(-t / kFallTau))) - Vector(0.f, 0.f, kFallGravity * t);
+    }
+    Vector FallWay(const Vector& v, const Vector& body, float t)
+    {
+        return v * t - body * (WalkFades() * (t - kFallTau * (1.f - std::exp(-t / kFallTau)))) - Vector(0.f, 0.f, 0.5f * kFallGravity * t * t);
+    }
+    constexpr double kShownLate = 0.1;   // s: the client shows the item so much later
+}
+
+float VR::PulledMagLying(int index)
+{
+    const bool held = HeavyProps::HeldIn(0).index == index || HeavyProps::HeldIn(1).index == index;
+    const float t = OverlaySeconds();
+    std::lock_guard<std::mutex> lock(m_GunMagLock);
+    for (PulledMagItem& m : m_PulledMags)
+        if (index > 0 && m.index.load(std::memory_order_relaxed) == index)
+        {
+            const float step = std::clamp(t - m.lyingT, 0.f, 0.1f) * 4.f;
+            m.lyingT = t;
+            return m.lying = std::clamp(m.lying + (held ? -step : step), 0.f, 1.f);
+        }
+    return 0.f;
+}
+
+// The game's props fall with 600 u/s^2, half again as fast as real things (and as the magazine falling off the gun is drawn):
+// these fall slower (MagReload::kItemFallGravity) until they hit something: they bounced as if they were light after that
+// (user 2026-12-28). There, a light sound.
+void VR::StepDroppedMags(double now)
+{
+    const float dt = static_cast<float>((now - std::exchange(m_MagFallT, now)) * 0.001);
+    const bool step = dt > 0.f && dt < 0.1f;
+    float gravity = 600.f;
+    bool asked = false;
+    // No more on the falling drawing's path; caught: that drawing ends at once.
+    const auto landed = [&](DroppedMag& d, bool caught) {
+        if (const unsigned tick = std::exchange(d.tick, 0u); tick && m_DropItemTick.load(std::memory_order_relaxed) == tick)
+        {
+            m_DropLandMs.store(std::max(GetTickCount(), 1ul), std::memory_order_relaxed);
+            if (caught)
+                m_DropDrawnTick.store(tick, std::memory_order_release);
+        }
+    };
+    for (DroppedMag& d : m_DroppedMags)
+    {
+        if (!d.index || m_Game->ServerEntityByIndex(d.index) != d.server)
+            continue;
+        if (HeavyProps::HeldIn(0).index == d.index || HeavyProps::HeldIn(1).index == d.index)
+        {
+            d.moving = d.hit = false;
+            d.heldT = now;
+            landed(d, true);
+            continue;
+        }
+        void* phys = nullptr;
+        Vector v{};
+        if (!ReadAt(d.server, FindField(DataMapOf(d.server), "m_pPhysicsObject", kFieldCustom), phys) || !phys || !VrPhys::GetVelocity(phys, v))
+        {
+            d.moving = false;
+            continue;
+        }
+        if (!asked && (asked = true))
+            m_Game->GetConVarFloat("sv_gravity", gravity);
+        const float hit = d.moving && step ? (v - d.v + Vector(0.f, 0.f, gravity * dt)).Length() : 0.f;
+        constexpr float kHit = 35.f;
+        d.hit = d.hit || hit > kHit;
+        if (constexpr float kHeard = 60.f; hit > kHeard && now - d.heldT > 150.0 && now - d.soundT > 120.0)
+        {
+            d.soundT = now;
+            static const char* const kShell[3] = { "weapons/fx/tink/shotgun_shell1.wav", "weapons/fx/tink/shotgun_shell2.wav",
+                "weapons/fx/tink/shotgun_shell3.wav" };
+            static const char* const kMag[3] = { "physics/metal/weapon_impact_soft1.wav", "physics/metal/weapon_impact_soft2.wav",
+                "physics/metal/weapon_impact_soft3.wav" };
+            char cls[64];
+            const char* name = ClassName(d.server, cls);
+            const bool shell = name && std::strcmp(name, "item_ammo_shotgun") == 0;
+            Vector at{};
+            QAngle ang{};
+            const float away = VrPhys::GetPosition(phys, at, ang) ? (at - BodyOrigin()).Length() : 0.f;
+            const float volume = std::clamp(hit / 250.f, 0.25f, 1.f) * (shell ? 0.6f : 0.35f) * std::clamp(1.f - (away - 80.f) / 500.f, 0.f, 1.f);
+            if (volume > 0.02f)
+                m_Game->PlayUiSound((shell ? kShell : kMag)[static_cast<unsigned>(now) % 3], volume);
+        }
+        const float t = static_cast<float>((now - d.freeT) * 0.001 + kShownLate);
+        if (constexpr float kLongest = 3.f; d.tick && (hit > kHit || t > kLongest))
+            landed(d, false);
+        // Not one that lies: it would never come to rest.
+        if (d.tick && step)
+        {
+            const Vector still(0.f, 0.f, 0.f);
+            v = FallSpeed(d.v0, d.body, t + 0.5f * dt) + Vector(0.f, 0.f, gravity * dt);   // the step takes that off first
+            VrPhys::SetVelocity(phys, v, &still);
+        }
+        else if (step && !d.hit && std::fabs(v.z) > 25.f)
+        {
+            v.z += gravity * (1.f - kFallGravity / 600.f) * dt;
+            VrPhys::SetVelocity(phys, v);
+        }
+        d.v = v;
+        d.moving = true;
+    }
+}
+
+void VR::AmmoDropServerTick(void* player)
+{
+    if (!player || !m_Game)
+        return;
+    const double now = NowMs();
+    if (m_DroppedMagEpoch != m_LoadEpoch)
+    {
+        m_DroppedMagEpoch = m_LoadEpoch;
+        for (DroppedMag& d : m_DroppedMags)
+            d = DroppedMag{};
+        m_AmmoDrops.clear();   // the loaded game has its rounds
+    }
+    StepDroppedMags(now);
+    if (now - m_MagMarkT > 250.0)
+    {
+        m_MagMarkT = now;
+        // Gone: its index may be another thing's soon.
+        for (PulledMagItem& m : m_PulledMags)
+            if (const int i = m.index.load(std::memory_order_relaxed); i && m_Game->ServerEntityByIndex(i) != m.server)
+                m.index.store(0, std::memory_order_relaxed);
+        // Lying since before a load: known again.
+        for (const PickupCand& c : m_PickupCands)
+            if (!c.carry && !IsPulledMagazine(c.index) && m_Game->ServerEntityByIndex(c.index) == c.server)
+                if (const int rounds = MarkedRounds(c.server); rounds >= 0)
+                {
+                    NotePulledMag(c.index, c.server, rounds);
+                    for (DroppedMag& d : m_DroppedMags)
+                        if (!d.index)
+                        {
+                            d = { c.index, c.server, true, now };
+                            break;
+                        }
+                }
+        Vector me{}, at{};
+        const void* pm = DataMapOf(player);
+        const bool here = pm && ReadAt(player, FindField(pm, "m_vecAbsOrigin", kFieldPositionVector), me);
+        for (DroppedMag& d : m_DroppedMags)
+        {
+            if (d.index && m_Game->ServerEntityByIndex(d.index) != d.server)
+                d = DroppedMag{};
+            // An empty one is cleared away (user 2026-12-28): a minute after it was last in a hand, once the player is some 5 m
+            // off; after three in any case.
+            const bool empty = d.index && MarkedRounds(d.server) == 0;
+            if (empty && (HeavyProps::HeldIn(0).index == d.index || HeavyProps::HeldIn(1).index == d.index))
+                d.t = now;
+            else if (const void* em = empty && here && now - d.t > 60000.0 ? DataMapOf(d.server) : nullptr;
+                em && (now - d.t > 180000.0 || (ReadAt(d.server, FindField(em, "m_vecAbsOrigin", kFieldPositionVector), at) && (at - me).Length() > 200.f)))
+            {
+                SendEntityInput(d.server, "Kill", player);
+                Game::logMsg("Magazine item: empty one, entity %d, cleared away", d.index);
+                d = DroppedMag{};
+            }
+            if (const void* dm = d.index && !d.away && here ? DataMapOf(d.server) : nullptr;
+                dm && ReadAt(d.server, FindField(dm, "m_vecAbsOrigin", kFieldPositionVector), at))
+                d.away = std::hypot(at.x - me.x, at.y - me.y) > 60.f;
+        }
+    }
+    for (size_t i = 0; i < m_AmmoDrops.size();)
+    {
+        const AmmoDrop d = m_AmmoDrops[i];
+        MagFree f;
+        {
+            std::lock_guard<std::mutex> lock(m_GunMagLock);
+            for (const MagFree& m : m_MagFree)
+                if (m.tick == d.tick)
+                    f = m;
+        }
+        // Out of the gun it slides along the well first (0.16 s); not drawn: from the hand.
+        if (!f.tick && now - d.asked < 400.0)
+        {
+            ++i;
+            continue;
+        }
+        m_AmmoDrops.erase(m_AmmoDrops.begin() + static_cast<ptrdiff_t>(i));
+        AmmoItem::Def def;
+        const char* why = nullptr;
+        void* mag = nullptr;
+        int index = 0;
+        Vector centre = d.at, v(0.f, 0.f, 0.f);
+        FingerFit::M34 pose;   // the item's axes in the world
+        const bool known = AmmoItem::Of(d.weapon, def);
+        if (known && f.tick)
+        {
+            const float* b = f.bone;
+            const float* g = def.gunMid;
+            float axis[3][3]{};
+            bool ok = true;
+            for (int c = 0; c < 3; ++c)
+            {
+                const float len = std::sqrt(b[c] * b[c] + b[4 + c] * b[4 + c] + b[8 + c] * b[8 + c]);
+                ok = ok && len > 1e-4f;
+                for (int r = 0; r < 3; ++r)
+                    axis[r][c] = ok ? b[r * 4 + c] / len : 0.f;
+            }
+            if (ok)
+            {
+                for (int r = 0; r < 3; ++r)
+                    for (int k = 0; k < 3; ++k)
+                        pose.m[r][k] = axis[r][0] * def.rot[k][0] + axis[r][1] * def.rot[k][1] + axis[r][2] * def.rot[k][2];
+                centre = Vector(b[0] * g[0] + b[1] * g[1] + b[2] * g[2] + b[3], b[4] * g[0] + b[5] * g[1] + b[6] * g[2] + b[7],
+                    b[8] * g[0] + b[9] * g[1] + b[10] * g[2] + b[11]);
+                v = f.vel;
+            }
+        }
+        // Never behind a wall the hand or gun went through; then on to where the falling drawing will be when the player sees
+        // the item (the client shows it ~0.1 s late).
+        const Vector from = SightStart(m_Game, GetViewOrigin(BodyOrigin()), centre);
+        const float ahead = f.tick ? std::clamp(static_cast<float>((now - f.t) * 0.001 + kShownLate), 0.f, 0.4f) : 0.f;
+        const Vector to = from + FallWay(v, f.body, ahead);
+        Vector at = to;
+        Vector speed = FallSpeed(v, f.body, ahead);
+        bool falls = f.tick && (from - centre).Length() < 0.5f;   // as it is drawn; else the item is shown at once
+        CGameTrace tr{};
+        const float way = (to - from).Length();
+        if (way > 0.1f)
+            TraceSight(m_Game, from, to, tr);
+        if (way > 0.1f && !tr.startsolid && tr.fraction < 1.f)
+        {
+            at = from + (to - from) * std::max(tr.fraction - 4.f / way, 0.f);
+            speed = speed * 0.3f;
+            falls = false;
+        }
+        else if (way > 0.1f && tr.startsolid)
+        {
+            at = from;
+            falls = false;
+        }
+        if (known)
+        {
+            const float size = bmvr::g_ViewmodelScale * def.drawn / (OnBlueShiftMap() ? def.lengthShift : def.length);
+            float o[3];
+            for (int r = 0; r < 3; ++r)
+                o[r] = (pose.m[r][0] * def.itemMid[0] + pose.m[r][1] * def.itemMid[1] + pose.m[r][2] * def.itemMid[2]) * size;
+            pose.m[0][3] = at.x - o[0];
+            pose.m[1][3] = at.y - o[1];
+            pose.m[2][3] = at.z - o[2];
+            // Its collision model is larger than what is drawn: not partly in the floor from the start, it fell through.
+            if (def.fit && def.fit->physCount)
+            {
+                const float up[3] = { pose.m[2][0], pose.m[2][1], pose.m[2][2] };
+                const float low = pose.m[2][3] + PulledMag::PhysLow(*def.fit, up);
+                CGameTrace floor{};
+                TraceSight(m_Game, at, at - Vector(0.f, 0.f, 16.f), floor);
+                if (const float z = at.z - 16.f * floor.fraction; !floor.startsolid && floor.fraction < 1.f && low < z + 0.5f)
+                    pose.m[2][3] += z + 0.5f - low;
+            }
+            Vector origin{};
+            QAngle ang{};
+            HeavyProps::Unpose(pose, origin, ang);
+            mag = SpawnAmmoItem(player, def.cls, def.drawn, OnBlueShiftMap() ? def.lengthShift : def.length, d.rounds, origin, ang, speed, index, why);
+        }
+        if (!mag)
+        {
+            int have = 0;
+            const int off = Offsets::kServerPlayer_Ammo + d.type * 4;
+            const bool back = d.type >= 0 && ReadAt(player, off, have) && m_Game->WriteServerReserve(d.type, have + d.rounds);
+            Game::logMsg("Magazine item: none made (%s), %d rounds %s", why ? why : "no such gun", d.rounds, back ? "back to the reserve" : "lost");
+            continue;
+        }
+        m_DropLandMs.store(falls ? 0 : std::max(GetTickCount(), 1ul), std::memory_order_relaxed);
+        // The last one's index first: it may be in the hand, and hid with the new one's tick. A gone one's index can be the
+        // new one's, which then is to be seen.
+        m_DropItemIndex.store(0, std::memory_order_release);
+        if (m_MagInGun.load(std::memory_order_relaxed) == index)
+            m_MagInGun.store(0, std::memory_order_release);
+        m_DropItemTick.store(d.tick, std::memory_order_release);
+        m_DropItemIndex.store(index, std::memory_order_release);
+        // Full: the oldest one lying goes, an empty one first, not one in the hand.
+        DroppedMag* slot = nullptr;
+        bool slotEmpty = false;
+        for (DroppedMag& s : m_DroppedMags)
+        {
+            if (!s.index || m_Game->ServerEntityByIndex(s.index) != s.server)
+            {
+                slot = &s;
+                s = DroppedMag{};
+                break;
+            }
+            if (HeavyProps::HeldIn(0).index == s.index || HeavyProps::HeldIn(1).index == s.index)
+                continue;
+            const bool empty = MarkedRounds(s.server) == 0;
+            if (!slot || (empty && !slotEmpty) || (empty == slotEmpty && s.t < slot->t))
+            {
+                slot = &s;
+                slotEmpty = empty;
+            }
+        }
+        if (slot && slot->index && MarkedRounds(slot->server) >= 0)
+            SendEntityInput(slot->server, "Kill", player);
+        if (slot)
+        {
+            *slot = { index, mag, false, now };
+            slot->v = speed;
+            slot->moving = true;
+            if (falls)
+            {
+                slot->tick = d.tick;
+                slot->v0 = v;
+                slot->body = f.body;
+                slot->freeT = f.t;
+            }
+        }
+        Game::logMsg("Magazine item: %s with %d rounds = entity %d at %.0f %.0f %.0f, %.0f u/s (%s)", def.cls, d.rounds, index, at.x, at.y, at.z,
+            speed.Length(), f.tick ? "as it fell" : "not drawn, at the hand");
+    }
+}
+
 void VR::PickupServerTick(void* player)
 {
     StashServerTick(player);
+    AmmoDropServerTick(player);
     for (int s = 0; s < 2; ++s)
         if (const int index = m_PickupRequest[s].exchange(0, std::memory_order_acq_rel))
             TakePickup(player, index, s);
@@ -1546,7 +2058,7 @@ void VR::TakePickup(void* player, int index, int s)
     const int ammoOff = Offsets::kServerPlayer_Ammo + type * 4;
     if (type >= 0 && type < 32 && AmmoRoom(player, type) >= 0 && ReadAt(player, ammoOff, have))
         aside = std::clamp(MagOutRounds(type), 0, std::max(have, 0));
-    if (aside > 0 && !WriteAt(player, ammoOff, have - aside))
+    if (aside > 0 && !m_Game->WriteServerReserve(type, have - aside))
         aside = 0;
     t_TakingPickup = true;
     BMVR_TRY
@@ -1559,7 +2071,7 @@ void VR::TakePickup(void* player, int index, int s)
     if (int now = 0; aside > 0)
     {
         now = ReadAt(player, ammoOff, now) ? now + aside : have;
-        WriteAt(player, ammoOff, now);
+        m_Game->WriteServerReserve(type, now);
         Game::logMsg("Pickup: magazine out, %d rounds of the reserve are for the next one: reserve %d -> %d", aside, have, now);
     }
     // Taken: removed (single player), or hidden for a respawn (touch cleared).

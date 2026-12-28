@@ -36,8 +36,8 @@ namespace GripApproach
     inline constexpr Lean kLeanPin{ 0.3f, 0.6f, 0.5f };
     // The whole lean moves the hand this share of the way there, and moves and turns it no more than this.
     inline constexpr float kLeanHand = 0.2f, kLeanCm = 2.f, kLeanDeg = 12.f;
-    // Pistol grips: the hand goes on round the grip spot and the spot under it, by its distance to them (cm): fully on at
-    // these, free from kPistolStart further out. Of their own, not the grab zones; the same for the Glock and the revolver,
+    // Pistol grips: the hand goes on round the grip spot, and once on also stays on round the spot under it, by its distance
+    // to them (cm): fully on at these, free from kPistolStart further out. Of their own, not the grab zones; the same for the Glock and the revolver,
     // whose spots are the same too (vr_grab_zones.cpp; user 2026-12-26).
     struct PistolSpots
     {
@@ -48,6 +48,8 @@ namespace GripApproach
     // squeeze takes it until kPistolGrab outside the spots, or in the grab zone where that is bigger: everywhere the hand
     // can be fully on.
     inline constexpr float kPistolStart = 3.f, kPistolKeep = 2.f, kPistolGrab = 3.f;
+    // After a magazine: not on it before the hand has moved this far (cm).
+    inline constexpr float kPistolFromMag = 5.f;
     // The drawn hand is not pulled further than this from where it is held (cm: whole until, none from). The RPG's grip is
     // drawn 23 cm behind the middle of its zone.
     inline constexpr float kPullFull = 26.f, kPullNone = 36.f;
@@ -64,6 +66,9 @@ namespace GripApproach
     inline std::atomic<float> g_Grip{ 0.f };
     // How far outside the pistol grip's spots (PistolSpots) the off hand is (cm, negative inside; same way). 99 = none.
     inline std::atomic<float> g_PistolOut{ 99.f };
+    // When the hand was last drawn fully on a pistol's grip (GetTickCount, 0 = never): it holds it from there on
+    // (VR::ApplyTwoHandWeaponAim), so what is drawn and what counts agree.
+    inline std::atomic<unsigned> g_PistolOnMs{ 0 };
 
     // A left hand: its wrist (rotation + place), game units per model unit, and its finger joints in the wrist's frame
     // (model units, as ClipHandPose::Pose::fingers).

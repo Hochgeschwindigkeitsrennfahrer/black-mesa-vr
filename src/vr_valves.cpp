@@ -6162,7 +6162,7 @@ void VR::PhysicalValveStep()
         Vector gunLocal{};
         // A mounted gun takes a hand with a weapon out too (the game puts the
         // weapon away for it), but not one supporting it or a carried prop.
-        const bool gunFree = m_OnGun || ((h == gunHand || !blocked || !m_TwoHandActive) && !HeavyProps::HeldIn(0).index && !HeavyProps::HeldIn(1).index);
+        const bool gunFree = m_OnGun || ((h == gunHand || !blocked || !TwoHandGripSqueezed()) && !HeavyProps::HeldIn(0).index && !HeavyProps::HeldIn(1).index);
         if (!pin.valid && valid[h] && !ladder && !HandHoldsProp(h == 0))
         {
             if (!blocked)

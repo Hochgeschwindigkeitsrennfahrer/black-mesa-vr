@@ -93,6 +93,8 @@ namespace bmvr::haptics
             { "charger palm", Cat::World, 0.25f, 160.f, 25.f },
             { "charger tick", Cat::World, 0.25f, 200.f, 20.f },
             { "two-hand grab", Cat::World, 0.30f, 140.f, 25.f },
+            { "heart lub", Cat::World, 0.40f, 55.f, 60.f },      // soft and low: it goes on for as long as health is in red
+            { "heart dub", Cat::World, 0.30f, 70.f, 45.f },
             // UI / input / zones
             { "panel open", Cat::Ui, 0.30f, 200.f, 25.f },
             { "panel hover", Cat::Ui, 0.15f, 250.f, 10.f },
