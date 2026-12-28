@@ -41,6 +41,8 @@ namespace
     constexpr float kThrowSpeed = 60.f;      // hand faster than this at the let-go: a throw (vr_carry.cpp kThrowMinSpeed)
     constexpr float kLiftShare = 0.6f;       // of its weight, one hand's pull
     constexpr float kPullFrom = 2.f, kPullTo = 0.7f;   // units: one hand on it, this far from its grip it pulls, until this near
+    constexpr float kRisePlay = 4.f;         // units: one hand on it, this far up or down along the way does not lift or press it
+    constexpr float kDragHeight = 6.f;       // units above its lowest point: one hand's pull along the floor
     constexpr float kWristPlay = 0.2f;       // radians: one hand on it, turned less does not turn it
     constexpr double kFitWaitSec = 0.8, kTakeWaitSec = 0.6, kDropWaitSec = 0.6;
     constexpr float kFadeSec = 0.045f;       // a hand that let go: back to its controller
@@ -959,6 +961,18 @@ void VR::HeavyPropServerTick(void* player)
         if (!pull[h] || !(kg > 0.f) || !VrPhys::GetVelocity(box.phys, v, &w))
             continue;
         const bool alone = !pull[1 - h];
+        if (alone)
+        {
+            // Dragged, not toppled: pulled at the height of the hand, the floor's friction tipped a barrel over, and a hand a
+            // little higher than it gripped lifted one side (a monitor fell over instead of coming along, headless 2026-12-28).
+            const float rise = hand[h].z - grip[h].z;
+            hand[h].z = grip[h].z + std::copysign((std::max)(std::fabs(rise) - kRisePlay, 0.f), rise);
+            const V3 half = Of(box.maxs - box.mins) * 0.5f;
+            const float lowest = centre.z - std::fabs(prop.m[2][0]) * half.x - std::fabs(prop.m[2][1]) * half.y - std::fabs(prop.m[2][2]) * half.z;
+            const float down = (std::max)(grip[h].z - lowest - kDragHeight, 0.f);
+            hand[h].z -= down;
+            grip[h].z -= down;
+        }
         // It stands by its weight until the hand really pulls: a push smaller than the floor's friction made it creep in the
         // engine, the wrong way at that, so a barrel one hand held still swung round it (measured 2026-12-27).
         bool& pulling = H.hand[h].pulling;
