@@ -269,7 +269,7 @@ bool VR::IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const
     C_BaseEntity* client = server ? m_Game->GetClientEntity(index) : nullptr;
     unsigned char moveType = 0;
     if (!client || index == m_PushGroundIndex || !ReadAt(client, Offsets::kCBaseEntity_MoveType, moveType) || moveType != kMoveTypeVPhysics
-        || !ServerPropBox(server, box) || !CanLiftWithBoth(box.phys) || !VrPhys::IsMoveable(box.phys) || !ServerUseCaps(server, caps) || !(caps & 0x10) || (caps & 0x40))   // as the lit props (vr_pickup.cpp)
+        || !ServerPropBox(server, box) || !CanLiftWithBoth(box.phys) || !MovesForHand(server, box.phys) || !ServerUseCaps(server, caps) || !(caps & 0x10) || (caps & 0x40))   // as the lit props (vr_pickup.cpp)
         return false;
     // An item is taken, not carried: the gun a soldier drops has a use, moves and weighs enough for both hands, and Use
     // on it did nothing (2026-12-25).
@@ -298,7 +298,7 @@ VR::PropHands VR::PropHandsFor(int index, PropBox& box) const
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
     C_BaseEntity* client = m_Game->GetClientEntity(index);
-    if (mass > PropWeight::CarryLimit(client ? m_Game->GetEntityModelName(client) : nullptr, kMaxCarryKg) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize || !VrPhys::IsMoveable(box.phys))
+    if (mass > PropWeight::CarryLimit(client ? m_Game->GetEntityModelName(client) : nullptr, kMaxCarryKg) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize || !MovesForHand(server, box.phys))
         return PropHands::None;
     if (!(mass > 0.f))
         return PropHands::Unread;
