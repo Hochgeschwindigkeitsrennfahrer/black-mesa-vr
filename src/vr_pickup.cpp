@@ -38,6 +38,9 @@ namespace
     constexpr int kInUse = 0x20;            // IN_USE
     constexpr float kRayRadius = 2.f;       // aim slack at the hand
     constexpr float kConeTan = 0.16f;       // + this per unit along the aim (~9 degrees)
+    constexpr float kAimedItemFirst = 10.f; // off the score of an item the aim line hits: before everything the hand only is near
+    constexpr float kAimedKeep = 1.5f;      // ... once lit: this much further beside it (~4 cm)
+    constexpr float kAimedKeepTan = 0.035f; // + this per unit along the aim (~2 degrees)
     constexpr float kKeepLit = 1.1f;        // the lit item: this much more reach and cone before it goes off
     constexpr DWORD kRelightMs = 180;       // back within this of going off: no fade-in again
     constexpr DWORD kDroppedMs = 1000;      // a prop let go: no glow for this long, and none until it lies still
@@ -129,6 +132,25 @@ namespace
         const FingerFit::V3 q = m.Point({ std::clamp(l.x, box.mins.x, box.maxs.x), std::clamp(l.y, box.mins.y, box.maxs.y),
             std::clamp(l.z, box.mins.z, box.maxs.z) });
         return Vector(q.x, q.y, q.z);
+    }
+
+    // How far the aim line passes beside the box, 0 = it hits. The gap has one lowest point along a straight line.
+    float AimGap(const VR::PropBox& box, const Vector& hand, const Vector& aim, float length)
+    {
+        auto gap = [&](float t) {
+            const Vector p = hand + aim * t;
+            return HeavyProps::Gap({ p.x, p.y, p.z }, box);
+        };
+        float a = 0.f, b = length;
+        for (int i = 0; i < 16; ++i)
+        {
+            const float l = a + (b - a) / 3.f, r = b - (b - a) / 3.f;
+            if (gap(l) <= gap(r))
+                b = r;
+            else
+                a = l;
+        }
+        return gap((a + b) * 0.5f);
     }
 
     int IntField(void* ent, const void* map, const char* name, int fallback)
@@ -786,6 +808,14 @@ void VR::UpdatePickupTargets(const Vector& body)
             float score = touch ? dist * 0.01f : perp / allowed + dist / reach * 0.5f;
             if (c.index == prev || (!prev && c.index == m_PickupTooFar[s].load(std::memory_order_relaxed)))
                 score *= 0.7f;   // keep the item already lit against a neighbour
+            // Aimed at an item (health, ammo, a weapon): that one, also with props around the hand, which count as touched and
+            // came first whatever the aim (user 2026-12-28: a smashed crate's boards before what was in it).
+            // Once lit it stays so until the aim is clearly off it, also with the hand on top of it: no flicker at the edge.
+            const float slack = kRayRadius + (lit ? kAimedKeep + std::max(along, 0.f) * kAimedKeepTan : 0.f);
+            PropBox itemBox;   // not its ball: a health kit is 17 x 16 x 4
+            if (!c.carry && !IsEmptyMagazine(c.index)
+                && (ServerPropBox(c.server, itemBox) ? AimGap(itemBox, pos[s], f, dist + c.radius) <= slack : along > 0.f && perp <= c.radius + slack))
+                score -= kAimedItemFirst;
             const Scored sc{ &c, score, dist };
             if (nb < 8)
                 best[nb++] = sc;
