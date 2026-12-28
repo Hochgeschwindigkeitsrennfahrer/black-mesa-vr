@@ -1588,7 +1588,7 @@ namespace
         const char* suf = rightHand ? "r" : "l";
         auto idx = [&](const char* base) { return FindNameIndex(asset.jointNames, std::string(base) + suf); };
         static const VrHandMeshAsset* s_asset[2] = { nullptr, nullptr };
-        static int s_j[2][5];
+        static int s_j[2][6];
         const int h = rightHand ? 1 : 0;
         if (s_asset[h] != &asset)
         {
@@ -1598,9 +1598,10 @@ namespace
             s_j[h][2] = idx("finger_middle_0_");
             s_j[h][3] = idx("finger_middle_1_");
             s_j[h][4] = idx("finger_middle_2_");
+            s_j[h][5] = idx("wrist_");
         }
-        Vector p[5];
-        for (int k = 0; k < 5; ++k)
+        Vector p[6];   // 5: the wrist (the glove's own origin is at its fingertips)
+        for (int k = 0; k < 6; ++k)
             if (!GloveJointWorld(asset, palette, world, s_j[h][k], p[k]))
                 return;
         Vector a = p[0] - p[1];
@@ -1709,7 +1710,9 @@ namespace
         // A fist on a leaf's handle that turns with the controller (VR::HeldLeafFace): the arm stays on this side of the leaf.
         if (leafFace)
         {
-            const Vector q(VrHandMath::Get(world, 0, 3) - c.x, VrHandMath::Get(world, 1, 3) - c.y, VrHandMath::Get(world, 2, 3) - c.z);
+            // From the wrist joint: by the glove's origin (its fingertips) the arm was read backwards, and turned to the
+            // far side of the leaf (fence gate, user 2026-12-28).
+            const Vector q = p[5] - c;
             Vector arm(R[0][0] * q.x + R[0][1] * q.y + R[0][2] * q.z, R[1][0] * q.x + R[1][1] * q.y + R[1][2] * q.z,
                 R[2][0] * q.x + R[2][1] * q.y + R[2][2] * q.z);
             arm -= axis * arm.Dot(axis);
@@ -1817,7 +1820,7 @@ namespace
             };
             Vector ek = rot((p[0] + p[1]) * 0.5f - c);
             ek -= axis * ek.Dot(axis);
-            Vector ew = rot(Vector(t[0], t[1], t[2]));   // curl centre -> glove origin (wrist)
+            Vector ew = rot(Vector(t[0], t[1], t[2]));   // curl centre -> glove origin (at the fingertips; the tuned shifts go by it)
             ew -= axis * ew.Dot(axis);
             if (VectorNormalize(ek) > 1e-3f)
             {
@@ -1844,8 +1847,7 @@ namespace
         {
             s_logMs[h] = now;
             // Wrist -> middle knuckle before and after, for a hand that looks wrong on a bar.
-            Vector w0(M[0][3], M[1][3], M[2][3]);
-            Vector fw = p[2] - w0;
+            Vector fw = p[2] - p[5];
             VectorNormalize(fw);
             const Vector fa(R[0][0] * fw.x + R[0][1] * fw.y + R[0][2] * fw.z, R[1][0] * fw.x + R[1][1] * fw.y + R[1][2] * fw.z,
                 R[2][0] * fw.x + R[2][1] * fw.y + R[2][2] * fw.z);
