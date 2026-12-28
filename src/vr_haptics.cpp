@@ -93,8 +93,8 @@ namespace bmvr::haptics
             { "charger palm", Cat::World, 0.25f, 160.f, 25.f },
             { "charger tick", Cat::World, 0.25f, 200.f, 20.f },
             { "two-hand grab", Cat::World, 0.30f, 140.f, 25.f },
-            { "heart lub", Cat::World, 0.40f, 55.f, 60.f },      // soft and low: it goes on for as long as health is in red
-            { "heart dub", Cat::World, 0.30f, 70.f, 45.f },
+            { "heart lub", Cat::World, 0.15f, 55.f, 60.f },      // very soft, in the background (0.40 was far too strong, headset 2026-12-28)
+            { "heart dub", Cat::World, 0.10f, 70.f, 45.f },
             // UI / input / zones
             { "panel open", Cat::Ui, 0.30f, 200.f, 25.f },
             { "panel hover", Cat::Ui, 0.15f, 250.f, 10.f },
@@ -146,9 +146,10 @@ namespace
     std::mutex g_HapticMutex;
     // Per hand: the last pulse (one request slot per hand in the bridge, so a second
     // pulse before the helper's next read replaces the first; keep the stronger).
-    struct LastPulse { DWORD ms = 0; float amp = 0.f; DWORD until = 0; };
+    struct LastPulse { DWORD ms = 0; float amp = 0.f; DWORD until = 0; bool background = false; };
     LastPulse g_Last[2];
     constexpr DWORD kSameFrameMs = 12;
+    constexpr DWORD kQuietMs = 200;   // this long after any other pulse no background one
 
     struct Queued { DWORD at; Ev ev; vr::ETrackedControllerRole hand; float ampScale, msScale; };
     std::array<Queued, 12> g_Queue{};
@@ -158,7 +159,7 @@ namespace
     int g_Logs = 0;
 }
 
-void VR::SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float ms, const char* what)
+void VR::SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float ms, const char* what, bool background)
 {
     if (!bmvr::g_Haptics || PauseUiActive() || !m_OpenXrHelperBridgeActive)
         return;
@@ -173,15 +174,18 @@ void VR::SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float 
     {
         std::lock_guard<std::mutex> lock(g_HapticMutex);
         const DWORD now = GetTickCount();
-        if (g_Last[h].ms != 0 && now - g_Last[h].ms < kSameFrameMs && amp < g_Last[h].amp)
+        const bool overBackground = g_Last[h].background && !background;   // anything else goes before it, however weak
+        if (background && !g_Last[h].background && g_Last[h].ms != 0 && static_cast<int>(g_Last[h].until + kQuietMs - now) > 0)
+            return;
+        if (!overBackground && g_Last[h].ms != 0 && now - g_Last[h].ms < kSameFrameMs && amp < g_Last[h].amp)
             return;
         // A new pulse replaces the one playing on the controller: a weaker one
         // (a wall scrape or knock right after a crowbar hit or shot) must not
         // cut a stronger one short (user 2026-12-15: crowbar hits felt weaker
         // than scraping; the log showed knock + scrape right after each hit).
-        if (g_Last[h].ms != 0 && static_cast<int>(g_Last[h].until - now) > 0 && amp < 0.8f * g_Last[h].amp)
+        if (!overBackground && g_Last[h].ms != 0 && static_cast<int>(g_Last[h].until - now) > 0 && amp < 0.8f * g_Last[h].amp)
             return;
-        g_Last[h] = { now ? now : 1, amp, (now ? now : 1) + static_cast<DWORD>(ms) };
+        g_Last[h] = { now ? now : 1, amp, (now ? now : 1) + static_cast<DWORD>(ms), background };
     }
     L4D2VR_PublishOpenXrHapticRequest(h == 0 ? L4D2VR_OPENXR_HAND_LEFT : L4D2VR_OPENXR_HAND_RIGHT,
         ms / 1000.f, hz, amp);
@@ -205,7 +209,7 @@ void VR::Buzz(Ev ev, vr::ETrackedControllerRole hand, float ampScale, float msSc
                 hand == vr::TrackedControllerRole_LeftHand ? "left" : "right", amp, hz, ms);
         }
     }
-    SendHaptic(hand, amp, hz, ms, s.name);
+    SendHaptic(hand, amp, hz, ms, s.name, ev == Ev::HeartLub || ev == Ev::HeartDub);
 }
 
 void VR::BuzzLater(DWORD delayMs, Ev ev, vr::ETrackedControllerRole hand, float ampScale, float msScale)

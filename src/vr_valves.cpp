@@ -28,7 +28,6 @@
 #include "vr_prop_smash.h"
 #include "vr_ladder_rungs.h"
 #include "vr_finger_fit.h"
-#include "vr_handle_approach.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
 #include "vr_mag_reload.h"
@@ -214,6 +213,7 @@ namespace
     using ServerDataMap::DataMapClass;
     using ServerDataMap::FindField;
     using ServerDataMap::FindEmbedded;
+    using ServerDataMap::FindCollisionBounds;
 
     bool IsValveClass(const void* map)
     {
@@ -225,24 +225,6 @@ namespace
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { is = false; }
         return is;
-    }
-
-    // m_Collision's m_vecMins / m_vecMaxs as offsets in the entity; left alone when the datamap has none.
-    void FindCollisionBounds(const void* map, int& mins, int& maxs)
-    {
-        const void* coll = nullptr;
-        const int base = FindEmbedded(map, "m_Collision", coll);
-        const char* cls = coll ? DataMapClass(coll) : nullptr;
-        bool isColl = false;
-        BMVR_TRY { isColl = cls && std::strcmp(cls, "CCollisionProperty") == 0; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { isColl = false; }
-        const int mn = isColl ? FindField(coll, "m_vecMins", kFieldVector) : -1;
-        const int mx = isColl ? FindField(coll, "m_vecMaxs", kFieldVector) : -1;
-        if (base > 0 && mn >= 0 && mx >= 0)
-        {
-            mins = base + mn;
-            maxs = base + mx;
-        }
     }
 
     void ResolveFields(const void* map)
@@ -6650,7 +6632,7 @@ void VR::PhysicalValveStep()
     float barUp = 0.f;
     int barIndex = 0;
     float barPress = 0.f;
-    float barNear[2] = { 0.f, 0.f };   // a hand reaching for a bar: the charger's flat hand, by the distance as at a button
+    bool barNear[2] = { false, false };   // a hand reaching for a bar: the charger's flat hand
     for (int h = 0; h < kPushPoints; ++h)
         for (const ValveInfo& v : infos)
         {
@@ -6661,9 +6643,8 @@ void VR::PhysicalValveStep()
             const float a = d.Dot(v.hR * -1.f), out = d.Dot(v.hF) * dm.barSide, up = d.Dot(v.hU);
             if (a < dm.barA0 - 2.f || a > dm.barA1 + 2.f || up < dm.barZ0 - 8.f || up > dm.barZ1 + 8.f || out < 0.f)
                 continue;
-            if (h < 2 && fabsf(v.doorRel) < 30.f)
-                barNear[h] = std::max(barNear[h], bmvr::g_GripApproach ? HandleApproach::Share(out - dm.barOut, HandleApproach::kButton)
-                    : out < dm.barOut + 10.f ? 1.f : 0.f);
+            if (h < 2 && out < dm.barOut + 10.f && fabsf(v.doorRel) < 30.f)
+                barNear[h] = true;
             // On the bar itself (+ half a palm): lower, hands at rest pressed it on the way through.
             if (up < dm.barZ0 - 3.f || up > dm.barZ1 + 3.f)
                 continue;
@@ -6732,7 +6713,7 @@ void VR::PhysicalValveStep()
         for (int h = 0; h < 2; ++h)
         {
             float amt = m_DoorBarPalm[h].load(std::memory_order_relaxed);
-            amt = barNear[h] > amt ? std::min(barNear[h], amt + bdt * 10.f) : std::max(barNear[h], amt - bdt * 5.f);
+            amt = barNear[h] ? std::min(1.f, amt + bdt * 10.f) : std::max(0.f, amt - bdt * 5.f);
             m_DoorBarPalm[h].store(amt, std::memory_order_relaxed);
         }
     }
@@ -10088,20 +10069,10 @@ void VR::PhysicalButtonStep()
         if (point)
             m_ButtonFlat[h].store(b->big, std::memory_order_relaxed);   // kept while the pose blends out
         const float palmR = bmvr::g_ButtonPalmRadiusCm * ucm;
-        // Into the pose by the distance (vr_handle_approach.h), in ~0.1 s at the quickest, out in ~0.2 s. Row off: all of it
-        // from where the hand points on.
+        // Into the pose in ~0.1 s, out in ~0.2 s, from where the hand points on. Not faded in over the distance: from further
+        // out the change was too slow to notice at the button (headset, user 2026-12-28).
         float amt = m_ButtonPoint[h].load(std::memory_order_relaxed);
-        float want = point ? 1.f : 0.f;
-        if (bmvr::g_GripApproach && b)
-        {
-            const float d = nearD[h] < -500.f ? nearD[h] + 1000.f : nearD[h];   // the one pointed at is preferred by 1000
-            want = HandleApproach::Share(d, HandleApproach::kButton);
-            if (!point && amt < 0.05f)
-                m_ButtonFlat[h].store(b->big, std::memory_order_relaxed);
-            else if (m_ButtonFlat[h].load(std::memory_order_relaxed) != b->big)
-                want = 0.f;   // another kind of button is nearer now: out of that pose first
-        }
-        amt = want > amt ? std::min(want, amt + dt * 10.f) : std::max(want, amt - dt * 5.f);
+        amt = point ? std::min(1.f, amt + dt * 10.f) : std::max(0.f, amt - dt * 5.f);
         m_ButtonPoint[h].store(amt, std::memory_order_relaxed);
         if (point && b->hold)
         {

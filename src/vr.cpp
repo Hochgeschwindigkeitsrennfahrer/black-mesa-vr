@@ -20833,21 +20833,24 @@ void VR::ApplyTwoHandWeaponAim()
     {
         const float gripCm = enterR / cmS, underCm = underR / cmS;
         const GripApproach::PistolSpots& spots = GripApproach::kPistolSpots;
-        // By itself the hand goes on from beside or behind the grip only: pushing a magazine in leaves it at the spot under it,
-        // and it was on the grip at once after every reload (user 2026-12-28). Nor before it has moved off from where it had
-        // the magazine. A squeeze takes both spots as before, and a hand that is on stays on at both.
-        static bool s_fromMag = false;
+        // By itself the hand goes on from beside, behind or under the grip. Not after a magazine: pushing one in leaves it at
+        // the spot under it, and it was on the grip at once after every reload (user 2026-12-28). So first it moves off from
+        // where it had the magazine, and for the spot under the grip it leaves that altogether. (That spot was out for good
+        // before: whoever holds a pistol from below never got it, headset 2026-12-28.) A squeeze takes both spots as before.
+        static bool s_fromMag = false, s_underFromMag = false;
         static float s_magAt[3]{};
         if (MagReload::g_State.load(std::memory_order_relaxed) == MagReload::kInHand || MagReload::PalmOnMag())
         {
-            s_fromMag = true;
+            s_fromMag = s_underFromMag = true;
             std::memcpy(s_magAt, supHand, sizeof(s_magAt));
         }
         else if (s_fromMag)
             s_fromMag = Vector(supHand[0] - s_magAt[0], supHand[1] - s_magAt[1], supHand[2] - s_magAt[2]).Length()
                 < GripApproach::kPistolFromMag * cmS;
+        if (distUnder / cmS > spots.under + GripApproach::kPistolStart)
+            s_underFromMag = false;
         supportOut.pistol = supScore * gripCm - spots.grip;
-        if (m_TwoHandActive)
+        if (m_TwoHandActive || (!s_fromMag && !s_underFromMag))
             supportOut.pistol = (std::min)(supportOut.pistol, distUnder / cmS - spots.under);
         else if (s_fromMag)
             supportOut.pistol = GripApproach::kPistolStart + GripApproach::kPistolKeep + 1.f;

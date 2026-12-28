@@ -153,8 +153,8 @@ namespace
         tr.fraction = 1.f;
         game->m_EngineTraceServer->TraceRay(ray, MASK_SHOT_HULL, &filter, &tr);
         if (tr.startsolid || tr.fraction < 1.f)
-            Game::logMsg("Pickup target %d: the server has something between at %.0f%% of the way (start solid %d, model door %d)", item,
-                tr.fraction * 100.f, tr.startsolid ? 1 : 0, tr.m_pEnt && IsModelDoor(game, tr.m_pEnt) ? 1 : 0);
+            Game::logMsg("Pickup target %d: the server has something between at %.0f%% of the way (start solid %d, model door %d), hand at (%.0f,%.0f,%.0f)", item,
+                tr.fraction * 100.f, tr.startsolid ? 1 : 0, tr.m_pEnt && IsModelDoor(game, tr.m_pEnt) ? 1 : 0, from.x, from.y, from.z);
     }
 
     void TraceSight(Game* game, const Vector& from, const Vector& to, CGameTrace& tr)
@@ -199,6 +199,44 @@ namespace
         return hand;
     }
 
+    // A model door between the two points, or its frame: a locker's is one static prop, which hides nothing, and the line to
+    // Gordon's battery went past the door's edge through it (headset, 2026-12-28). So the leaf counts a little wider.
+    bool BehindModelDoor(Game* game, const Vector& from, const Vector& to)
+    {
+        constexpr float kFrame = 8.f;   // the frame beside the leaf, units
+        if (!game->m_EngineTraceServer)
+            return false;
+        ModelDoorFilter doors(game);
+        Ray_t ray;
+        ray.Init(from, to, Vector(-kFrame, -kFrame, -kFrame), Vector(kFrame, kFrame, kFrame));
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        game->m_EngineTraceServer->TraceRay(ray, MASK_SHOT_HULL, &doors, &tr);
+        void* door = tr.startsolid || tr.fraction < 1.f ? static_cast<void*>(tr.m_pEnt) : nullptr;
+        const void* map = door ? DataMapOf(door) : nullptr;
+        int mins = -1, maxs = -1;
+        if (map)
+            ServerDataMap::FindCollisionBounds(map, mins, maxs);
+        Vector origin{}, lo{}, hi{};
+        QAngle ang{};
+        if (!map || !ReadAt(door, FindField(map, "m_vecAbsOrigin", kFieldPositionVector), origin)
+            || !ReadAt(door, FindField(map, "m_angAbsRotation", kFieldVector), ang)
+            || !ReadAt(door, mins, lo)
+            || !ReadAt(door, maxs, hi))
+            return false;
+        const FingerFit::M34 in = PropWeight::Inverse(HeavyProps::Pose(origin, ang));
+        const FingerFit::V3 a = in.Point({ from.x, from.y, from.z }), b = in.Point({ to.x, to.y, to.z });
+        // Through the leaf, its thin way (level): from one side to the other, within the leaf and its frame.
+        const bool thinX = hi.x - lo.x < hi.y - lo.y;
+        const float mid = thinX ? 0.5f * (lo.x + hi.x) : 0.5f * (lo.y + hi.y);
+        const float da = (thinX ? a.x : a.y) - mid, db = (thinX ? b.x : b.y) - mid;
+        if (da * db >= 0.f)
+            return false;
+        const float t = da / (da - db);
+        const float side = thinX ? a.y + (b.y - a.y) * t : a.x + (b.x - a.x) * t, up = a.z + (b.z - a.z) * t;
+        return side > (thinX ? lo.y : lo.x) - kFrame && side < (thinX ? hi.y : hi.x) + kFrame && up > lo.z - kFrame && up < hi.z + kFrame;
+    }
+
     // Whether the way from the hand to `to` is free up to the thing's own box (`box`), else to its ball of radius r. Not
     // the ball for a thing with a box: half a chair's diagonal reaches through the wall it stands at, and it lit on the
     // other side (user 2026-12-26, bm_c2a5a).
@@ -206,6 +244,8 @@ namespace
     {
         CGameTrace tr{};
         TraceSight(game, from, to, tr);
+        if (BehindModelDoor(game, from, to))
+            return false;
         if (tr.startsolid || tr.fraction >= 1.f)
             return true;
         const Vector hit = from + (to - from) * tr.fraction;

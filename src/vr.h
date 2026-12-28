@@ -4138,7 +4138,7 @@ private:
     DWORD m_CrowbarHitHapticMs = 0;         // last crowbar hit buzz (the wall knock skips it)
     // One pulse to the helper with the safety limits (vr_haptics.h); a weaker pulse in the
     // same frame as a stronger one on that hand is dropped (one request slot per hand).
-    void SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float ms, const char* what);
+    void SendHaptic(vr::ETrackedControllerRole hand, float amp, float hz, float ms, const char* what, bool background = false);   // background: only while nothing else is felt, and it gives way at once
     void* m_LastFireWeapon = nullptr;
     bool m_StereoEyeBlitOk = false;
     int m_StereoEyeBlitRank = 0;

@@ -149,4 +149,22 @@ namespace ServerDataMap
         return found;
     }
 
+    // m_Collision's m_vecMins / m_vecMaxs as offsets in the entity; left alone when the datamap has none.
+    inline void FindCollisionBounds(const void* map, int& mins, int& maxs)
+    {
+        const void* coll = nullptr;
+        const int base = FindEmbedded(map, "m_Collision", coll);
+        const char* cls = coll ? DataMapClass(coll) : nullptr;
+        bool isColl = false;
+        BMVR_TRY { isColl = cls && std::strcmp(cls, "CCollisionProperty") == 0; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { isColl = false; }
+        const int mn = isColl ? FindField(coll, "m_vecMins", kFieldVector) : -1;
+        const int mx = isColl ? FindField(coll, "m_vecMaxs", kFieldVector) : -1;
+        if (base > 0 && mn >= 0 && mx >= 0)
+        {
+            mins = base + mn;
+            maxs = base + mx;
+        }
+    }
+
 }

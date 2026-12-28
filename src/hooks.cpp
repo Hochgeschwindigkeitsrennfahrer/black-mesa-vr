@@ -11022,10 +11022,19 @@ namespace
                     angle -= 360.f;
                 const float at = (fistCentre - boltPos).Dot(f) / (vmScale > 0.01f ? vmScale : 1.f);
                 // The same for the way its fingers point (L_Wrist x): along the gun = the wrist toward the player.
-                const float along = (hf * 0.985f + hr * -0.0971f + hu * -0.1424f).Dot(f);
-                // Near a limit it keeps the grip it has (the hand is never quite still).
-                const float keep = was ? (kindWas == 2 ? -0.06f : 0.06f) : 0.f;
-                const bool behind = along > GlockSlideGrip::kBehindAlong + keep;
+                const Vector fingers = hf * 0.985f + hr * -0.0971f + hu * -0.1424f;
+                const float along = fingers.Dot(f);
+                // The wrist in the slide bone's axes (x muzzle, y up, z right).
+                MagPalm::Xf wrist{};
+                const Vector over(back.y * fingers.z - back.z * fingers.y, back.z * fingers.x - back.x * fingers.z,
+                    back.x * fingers.y - back.y * fingers.x);
+                const Vector gunAxes[3] = { f, u, r }, wristAxes[3] = { fingers, over, back };
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        wrist.r[i][j] = wristAxes[j].Dot(gunAxes[i]);
+                ClipHandPose::Pose side;
+                const bool sideOk = GlockSlideGrip::At(angle, side);
+                const bool behind = sideOk && GlockSlideGrip::Behind(wrist, side, was, kindWas == 2);
                 if (behind)
                 {
                     t_SlideGrip.pose = GlockSlideGrip::kBehind;
@@ -11035,7 +11044,9 @@ namespace
                 }
                 else
                 {
-                    t_SlideGrip.on = GlockSlideGrip::At(angle, t_SlideGrip.pose);
+                    t_SlideGrip.on = sideOk;
+                    if (sideOk)
+                        t_SlideGrip.pose = side;
                     t_SlideGrip.kind = 1;
                     if (t_SlideGrip.on)
                         grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kCentre,
