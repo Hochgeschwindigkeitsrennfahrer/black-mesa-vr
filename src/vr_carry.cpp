@@ -396,8 +396,9 @@ namespace
         static constexpr int kMaxChildren = 8;
         Child children[kMaxChildren];
         int childCount = 0;
-        // Every solid child (changed or already passable), client = server
-        // index: the hand / arm traces skip them like the prop itself.
+        // Every solid child (changed or already passable) and every drawn
+        // model, client = server index: the hand / arm traces skip them like
+        // the prop itself, the hand is fitted to them.
         int parts[kMaxChildren] = {};
         int partCount = 0;
         // After the release.
@@ -819,7 +820,11 @@ namespace
             const bool readG = ReadAt(c, gOff, group);
             const bool change = readG && solid != 0 && group != kCollisionGroupInteractiveDebris
                 && hold.childCount < Carry::kMaxChildren;
-            if (solid != 0 && hold.partCount < Carry::kMaxChildren)
+            // A model that nothing collides with is still what the hand holds: Blue Shift's plug in its unseen box (user
+            // 2026-12-28, the glove closed on the box, in the air beside the plug).
+            C_BaseEntity* drawn = game->GetClientEntity(idx);
+            const char* mdl = solid == 0 && drawn && !game->EntityNoDraw(drawn) ? game->GetEntityModelName(drawn) : nullptr;
+            if ((solid != 0 || (mdl && std::strstr(mdl, ".mdl"))) && hold.partCount < Carry::kMaxChildren)
                 hold.parts[hold.partCount++] = idx;
             if (change && SetCollisionGroup(c, kCollisionGroupInteractiveDebris))
                 hold.children[hold.childCount++] = Carry::Child{c, idx, group};

@@ -47,6 +47,7 @@ namespace PropGrip
             std::string model;
             M34 world;                 // entity to world, with the model's scale
             std::vector<M34> bones;    // bone to world; empty = unknown
+            bool cable = false;        // a ragdoll whose end is fixed in the prop's box: only what is round that box
         };
         struct Job
         {
@@ -58,6 +59,7 @@ namespace PropGrip
             std::vector<Part> parts;
             V3 lo, hi;
             bool boxOnly = false;   // only the triangles in lo..hi
+            bool brush = false;     // the map's own piece (model "*N"): its box when no model is found on it
             Hold known;             // ok: held so, nothing to fit
             Hold start;             // ok: the fit starts from this one's place, not from the grab
             V3 up, at;              // Grab's, in the entity's space
@@ -257,10 +259,12 @@ namespace PropGrip
             return true;
         }
 
+        constexpr float kCableRound = 6.f;   // u round the prop's box
+
         std::shared_ptr<const Mesh> MeshOf(const Job& j, bool mirrored)
         {
             const M34 toEntity = FingerFit::Hand::Inverse(j.entity);
-            const std::string key = j.parts.size() == 1 ? j.parts[0].model + (mirrored ? "|m" : "") + (j.boxOnly ? "|b" : "") : std::string();
+            const std::string key = j.parts.size() == 1 && !j.parts[0].cable ? j.parts[0].model + (mirrored ? "|m" : "") + (j.boxOnly ? "|b" : "") : std::string();
             std::vector<V3> verts;
             std::vector<int> tris;
             std::vector<M34> pose;
@@ -302,6 +306,13 @@ namespace PropGrip
                         q.y = -q.y;
                     verts.push_back(q);
                 }
+                // A cable's end: the plug and the first bit of the cable, which the fingers must not go through.
+                auto onEnd = [&](size_t i) {
+                    const V3& q = verts[static_cast<size_t>(first) + a.indices[i]];
+                    const float y = mirrored ? -q.y : q.y;
+                    return q.x > j.lo.x - kCableRound && q.x < j.hi.x + kCableRound && y > j.lo.y - kCableRound && y < j.hi.y + kCableRound
+                        && q.z > j.lo.z - kCableRound && q.z < j.hi.z + kCableRound;
+                };
                 auto out = [&](size_t i) {
                     const float* q = a.vertices[a.indices[i]].position;
                     const float lows[3] = { j.lo.x, j.lo.y, j.lo.z }, highs[3] = { j.hi.x, j.hi.y, j.hi.z };
@@ -311,13 +322,14 @@ namespace PropGrip
                     return false;
                 };
                 for (size_t i = 0; i + 2 < a.indices.size(); i += 3)
-                    if (!j.boxOnly || !(out(i) || out(i + 1) || out(i + 2)))
+                    if (p.cable ? onEnd(i) || onEnd(i + 1) || onEnd(i + 2) : !j.boxOnly || !(out(i) || out(i + 1) || out(i + 2)))
                         for (size_t k = i; k < i + 3; ++k)
                             tris.push_back(first + static_cast<int>(a.indices[k]));
             }
-            if (j.parts.empty())
+            if (j.parts.empty() || (j.brush && tris.empty()))
             {
                 // Brush work: its box.
+                verts.clear();
                 const float y0 = mirrored ? -j.hi.y : j.lo.y, y1 = mirrored ? -j.lo.y : j.hi.y;
                 for (int i = 0; i < 8; ++i)
                     verts.push_back({ i & 1 ? j.hi.x : j.lo.x, i & 2 ? y1 : y0, i & 4 ? j.hi.z : j.lo.z });
@@ -491,6 +503,60 @@ namespace PropGrip
                 Work(*job);
                 SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);   // up to the next first guess
             }
+        }
+
+        // The cable of a plug that is no child of its box: a ragdoll with an end fixed in it by a constraint (Blue Shift's power
+        // cables and lift telephones, Xen's plugs). Its bone deepest in the box says which one. 0 = none. Game thread, once per grab.
+        int CableIn(Game* game, const Job& j, void (*invalidate)(void* clientEnt))
+        {
+            constexpr float kFar = 512.f;    // its entity's place is somewhere along the cable
+            constexpr float kOutside = 4.f;  // the bone at most this far out of the box
+            const M34 toProp = FingerFit::Hand::Inverse(j.entity);
+            const V3 mid = (j.lo + j.hi) * 0.5f;
+            int best = 0, bone = -1;
+            float bestD = 1e9f, nearest = 1e9f;
+            const int top = std::min(game->m_ClientEntityList->GetHighestEntityIndex(), kMaxEdicts - 1);
+            for (int i = 1; i <= top; ++i)
+            {
+                void* server = game->ServerEntityByIndex(i);
+                const void* map = server ? ServerDataMap::DataMapOf(server) : nullptr;
+                if (!map || !ServerDataMap::DataMapChainHas(map, "CRagdollProp"))
+                    continue;
+                C_BaseEntity* ent = game->GetClientEntity(i);
+                Vector o{};
+                if (!ent || !ServerDataMap::ReadAt(ent, Offsets::kCBaseEntity_AbsOrigin, o)
+                    || FingerFit::Len(V3{ o.x, o.y, o.z } - j.entity.Origin()) > kFar)
+                    continue;
+                static float s_bones[Offsets::kMaxStudioBones][12];
+                invalidate(ent);
+                std::memset(s_bones, 0, sizeof(s_bones));
+                if (!game->ClientSetupBones(ent, s_bones))
+                    continue;
+                for (int b = 0; b < BmHands::kPickupMaxBones; ++b)
+                {
+                    if (s_bones[b][0] == 0.f && s_bones[b][1] == 0.f && s_bones[b][2] == 0.f)
+                        continue;   // it has fewer bones
+                    const V3 p = toProp.Point({ s_bones[b][3], s_bones[b][7], s_bones[b][11] });
+                    const V3 q{ std::clamp(p.x, j.lo.x, j.hi.x), std::clamp(p.y, j.lo.y, j.hi.y), std::clamp(p.z, j.lo.z, j.hi.z) };
+                    const float off = FingerFit::Len(p - q), d = FingerFit::Len(p - mid);
+                    nearest = std::min(nearest, off);
+                    if (off <= kOutside && d < bestD)
+                    {
+                        bestD = d;
+                        best = i;
+                        bone = b;
+                    }
+                }
+            }
+            static int s_logs;
+            if (s_logs++ < 40)
+            {
+                if (best)
+                    Game::logMsg("Prop grip: the box is the end of ragdoll %d, bone %d %.1f u from its middle", best, bone, bestD);
+                else
+                    Game::logMsg("Prop grip: an unseen box with nothing on it (nearest ragdoll bone %.1f u)", nearest);
+            }
+            return best;
         }
 
         // A number that changes when the glove or its place does.
@@ -781,6 +847,15 @@ namespace PropGrip
             if (job->parts.empty())
                 for (int i = 0; i < partCount; ++i)
                     studio(parts[i]);
+            const char* own = game->GetEntityModelName(game->GetClientEntity(index));
+            job->brush = own && own[0] == '*';
+            if (job->brush && job->parts.empty())
+                if (const int cable = CableIn(game, *job, invalidate))
+                {
+                    studio(cable);
+                    if (!job->parts.empty())
+                        job->parts[0].cable = true;
+                }
             const bool ours = game->m_VR && game->m_VR->IsPulledMagazine(index) && job->parts.size() == 1 && !job->parts[0].bones.empty();
             const bool single = job->parts.size() == 1 && !job->parts[0].bones.empty();
             const HeldAmmo* const kind = single && job->glove->mag.ok ? HeldAmmoOf(job->parts[0].model) : nullptr;
