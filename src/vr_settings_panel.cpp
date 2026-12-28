@@ -582,7 +582,7 @@ namespace
             // Experiment (user 2026-12-26), developer row: the item stays in the hand until put away (vr_pickup.cpp).
             { "Put items away by hand", RowKind::Toggle, "PickupStash", &bmvr::g_PickupStash, nullptr, 0, 0, 0, nullptr },
             // A/B (user 2026-12-26): the magazine straight off the gun on the floor, or the gun picked up first.
-            { "Pull magazines off the floor", RowKind::Toggle, "StashFloorMag", &bmvr::g_StashFloorMag, nullptr, 0, 0, 0, nullptr },
+            { "Take ammo out of dropped guns", RowKind::Toggle, "StashFloorMag", &bmvr::g_StashFloorMag, nullptr, 0, 0, 0, nullptr },
             // Off: pointing + Use takes an item just the same, it only does not light up (user 2026-12-24).
             { "Items glow when pointed at", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
             // Props you can carry glow too when pointed at (off; user 2026-12-13).
