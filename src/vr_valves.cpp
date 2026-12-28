@@ -2141,10 +2141,14 @@ namespace
     // StartForward turns it, and the button gets the Use.
     constexpr float kMotorWheelDeg = 270.f;      // that hand turn (the map spins it 450 deg)
     constexpr float kMotorWheelButtonHu = 12.f;  // button box centre this close to the wheel's disc (there: 3.5)
+    // A dial Use does not reach (bm_c4a1a1 a2b_button, bm_c4a1b airlock_switch_button): an invisible func_button
+    // over it takes the Use and presses the dial. Turned by hand as the other dials, that button gets the Use.
+    constexpr float kCoveredDialButtonHu = 6.f;  // button box centre this close to the dial's disc
     struct RotWheel
     {
         int index = 0;
-        int button = 0;       // wheel on a motor: the func_button that gets the Use (index = the motor)
+        int button = 0;       // wheel on a motor, covered dial: the func_button that gets the Use (index = what turns)
+        bool covered = false; // a dial under that button (kCoveredDialButtonHu), not a wheel on a motor
         bool held = false;
         bool stuck = false;   // locked, used or moving: does not turn
         bool done = false;    // Use sent by this hand
@@ -2420,7 +2424,8 @@ namespace
         return r;
     }
 
-    RotWheelRead ReadRotWheel(Game* game, int index, const Vector& playerPos)
+    // covered: a dial without a Use of its own (kCoveredDialButtonHu); button = the one over it, 0: not found yet (the scan).
+    RotWheelRead ReadRotWheel(Game* game, int index, const Vector& playerPos, bool covered = false, int button = 0)
     {
         RotWheelRead r;
         void* ent = game->ServerEntityByIndex(index);
@@ -2428,7 +2433,8 @@ namespace
         float abs[3]{};
         int toggle = -1;
         if (!ClassIs(map, "CBaseButton")
-            || !ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &r.w.spawnflags, 4) || !(r.w.spawnflags & kSfUseActivates)
+            || !ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &r.w.spawnflags, 4)
+            || ((r.w.spawnflags & kSfUseActivates) != 0) == covered || (covered && !CarriesKnob(game, ent, map))
             || !ReadBytes(ent, FieldOf(map, "m_vecAngle1", kFieldVector), r.a1, 12)
             || !ReadBytes(ent, FieldOf(map, "m_vecAngle2", kFieldVector), r.a2, 12)
             || !ReadBytes(ent, FieldOf(map, "m_angRotation", kFieldVector), r.w.ang, 12)
@@ -2448,6 +2454,15 @@ namespace
             return r;   // a plain button does not turn
         r.w.deg = r.w.ang[r.w.axis];
         r.atStart = toggle == kTsAtBottom;
+        if (button)
+        {
+            void* btn = game->ServerEntityByIndex(button);
+            const void* bm = btn ? DataMapOf(btn) : nullptr;
+            if (!ClassIs(bm, "CBaseButton") || !ReadBytes(btn, FieldOf(bm, "m_toggle_state", kFieldInteger), &toggle, 4)
+                || !ReadBytes(btn, FieldOf(bm, "m_bLocked", kFieldBoolean), &r.w.locked, 1))
+                return r;
+            r.atStart = r.atStart && toggle == kTsAtBottom;
+        }
         if (leverChild)
         {
             bool parented = false;
@@ -2476,7 +2491,9 @@ namespace
 
     RotWheelRead ReadRotWheel(Game* game, const RotWheel& rw, const Vector& playerPos)
     {
-        return rw.button ? ReadMotorWheel(game, rw.index, rw.button, playerPos) : ReadRotWheel(game, rw.index, playerPos);
+        if (rw.button && !rw.covered)
+            return ReadMotorWheel(game, rw.index, rw.button, playerPos);
+        return ReadRotWheel(game, rw.index, playerPos, rw.covered, rw.button);
     }
 
     float RotWheelFrac(const RotWheelRead& r)
@@ -3424,6 +3441,7 @@ void VR::PhysicalValveServerTick(void* player)
         std::vector<LockedDoor> lockedDoors;   // brush doors with a locked sound (FakeDoor::lock)
         std::vector<RotWheel> rotWheels;
         std::vector<Found> motorWheels;   // func_rotating carrying a wheel; at = the disc's centre
+        std::vector<Found> coveredDials;  // dials worked by the button over them (kCoveredDialButtonHu); at = the disc's centre
         std::vector<Door> propDoors;
         struct Portal { int index; std::string target, name; };
         std::vector<Portal> portals;
@@ -3513,6 +3531,12 @@ void VR::PhysicalValveServerTick(void* player)
                 rotWheels.push_back(rw);
                 continue;
             }
+            if (isButton && bmvr::ValvesByHand() && SetLocalAnglesFn())
+                if (const RotWheelRead rr = ReadRotWheel(m_Game, i, Vector{}, true); rr.ok)
+                {
+                    coveredDials.push_back(Found{ i, rr.w.origin + rr.axis * rr.w.planeOff });
+                    continue;
+                }
             Vector at{};
             int mnOff = -1, mxOff = -1;
             float mn[3]{}, mx[3]{};
@@ -3544,11 +3568,12 @@ void VR::PhysicalValveServerTick(void* player)
                 }
             }
         }
-        for (const Found& mw : motorWheels)
-        {
+        // Wheels and dials whose Use goes to a button in front of them: the nearest one.
+        const auto addButtonWheel = [&](const Found& mw, bool covered) {
             RotWheel rw;
             rw.index = mw.index;
-            float best = kMotorWheelButtonHu;
+            rw.covered = covered;
+            float best = covered ? kCoveredDialButtonHu : kMotorWheelButtonHu;
             for (const Found& b : buttons)
                 if (const float d = (b.at - mw.at).Length(); d < best)
                 {
@@ -3556,12 +3581,16 @@ void VR::PhysicalValveServerTick(void* player)
                     rw.button = b.index;
                 }
             if (!rw.button)
-                continue;   // a wheel the map only spins for show
+                return;   // a wheel the map only spins for show
             for (const RotWheel& old : s_rotWheels)
                 if (old.index == rw.index && old.button == rw.button)
                     rw = old;
             rotWheels.push_back(rw);
-        }
+        };
+        for (const Found& mw : motorWheels)
+            addButtonWheel(mw, false);
+        for (const Found& cd : coveredDials)
+            addButtonWheel(cd, true);
         s_rotWheels.swap(rotWheels);
         // Each door's area portals (by the door's name), opened / shut as the
         // hand moves it. A double door's leaves share theirs: a portal may
