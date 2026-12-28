@@ -24,6 +24,7 @@
 #include "openvr.h"
 
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include <array>
 #include <cmath>
@@ -851,14 +852,109 @@ struct BmVrGloves::Impl
     float pickupAxis[2][3]{};
     float pickupAxis2[2][3]{};
 
-    bool LoadPickup(int s, const char* model)
+    // Leaves only the plug: on the bone with the most of the mesh in the glow's box, the largest piece and what lies within
+    // that (its pins). The bone has the first stretch of the cable too, a piece of its own.
+    static bool OnlyEnd(VrHandMeshAsset& mesh, const VR::PickupGlow& g, std::string& path)
     {
-        if (pickupPath[s] == model)
+        const size_t joints = mesh.jointNames.size();
+        if (g.bones <= 0 || joints > static_cast<size_t>(VR::PickupGlow::kBones) || mesh.inverseBindMatrices.size() != joints)
+            return false;
+        auto rows = [](const float* m, const float p[3], float out[3]) {
+            for (int r = 0; r < 3; ++r)
+                out[r] = m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3];
+        };
+        std::vector<int> in(joints, 0);
+        for (const VrHandVertex& v : mesh.vertices)
+        {
+            const size_t j = v.joints[0];
+            if (j >= joints)
+                continue;
+            const VrHandMatrix4& b = mesh.inverseBindMatrices[j];
+            float own[3], world[3], box[3];
+            for (int r = 0; r < 3; ++r)
+                own[r] = b.m[r] * v.position[0] + b.m[4 + r] * v.position[1] + b.m[8 + r] * v.position[2] + b.m[12 + r];
+            rows(g.bone[j], own, world);
+            rows(g.toBox, world, box);
+            bool inside = true;
+            for (int k = 0; k < 3; ++k)
+                inside = inside && box[k] >= g.boxLo[k] && box[k] <= g.boxHi[k];
+            in[j] += inside;
+        }
+        const auto most = std::max_element(in.begin(), in.end());
+        if (most == in.end() || *most == 0)
+            return false;
+        const size_t bone = static_cast<size_t>(most - in.begin());
+        std::vector<std::uint16_t> kept;
+        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
+            if (mesh.vertices[mesh.indices[i]].joints[0] == bone && mesh.vertices[mesh.indices[i + 1]].joints[0] == bone
+                && mesh.vertices[mesh.indices[i + 2]].joints[0] == bone)
+                kept.insert(kept.end(), { mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2] });
+        if (kept.empty())
+            return false;
+        // Pieces: triangles that share a corner's place.
+        std::map<std::array<int, 3>, int> places;
+        std::vector<int> piece;
+        auto root = [&](int i) {
+            while (piece[i] != i)
+                i = piece[i] = piece[piece[i]];
+            return i;
+        };
+        std::vector<int> corner(kept.size());
+        for (size_t i = 0; i < kept.size(); ++i)
+        {
+            const float* p = mesh.vertices[kept[i]].position;
+            const std::array<int, 3> at{ static_cast<int>(std::lround(p[0] * 100.f)), static_cast<int>(std::lround(p[1] * 100.f)),
+                static_cast<int>(std::lround(p[2] * 100.f)) };
+            const auto place = places.emplace(at, static_cast<int>(piece.size()));
+            if (place.second)
+                piece.push_back(place.first->second);
+            corner[i] = place.first->second;
+            if (i % 3)
+                piece[root(corner[i])] = root(corner[i - 1]);
+        }
+        struct Extent { int count = 0; float lo[3]{ 1e9f, 1e9f, 1e9f }, hi[3]{ -1e9f, -1e9f, -1e9f }; };
+        std::map<int, Extent> extents;
+        for (size_t i = 0; i < kept.size(); ++i)
+        {
+            Extent& e = extents[root(corner[i])];
+            ++e.count;
+            for (int k = 0; k < 3; ++k)
+            {
+                e.lo[k] = std::min(e.lo[k], mesh.vertices[kept[i]].position[k]);
+                e.hi[k] = std::max(e.hi[k], mesh.vertices[kept[i]].position[k]);
+            }
+        }
+        const Extent& plug = std::max_element(extents.begin(), extents.end(), [](const auto& a, const auto& b) { return a.second.count < b.second.count; })->second;
+        std::vector<std::uint16_t> whole;
+        whole.swap(kept);
+        for (size_t i = 0; i < whole.size(); ++i)
+        {
+            const Extent& e = extents[root(corner[i])];
+            bool within = true;
+            for (int k = 0; k < 3; ++k)
+                within = within && (e.lo[k] + e.hi[k]) * 0.5f > plug.lo[k] && (e.lo[k] + e.hi[k]) * 0.5f < plug.hi[k];
+            if (within)
+                kept.push_back(whole[i]);
+        }
+        Game::logMsg("Pickup highlight %s: only its end, %s, %zu of %zu triangles", path.c_str(), mesh.jointNames[bone].c_str(), kept.size() / 3,
+            mesh.indices.size() / 3);
+        mesh.indices.swap(kept);
+        mesh.sourcePath += "#" + std::to_string(bone);   // the renderer's key
+        return true;
+    }
+
+    bool LoadPickup(int s, const VR::PickupGlow& g)
+    {
+        const char* model = g.model;
+        std::string path = model;
+        if (g.end)
+            path += "#" + std::to_string(g.index);
+        if (pickupPath[s] == path)
             return pickupOk[s];
-        pickupPath[s] = model;
+        pickupPath[s] = path;
         float lo[3]{}, hi[3]{};
         std::string error;
-        pickupOk[s] = BmHands::PickupMesh(model, pickup[s], lo, hi, error);
+        pickupOk[s] = BmHands::PickupMesh(model, pickup[s], lo, hi, error) && (!g.end || OnlyEnd(pickup[s], g, path));
         if (pickupOk[s])
         {
             int order[3] = { 0, 1, 2 };
@@ -2704,7 +2800,7 @@ bool BmVrGloves::DrawForEye(
                 if (s_mag[s].index)
                     m_Impl->LoadReloadGhosts();
                 const bool asMag = g.index > 0 && s_mag[s].index == g.index && m_Impl->ghostLoaded[magPart];
-                if (fade <= 0.f || !g.model[0] || (!asMag && !m_Impl->LoadPickup(s, g.model)))
+                if (fade <= 0.f || !g.model[0] || (!asMag && !m_Impl->LoadPickup(s, g)))
                     continue;
                 // Per bone: bone to world (as the game draws the item) x its
                 // poseToBone; without bones (or a one-joint mesh) the entity's

@@ -34,6 +34,8 @@ namespace PropGrip
     void Collect(Game* game, bool left, int index, const int* parts, int partCount, void (*invalidate)(void* clientEnt),
         bool (*poseOfBones)(const void* boneToWorld, M34& out) = nullptr);   // for one whose entity is not where its model is; held only by what is in its box
     bool Collecting(bool left);
+    // The ragdoll whose end is fixed in an unseen box (a loose cable's plug), 0 = none. prop: the box to world. Goes through all entities.
+    int CableIn(Game* game, const M34& prop, const V3& lo, const V3& hi, void (*invalidate)(void* clientEnt));
     // The surface of the prop asked for last for that hand (vr_prop_touch.h), once the worker has it.
     std::shared_ptr<const PropTouch::Solid> SolidOf(bool left);
 }

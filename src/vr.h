@@ -2614,6 +2614,11 @@ public:
         static constexpr int kBones = 64;   // BmHands::kPickupMaxBones
         int bones = 0;
         float bone[kBones][12]{};
+        // The end of a cable in an unseen box (PropGrip::CableIn): only the bone with that end is lit, not the whole cable
+        // (user 2026-12-28).
+        bool end = false;
+        float toBox[12]{};          // world to box, 3x4 rows
+        float boxLo[3]{}, boxHi[3]{};
         float nearness = 0.f;
         bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
         bool refused = false;       // an item the player has no room or need for now: red (user 2026-12-26: dark looked like a bug)

@@ -19,6 +19,7 @@
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include "vr_heavy_props.h"
+#include "vr_prop_grip_game.h"
 #include "vr_phys.h"
 #include <algorithm>
 #include <cmath>
@@ -183,6 +184,30 @@ namespace
                 break;
         }
         return client;
+    }
+
+    // The cable an unseen box is the end of (0 = none), looked up again only now and then: it goes through all entities.
+    int CableOf(Game* game, int index, void* server, const PropGrip::M34& prop, const PropGrip::V3& lo, const PropGrip::V3& hi)
+    {
+        static struct { int index = 0, cable = 0; void *server = nullptr, *cableServer = nullptr; DWORD ms = 0; } s_known[4];   // game thread
+        static int s_next = 0;
+        const DWORD now = GetTickCount();
+        for (auto& k : s_known)
+            if (k.index == index && k.server == server && now - k.ms < (k.cable ? 5000u : 1000u)
+                && (!k.cable || game->ServerEntityByIndex(k.cable) == k.cableServer))
+                return k.cable;
+        auto* k = &s_known[s_next];
+        for (auto& known : s_known)
+            if (known.index == index)
+                k = &known;
+        if (k == &s_known[s_next])
+            s_next = (s_next + 1) % 4;
+        k->index = index;
+        k->server = server;
+        k->cable = PropGrip::CableIn(game, prop, lo, hi, nullptr);
+        k->cableServer = k->cable ? game->ServerEntityByIndex(k->cable) : nullptr;
+        k->ms = now;
+        return k->cable;
     }
 
     double NowMs()
@@ -975,6 +1000,22 @@ void VR::UpdatePickupTargets(const Vector& body)
         PickupGlow& g = glow[s];
         const void* seenAs = SeenAs(m_Game, c->server, c->client);
         const char* mdl = m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(const_cast<void*>(seenAs)));
+        if (PropBox end; mdl && mdl[0] == '*' && seenAs == c->client && ServerPropBox(c->server, end))
+        {
+            const PropGrip::M34 prop = HeavyProps::Pose(end.origin, end.angles);
+            const PropGrip::V3 lo{ end.mins.x, end.mins.y, end.mins.z }, hi{ end.maxs.x, end.maxs.y, end.maxs.z };
+            const int cable = CableOf(m_Game, shown, c->server, prop, lo, hi);
+            if (C_BaseEntity* ent = cable ? m_Game->GetClientEntity(cable) : nullptr)
+            {
+                seenAs = ent;
+                mdl = m_Game->GetEntityModelName(ent);
+                const PropGrip::M34 back = FingerFit::Hand::Inverse(prop);
+                std::memcpy(g.toBox, back.m, sizeof(g.toBox));
+                std::memcpy(g.boxLo, &lo, sizeof(g.boxLo));
+                std::memcpy(g.boxHi, &hi, sizeof(g.boxHi));
+                g.end = true;
+            }
+        }
         Vector o{};
         QAngle a{};
         float scale = 1.f;
