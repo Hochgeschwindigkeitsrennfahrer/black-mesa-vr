@@ -680,12 +680,13 @@ namespace
     }
 
     // No room for a second hand: the breakers' crossbar (two clipped its side arms) and twist locks / dials (two hands
-    // in the same spot). User 2026-12-24. Nor on a door's handle or latch (user 2026-12-27: "things get weird"); the other
+    // in the same spot). User 2026-12-24. Nor on the freezer lever's short bar (2026-12-28: the two hands clip). Nor on a door's handle or latch (user 2026-12-27: "things get weird"); the other
     // hand can still push the leaf, or hold another door.
     bool OneHandOnly(const ValveInfo& v)
     {
         constexpr int n = static_cast<int>(sizeof(kLeverModels) / sizeof(kLeverModels[0]));
-        return v.knob || v.door || v.latch || (v.lever && !v.door && v.model >= 0 && v.model < n && kLeverModels[v.model].hold.section == FingerFit::kBreakerPlate);
+        const int section = v.lever && v.model >= 0 && v.model < n ? kLeverModels[v.model].hold.section : -1;
+        return v.knob || v.door || v.latch || section == FingerFit::kBreakerPlate || section == FingerFit::kFreezerBar;
     }
     // The cabinet door prop the maps put next to a faf_lever_handle. Its
     // collision block (.phy) is turned 90 deg against the drawn door, as the
