@@ -553,6 +553,8 @@ namespace bmvr
               Kind::Float, 0.f, 0.5f, nullptr, &g_GlowSmooth },
             { "bmvr_glow_hide_ms", "VR: a glow hidden this many ms in an eye goes dark at once despite smoothing (no glow through walls)",
               Kind::Float, 0.f, 500.f, nullptr, &g_GlowHideMs },
+            { "bmvr_glow_fade_mode", "VR: light glow fade: 1 = new, 0 = old (a glow only one eye sees goes dark on a hitch and comes back slowly), to compare",
+              Kind::Float, 0.f, 1.f, nullptr, &g_GlowFadeMode },
             { "bmvr_loading_card", "VR: LOADING card on the eyes during in-game loads (0 = old frozen world; test switch)",
               Kind::Bool, 0.f, 1.f, &g_LoadingCard, nullptr },
             { "bmvr_post_copy_swap", "VR: post-process eye copies swap images instead of copying (same image, less GPU work; 0 = stock copies)",
