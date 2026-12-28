@@ -10139,7 +10139,11 @@ namespace dxvk {
 
     DxvkDepthStencilState state = { };
     state.setDepthTest(rs[D3DRS_ZENABLE]);
-    state.setDepthWrite(rs[D3DRS_ZWRITEENABLE]);
+    // Black Mesa's occlusion tracker draws the bounding boxes of its objects (engine/occlusionproxy) to count their
+    // visible pixels. In most views that material does not write depth, in the shadow map views it does: the boxes
+    // stayed in the sun's moving shadow map and cast shadows, on some frames only (sun shadows Low, bm_c2a5a).
+    // What a query counts does not depend on this.
+    state.setDepthWrite(rs[D3DRS_ZWRITEENABLE] && m_bmvrOcclusionQuery == nullptr);
     state.setStencilTest(stencil);
     state.setDepthCompareOp(DecodeCompareOp(D3DCMPFUNC(rs[D3DRS_ZFUNC])));
 
@@ -11079,14 +11083,27 @@ namespace dxvk {
   void D3D9DeviceEx::Begin(D3D9Query* pQuery) {
     D3D9DeviceLock lock = LockDevice();
 
+    if (pQuery->GetType() == D3DQUERYTYPE_OCCLUSION)
+      BmvrSetOcclusionQuery(pQuery);
+
     EmitCs([cQuery = Com<D3D9Query, false>(pQuery)](DxvkContext* ctx) {
       cQuery->Begin(ctx);
     });
   }
 
 
+  void D3D9DeviceEx::BmvrSetOcclusionQuery(const D3D9Query* pQuery) {
+    m_bmvrOcclusionQuery = pQuery;
+    if (m_state.renderStates[D3DRS_ZWRITEENABLE])
+      m_dirty.set(D3D9DeviceDirtyFlag::DepthStencilState);
+  }
+
+
   void D3D9DeviceEx::End(D3D9Query* pQuery) {
     D3D9DeviceLock lock = LockDevice();
+
+    if (m_bmvrOcclusionQuery == pQuery)
+      BmvrSetOcclusionQuery(nullptr);
 
     EmitCs([cQuery = Com<D3D9Query, false>(pQuery)](DxvkContext* ctx) {
       cQuery->End(ctx);
@@ -11654,6 +11671,7 @@ namespace dxvk {
 
 
   void D3D9DeviceEx::ResetState(D3DPRESENT_PARAMETERS* pPresentationParameters) {
+    m_bmvrOcclusionQuery = nullptr;
     SetDepthStencilSurface(nullptr);
 
     for (uint32_t i = 0; i < caps::MaxSimultaneousRenderTargets; i++)
