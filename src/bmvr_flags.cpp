@@ -565,7 +565,8 @@ namespace bmvr
     bool g_SkyWaterPerEye = true;
     bool g_EyeUnderwaterWorld = true;
     bool g_WaterLineClipFix = true;
-    float g_WaterReflectWorldAboveM = 90.f;
+    float g_WaterReflectWorldAboveM = 8.f;
+    bool g_HiddenWaterNoReflection = true;
     float g_WaterBubblesMaxM = 90.f;
     bool g_HeadphoneMix = true;
     bool g_ScreenSpaceModelFix = true;
@@ -2038,6 +2039,8 @@ namespace bmvr
             }
             else if (std::strcmp(n, "WaterReflectWorldAboveM") == 0)
                 g_WaterReflectWorldAboveM = std::clamp(static_cast<float>(atof(val)), 0.f, 1000.f);
+            else if (std::strcmp(n, "HiddenWaterNoReflection") == 0)
+                g_HiddenWaterNoReflection = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WaterBubblesMaxM") == 0)
                 g_WaterBubblesMaxM = std::clamp(static_cast<float>(atof(val)), 0.f, 1000.f);
             else if (std::strcmp(n, "HeadphoneMix") == 0)

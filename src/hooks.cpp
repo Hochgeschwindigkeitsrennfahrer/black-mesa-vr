@@ -3233,8 +3233,8 @@ static void InstallCascadeSetupHook(uintptr_t client)
 // Water reflections from high above (WaterReflectWorldAboveM): with water detail High the reflection view draws
 // every prop and character the mirrored eye sees. High above the water that eye is as far below it and sees the whole
 // canyon: at the dam (bm_c2a5a) 18.8 ms a frame against 12.8 with the world only (2026-12-23). What is missing then
-// gets smaller with the height; from 90 m it is lost in the waves (headless, averaged pictures, 2026-12-24), and
-// nobody stands between 5 and 95 m above that river. Only the "reflect entities" flag of the view being set up is
+// gets smaller with the height. The switch was at 90 m until 2026-12-28; on the dam (eyes 10 m above the reservoir)
+// nothing is seen to be missing either, and the road beside it is 18 m up: 16.8 -> 11.6 ms there. So 8 m. Only the "reflect entities" flag of the view being set up is
 // cleared, so r_waterforcereflectentities and the saved settings stay as they are; with the cvar at 0 (water detail
 // Medium or Low) nothing is done. Decided once per pair of eyes and water surface, from the point between the eyes;
 // the scope picture and monitors stay as the game draws them.
@@ -3287,17 +3287,47 @@ namespace
         return worldOnly;
     }
 
+    // HiddenWaterNoReflection: the game sets up a reflection as soon as a map area with water may be in view, also when
+    // rocks hide all of it (dam road, bm_c2a5a: 7.5 of 18 ms a frame, 2026-12-28). One answer per pair of eyes.
+    bool SkipHiddenReflection()
+    {
+        static int s_pair = -1;
+        static bool s_skip = false;
+        if (!bmvr::g_HiddenWaterNoReflection)
+            return false;
+        if (s_pair != bmvr::g_StereoPairSeq)
+        {
+            s_pair = bmvr::g_StereoPairSeq;
+            const bool skip = bmvr::WaterHidden();
+            static int s_log;
+            if (skip != s_skip && s_log < 40)
+                Game::logMsg("Water reflection: %s%s", skip ? "off, the water is hidden" : "on, water in view",
+                    ++s_log == 40 ? " (not logged any more)" : "");
+            s_skip = skip;
+        }
+        return s_skip;
+    }
+
     void __fastcall DetermineWaterInfoHook(void* self, void* edx, const void* fogVolume, unsigned char* info)
     {
         (void)edx;
         g_OrigDetermineWaterInfo(self, fogVolume, info);
-        constexpr unsigned char kReflectEntities = 0x8;
+        constexpr unsigned char kReflect = 0x2, kReflectEntities = 0x8;
         constexpr int kViewMain = 0;
         VR* vr = Hooks::m_VR;
-        if (!(*info & kReflectEntities) || !vr || !vr->m_IsVREnabled || (vr->m_StereoEye != 1 && vr->m_StereoEye != 2)
+        if (!(*info & (kReflect | kReflectEntities)) || !vr || !vr->m_IsVREnabled || (vr->m_StereoEye != 1 && vr->m_StereoEye != 2)
             || vr->m_ScopePipPass || !g_ClientCurrentViewId || g_ClientCurrentViewId() != kViewMain)
             return;
-        const float surfaceZ = *reinterpret_cast<const float*>(static_cast<const unsigned char*>(fogVolume) + 0x10);
+        const auto* volume = static_cast<const unsigned char*>(fogVolume);
+        const bool eyeInWater = volume[8] != 0;
+        if (!eyeInWater && SkipHiddenReflection())
+        {
+            *info &= static_cast<unsigned char>(~(kReflect | kReflectEntities));   // as r_waterdrawreflection 0
+            return;
+        }
+        if (!(*info & kReflectEntities))
+            return;
+        const float surfaceZ = *reinterpret_cast<const float*>(volume + 0x10);
         int forced = 0;
         if (WaterReflectsWorldOnly(surfaceZ) && Hooks::m_Game
             && Hooks::m_Game->GetConVarInt("r_waterforcereflectentities", forced) && forced != 0)

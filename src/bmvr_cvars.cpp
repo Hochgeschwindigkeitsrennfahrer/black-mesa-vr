@@ -455,6 +455,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_WaterLineClipFix, nullptr },
             { "bmvr_water_reflect_world_above", "VR: from this many metres above a water surface its reflection shows the world only, no props or characters (0 = off: always as the game's water detail says)",
               Kind::Float, 0.f, 1000.f, nullptr, &g_WaterReflectWorldAboveM },
+            { "bmvr_hidden_water_no_reflection", "VR: no reflection is drawn while the water is hidden behind the world in both eyes (0 = stock: also for water nobody sees)",
+              Kind::Bool, 0.f, 1.f, &g_HiddenWaterNoReflection, nullptr },
             { "bmvr_water_bubbles_max", "VR: bubbles rising in water thin out from a third of this many metres on and are not drawn beyond it (0 = off: all, at any distance)",
               Kind::Float, 0.f, 1000.f, nullptr, &g_WaterBubblesMaxM },
             { "bmvr_headphone_mix", "VR: sounds are panned for headphones, both ears hear every sound (0 = as the game: for two desktop speakers, one ear silent from 45 degrees off centre)",

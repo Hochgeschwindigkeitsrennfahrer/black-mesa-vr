@@ -3479,7 +3479,10 @@ public:
     // Last cubemap the engine bound (weapon $envmap). Gloves sample this.
     void NoteSceneCubemap(IDirect3DBaseTexture9* texture);
     // Per-eye copies of reflection-sized RTs (SkyWaterPerEye), called by the d3d9 device in playback order.
-    void EyeRtNoteWrite(IDirect3DDevice9* device, IDirect3DSurface9* target);
+    void EyeRtNoteWrite(IDirect3DDevice9* device, IDirect3DSurface9* target, bool rendered);
+    bool EyeRtIsWaterView(IDirect3DBaseTexture9* texture) const;   // a reflection / refraction picture, or our per-eye copy of one
+    static bool IsWaterViewSize(uint32_t w, uint32_t h);
+    int PlaybackEye();                                             // eye of the draw being played back (0 = none)
     IDirect3DBaseTexture9* EyeRtSubstitute(IDirect3DBaseTexture9* texture);
     IDirect3DBaseTexture9* SceneCubemap() const { return m_SceneCubemap; }
     bool GetFingerCurls(vr::VRActionHandle_t skeletonAction, float outCurls[5]) const;

@@ -970,6 +970,12 @@ namespace bmvr
     // WaterReflectWorldAboveM (metres, 0 = off): from this high above a water surface its reflection draws the
     // world only, as r_waterforcereflectentities 0 would; closer by nothing changes. The game's cvar is only read.
     extern float g_WaterReflectWorldAboveM;
+    // HiddenWaterNoReflection: no reflection is drawn while the water that shows it is behind the world in both eyes.
+    // The D3D9 layer tests every water draw against the eye's G-buffer depth (D3D9DeviceEx::BmvrWaterTest).
+    extern bool g_HiddenWaterNoReflection;
+    enum class WaterTest { World, Sky, Untested };                // Sky = the 3D skybox's water
+    void NoteWaterTest(WaterTest kind, int eye, uint32_t pixels); // playback thread; Untested counts as seen
+    bool WaterHidden();                                           // any thread
     // WaterBubblesMaxM (metres, 0 = off): bubbles rising in water thin out from a third of this on; none are drawn beyond it.
     extern float g_WaterBubblesMaxM;
     // HeadphoneMix: sounds are panned for headphones in VR. The game pans for two desktop speakers (what Windows

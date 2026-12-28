@@ -1244,6 +1244,33 @@ namespace dxvk {
 
     // The occlusion query that is open (nullptr = none): draws inside one do not write depth.
     void BmvrSetOcclusionQuery(const D3D9Query* pQuery);
+
+    struct BmvrWaterQuery {
+      Com<D3D9Query, false> query;
+      bool pending = false, sky = false;
+      int eye = 0;
+    };
+    struct BmvrWaterDraw {
+      bool indexed;
+      D3DPRIMITIVETYPE type;
+      INT baseVertex;
+      UINT minVertex, numVertices, start, count;
+    };
+    struct BmvrWaterTestSaved {
+      Com<D3D9Surface> rt, ds;
+      D3DVIEWPORT9 viewport;
+      RECT scissor;
+      DWORD colorWrite, zWrite;
+    };
+    bool BmvrDrawsWater() const {
+      return unlikely(m_bmvrReflectionBound) && (PSShaderMasks().samplerMask & (1u << 2)) && !m_bmvrInWaterTest;
+    }
+    void BmvrWaterTest(const BmvrWaterDraw& draw);
+    void BmvrWaterTestRun(const BmvrWaterDraw& draw, int eye, bool sky);
+    void BmvrSkyWaterTests();
+    void BmvrWaterTestPoll();
+    void BmvrNoteDepthClear(DWORD flags);
+    void BmvrWaterTestReset();
     void End(D3D9Query* pQuery);
 
     void SetVertexBoolBitfield(uint32_t idx, uint32_t mask, uint32_t bits);
@@ -1781,6 +1808,25 @@ namespace dxvk {
 
     D3D9DeviceDirtyFlags            m_dirty;
     const D3D9Query*                m_bmvrOcclusionQuery = nullptr;
+
+    // BMVR hidden water test (BmvrWaterTest)
+    struct BmvrGBuffer {
+      Com<D3D9Surface, false> rt, ds;
+      int eye = 0;
+    };
+    BmvrGBuffer                     m_bmvrEyeGBuffer;
+    std::array<BmvrWaterQuery, 32>  m_bmvrWaterQueries;
+    bool                            m_bmvrReflectionBound = false;   // pixel sampler 2 holds a water view
+    bool                            m_bmvrInWaterTest = false;
+    // Skybox water of the eye being drawn, tested once that eye's G-buffer is complete.
+    struct BmvrSkyWater {
+      Com<D3D9StateBlock, false> state;
+      BmvrWaterDraw draw;
+    };
+    std::array<BmvrSkyWater, 4>     m_bmvrSkyWater;
+    uint32_t                        m_bmvrSkyWaterCount = 0;
+    int                             m_bmvrSkyWaterEye = 0;
+    Com<D3D9StateBlock, false>      m_bmvrSkyWaterRestore;
 
     D3D9TextureSlotTracking         m_textureSlotTracking;
 

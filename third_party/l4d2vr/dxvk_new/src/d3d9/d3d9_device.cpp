@@ -1386,6 +1386,7 @@ namespace dxvk {
     {
       D3D9DeviceLock lock = LockDevice();
       BmvrPayCopyDebt("Reset");
+      BmvrWaterTestReset();
     }
 
     D3DPRESENT_PARAMETERS local = *pPresentationParameters;
@@ -2267,7 +2268,7 @@ namespace dxvk {
     D3D9DeviceLock lock = LockDevice();
 
     if (pDestSurface != nullptr && g_Game && g_Game->m_VR)
-      g_Game->m_VR->EyeRtNoteWrite(this, pDestSurface);
+      g_Game->m_VR->EyeRtNoteWrite(this, pDestSurface, false);
 
     D3D9Surface* dst = static_cast<D3D9Surface*>(pDestSurface);
     D3D9Surface* src = static_cast<D3D9Surface*>(pSourceSurface);
@@ -2742,7 +2743,7 @@ namespace dxvk {
       return D3DERR_INVALIDCALL;
 
     if (pRenderTarget != nullptr && g_Game && g_Game->m_VR)
-      g_Game->m_VR->EyeRtNoteWrite(this, pRenderTarget);
+      g_Game->m_VR->EyeRtNoteWrite(this, pRenderTarget, true);
 
     return SetRenderTargetInternal(RenderTargetIndex, pRenderTarget);
   }
@@ -3006,6 +3007,8 @@ namespace dxvk {
     if (unlikely(m_state.depthStencil == nullptr
             && (Flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL))))
       return D3DERR_INVALIDCALL;
+
+    BmvrNoteDepthClear(Flags);
 
     const auto& vp = m_state.viewport;
     const auto& sc = m_state.scissorRect;
@@ -3987,6 +3990,10 @@ namespace dxvk {
     if (pTexture != nullptr && g_Game && g_Game->m_VR)
       pTexture = g_Game->m_VR->EyeRtSubstitute(pTexture);
 
+    // The water shader has its reflection in sampler 2 (0 = refraction; the underside of the water has only that).
+    if (Stage == 2)
+      m_bmvrReflectionBound = pTexture != nullptr && g_Game && g_Game->m_VR && g_Game->m_VR->EyeRtIsWaterView(pTexture);
+
     if (unlikely(m_bmvrSharedTextures != 0 && pTexture != nullptr)) {
       D3D9CommonTexture* common = GetCommonTexture(pTexture);
       if (common != nullptr && common->m_bmvrShared)
@@ -4805,6 +4812,9 @@ namespace dxvk {
     if (unlikely(!PrimitiveCount))
       return D3D_OK;
 
+    if (BmvrDrawsWater())
+      BmvrWaterTest({ false, PrimitiveType, 0, 0, 0, StartVertex, PrimitiveCount });
+
     BmvrViewProjNormalScope bmvrVpn(this);
 
     if (unlikely(g_BmvrD3dDrawTrace)) {
@@ -4880,6 +4890,9 @@ namespace dxvk {
 
     if (unlikely(!PrimitiveCount || !NumVertices))
       return D3D_OK;
+
+    if (BmvrDrawsWater())
+      BmvrWaterTest({ true, PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, StartIndex, PrimitiveCount });
 
     BmvrFixFlashlightShadowMatrix();
 
@@ -6178,6 +6191,8 @@ namespace dxvk {
         const RGNDATA* pDirtyRegion,
         DWORD dwFlags) {
 
+        BmvrWaterTestPoll();
+
         using PresentSpikeClock = std::chrono::steady_clock;
         struct PresentSpikeSample {
             bool valid = false;
@@ -7174,6 +7189,7 @@ namespace dxvk {
     {
       D3D9DeviceLock lock = LockDevice();
       BmvrPayCopyDebt("Reset");
+      BmvrWaterTestReset();
     }
 
     D3DPRESENT_PARAMETERS local = *pPresentationParameters;
@@ -11096,6 +11112,174 @@ namespace dxvk {
     m_bmvrOcclusionQuery = pQuery;
     if (m_state.renderStates[D3DRS_ZWRITEENABLE])
       m_dirty.set(D3D9DeviceDirtyFlag::DepthStencilState);
+  }
+
+
+  // BMVR hidden water (HiddenWaterNoReflection). The game draws the water first, into an empty eye depth, so a query
+  // round that draw counts water behind rocks too. The eye's G-buffer is complete by then and has the whole world's
+  // depth: the same draw is repeated against it without writing anything, inside an occlusion query. Water of the 3D
+  // skybox is drawn before the G-buffer of its eye: that draw is kept and repeated when the G-buffer is done, at the
+  // far plane, so it counts where no world is in front. (Not against the other eye's G-buffer: the eyes' projections
+  // differ.) Things missing from the G-buffer only make more water count as seen, never less.
+  void D3D9DeviceEx::BmvrNoteDepthClear(DWORD flags) {
+    if (likely(!(flags & D3DCLEAR_ZBUFFER)) || m_state.renderTargets[0] == nullptr || m_state.depthStencil == nullptr
+     || !g_Game || !g_Game->m_VR)
+      return;
+    const int eye = g_Game->m_VR->PlaybackEye();
+    const VkExtent2D size = m_state.renderTargets[0]->GetSurfaceExtent();
+    if (eye == 0 || VR::IsWaterViewSize(size.width, size.height))   // the water views have a G-buffer of their own
+      return;
+    // The G-buffer is the only 1x pass that clears depth with two or more targets bound.
+    if (m_state.renderTargets[1] != nullptr
+     && m_state.depthStencil->GetCommonTexture()->Desc()->MultiSample == D3DMULTISAMPLE_NONE) {
+      m_bmvrEyeGBuffer.rt = m_state.renderTargets[0].ptr();
+      m_bmvrEyeGBuffer.ds = m_state.depthStencil.ptr();
+      m_bmvrEyeGBuffer.eye = eye;
+      return;
+    }
+    // The next pass of the same eye starts: its G-buffer is complete.
+    if (m_bmvrSkyWaterCount != 0 && m_bmvrSkyWaterEye == eye && m_bmvrEyeGBuffer.eye == eye
+     && m_state.depthStencil.ptr() != m_bmvrEyeGBuffer.ds.ptr())
+      BmvrSkyWaterTests();
+  }
+
+
+  void D3D9DeviceEx::BmvrWaterTestReset() {
+    m_bmvrEyeGBuffer = BmvrGBuffer();
+    for (auto& w : m_bmvrSkyWater)
+      w.state = nullptr;
+    m_bmvrSkyWaterRestore = nullptr;
+    m_bmvrSkyWaterCount = 0;
+  }
+
+
+  void D3D9DeviceEx::BmvrWaterTest(const BmvrWaterDraw& draw) {
+    if (!bmvr::g_HiddenWaterNoReflection || !g_Game || !g_Game->m_VR || ShouldRecord())
+      return;
+    const int eye = g_Game->m_VR->PlaybackEye();
+    if (eye == 0 || m_state.renderTargets[0] == nullptr || m_state.depthStencil == nullptr
+     || m_bmvrEyeGBuffer.rt == nullptr || !m_state.renderStates[D3DRS_ZENABLE])
+      return;   // no answer: the reflection stays on
+    const VkExtent2D size = m_state.renderTargets[0]->GetSurfaceExtent();
+    const VkExtent2D want = m_bmvrEyeGBuffer.rt->GetSurfaceExtent();
+    if (size.width != want.width || size.height != want.height)
+      return;   // water seen in a water view
+
+    BmvrWaterTestPoll();
+    if (m_bmvrEyeGBuffer.eye == eye) {
+      BmvrWaterTestRun(draw, eye, false);
+      return;
+    }
+    if (m_bmvrSkyWaterEye != eye) {
+      m_bmvrSkyWaterEye = eye;
+      m_bmvrSkyWaterCount = 0;
+    }
+    if (m_bmvrSkyWaterCount == m_bmvrSkyWater.size()) {
+      bmvr::NoteWaterTest(bmvr::WaterTest::Untested, eye, 0);
+      return;
+    }
+    BmvrSkyWater& kept = m_bmvrSkyWater[m_bmvrSkyWaterCount++];
+    if (kept.state == nullptr) {
+      m_losableResourceCounter++;
+      kept.state = new D3D9StateBlock(this, D3D9StateBlockType::All);
+    } else {
+      kept.state->Capture();
+    }
+    kept.draw = draw;
+  }
+
+
+  void D3D9DeviceEx::BmvrSkyWaterTests() {
+    if (ShouldRecord())
+      return;
+    if (m_bmvrSkyWaterRestore == nullptr) {
+      m_losableResourceCounter++;
+      m_bmvrSkyWaterRestore = new D3D9StateBlock(this, D3D9StateBlockType::All);
+    } else {
+      m_bmvrSkyWaterRestore->Capture();
+    }
+    const D3DVIEWPORT9 viewport = m_state.viewport;
+    const RECT scissor = m_state.scissorRect;
+    const bool reflectionBound = m_bmvrReflectionBound;
+    for (uint32_t i = 0; i < m_bmvrSkyWaterCount; i++) {
+      m_bmvrSkyWater[i].state->Apply();
+      BmvrWaterTestRun(m_bmvrSkyWater[i].draw, m_bmvrSkyWaterEye, true);
+    }
+    m_bmvrSkyWaterCount = 0;
+    m_bmvrSkyWaterRestore->Apply();
+    m_bmvrReflectionBound = reflectionBound;
+    m_state.viewport = viewport;   // SetViewport may have changed the depth range
+    m_state.scissorRect = scissor;
+    m_dirty.set(D3D9DeviceDirtyFlag::FFViewport);
+    m_dirty.set(D3D9DeviceDirtyFlag::ViewportScissor);
+  }
+
+
+  void D3D9DeviceEx::BmvrWaterTestRun(const BmvrWaterDraw& draw, int eye, bool sky) {
+    BmvrWaterQuery* slot = nullptr;
+    for (auto& q : m_bmvrWaterQueries) {
+      if (!q.pending) {
+        slot = &q;
+        break;
+      }
+    }
+    if (slot == nullptr || m_bmvrOcclusionQuery != nullptr) {
+      bmvr::NoteWaterTest(bmvr::WaterTest::Untested, eye, 0);
+      return;
+    }
+    if (slot->query == nullptr)
+      slot->query = new D3D9Query(this, D3DQUERYTYPE_OCCLUSION);
+    slot->eye = eye;
+    slot->sky = sky;
+
+    BmvrWaterTestSaved saved;
+    saved.rt = m_state.renderTargets[0].ptr();
+    saved.ds = m_state.depthStencil.ptr();
+    saved.viewport = m_state.viewport;
+    saved.scissor = m_state.scissorRect;
+    saved.colorWrite = m_state.renderStates[D3DRS_COLORWRITEENABLE];
+    saved.zWrite = m_state.renderStates[D3DRS_ZWRITEENABLE];
+
+    m_bmvrInWaterTest = true;
+    SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+    SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    SetRenderTargetInternal(0, m_bmvrEyeGBuffer.rt.ptr());
+    SetDepthStencilSurface(m_bmvrEyeGBuffer.ds.ptr());
+    m_state.viewport = saved.viewport;
+    if (sky)
+      m_state.viewport.MinZ = m_state.viewport.MaxZ = 1.0f;
+    m_state.scissorRect = saved.scissor;
+    m_dirty.set(D3D9DeviceDirtyFlag::FFViewport);
+    m_dirty.set(D3D9DeviceDirtyFlag::ViewportScissor);
+
+    slot->query->Issue(D3DISSUE_BEGIN);
+    if (draw.indexed)
+      DrawIndexedPrimitive(draw.type, draw.baseVertex, draw.minVertex, draw.numVertices, draw.start, draw.count);
+    else
+      DrawPrimitive(draw.type, draw.start, draw.count);
+    slot->query->Issue(D3DISSUE_END);
+    slot->pending = true;
+
+    SetRenderTargetInternal(0, saved.rt.ptr());
+    SetDepthStencilSurface(saved.ds.ptr());
+    m_state.viewport = saved.viewport;
+    m_state.scissorRect = saved.scissor;
+    m_dirty.set(D3D9DeviceDirtyFlag::FFViewport);
+    m_dirty.set(D3D9DeviceDirtyFlag::ViewportScissor);
+    SetRenderState(D3DRS_ZWRITEENABLE, saved.zWrite);
+    SetRenderState(D3DRS_COLORWRITEENABLE, saved.colorWrite);
+    m_bmvrInWaterTest = false;
+  }
+
+
+  void D3D9DeviceEx::BmvrWaterTestPoll() {
+    for (auto& q : m_bmvrWaterQueries) {
+      DWORD pixels = 0;
+      if (q.pending && q.query->GetData(&pixels, sizeof(pixels), 0) == D3D_OK) {
+        q.pending = false;
+        bmvr::NoteWaterTest(q.sky ? bmvr::WaterTest::Sky : bmvr::WaterTest::World, q.eye, pixels);
+      }
+    }
   }
 
 

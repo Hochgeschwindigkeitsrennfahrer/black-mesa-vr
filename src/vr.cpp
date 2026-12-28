@@ -19492,6 +19492,7 @@ namespace
         D3DFORMAT fmt = D3DFMT_UNKNOWN;
         int writer = 0;                     // eye that wrote it last (0 = not an eye pass)
         bool tracked = false;
+        bool rendered = false;              // drawn into (a water view), not a copy of the screen
         IDirect3DTexture9* copy[3] = {};
         bool valid[3] = {};
     };
@@ -19520,7 +19521,73 @@ namespace
     }
 }
 
-void VR::EyeRtNoteWrite(IDirect3DDevice9* device, IDirect3DSurface9* target)
+namespace bmvr
+{
+    namespace
+    {
+        std::atomic<int64_t> g_WaterSeenMs{ 0 };   // last result that saw water (or could not tell)
+        std::atomic<int64_t> g_WaterResultMs[3]{}; // last result per eye
+        int64_t WaterNowMs()
+        {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+    }
+
+    void NoteWaterTest(WaterTest kind, int eye, uint32_t pixels)
+    {
+        const int64_t now = WaterNowMs();
+        if (kind == WaterTest::Untested || pixels != 0)
+            g_WaterSeenMs = now;
+        if (eye == 1 || eye == 2)
+            g_WaterResultMs[eye] = now;
+        // One line per 10 s with water in the view: what the tests saw (playback thread only).
+        static int64_t s_from = 0;
+        static uint32_t s_n[3], s_seen[3], s_max[3];
+        const int k = static_cast<int>(kind);
+        ++s_n[k];
+        s_seen[k] += pixels != 0;
+        s_max[k] = (std::max)(s_max[k], pixels);
+        if (s_from == 0)
+            s_from = now;
+        if (now - s_from < 10000)
+            return;
+        Game::logMsg("Hidden water tests (10 s): world %u, seen %u, most %u px; skybox %u, seen %u, most %u px; not testable %u; now %s",
+            s_n[0], s_seen[0], s_max[0], s_n[1], s_seen[1], s_max[1], s_n[2], WaterHidden() ? "hidden" : "seen");
+        s_from = now;
+        for (int i = 0; i < 3; ++i)
+            s_n[i] = s_seen[i] = s_max[i] = 0;
+    }
+
+    bool WaterHidden()
+    {
+        // Both eyes need a recent answer; no answer (load, no water drawn, tests off) = draw the reflection.
+        constexpr int64_t kSeenHoldMs = 300, kFreshMs = 250;
+        const int64_t now = WaterNowMs();
+        return now - g_WaterSeenMs > kSeenHoldMs && now - g_WaterResultMs[1] < kFreshMs && now - g_WaterResultMs[2] < kFreshMs;
+    }
+}
+
+bool VR::IsWaterViewSize(uint32_t w, uint32_t h)
+{
+    return EyeRtSizeMatches(w, h);
+}
+
+int VR::PlaybackEye()
+{
+    return HudPaintActive() ? 0 : GpuTimerEye(this);
+}
+
+bool VR::EyeRtIsWaterView(IDirect3DBaseTexture9* texture) const
+{
+    for (const EyeRt& r : g_EyeRts)
+        if (r.rendered && (static_cast<IDirect3DBaseTexture9*>(r.tex) == texture
+            || static_cast<IDirect3DBaseTexture9*>(r.copy[1]) == texture || static_cast<IDirect3DBaseTexture9*>(r.copy[2]) == texture))
+            return true;
+    return false;
+}
+
+void VR::EyeRtNoteWrite(IDirect3DDevice9* device, IDirect3DSurface9* target, bool rendered)
 {
     if (!bmvr::g_SkyWaterPerEye || !device || !target || t_EyeRtCopying)
         return;
@@ -19547,6 +19614,7 @@ void VR::EyeRtNoteWrite(IDirect3DDevice9* device, IDirect3DSurface9* target)
         r->h = d.Height;
         r->fmt = d.Format;
     }
+    r->rendered = rendered;
     const int eye = HudPaintActive() ? 0 : GpuTimerEye(this);
     if (r->tracked && (r->writer == 1 || r->writer == 2) && eye != 0 && r->writer != eye)
     {
