@@ -1,7 +1,8 @@
 #pragma once
 #include <cstring>
 
-// The guns soldiers and guards drop, and what comes out of one the player has already (row "Put items away by hand").
+// The guns soldiers and guards drop, and those the maps lay (item_weapon_*), and what comes out of one the player has already
+// (row "Put items away by hand").
 // The entity's server class (vr_pickup.cpp).
 const char* ServerItemClass(void* server, char (&out)[64]);
 
@@ -25,8 +26,12 @@ namespace DroppedGun
         { "weapon_glock", "item_ammo_glock", "CWeapon_Glock", 7.18f, 7.18f, 7.67f, { 2.04f, -1.93f, 2.42f }, "PULL OUT THE MAGAZINE" },
         { "weapon_shotgun", "item_ammo_shotgun", "CWeapon_Shotgun", 11.6f, 11.6f, 4.9f, { 10.56f, -2.57f, -2.55f }, "TAKE OUT THE SHELLS" },
     };
+    // One the map placed: an item without a clip, its touch gives the rounds and removes it (vr_pickup.cpp, StandIn).
+    inline bool Placed(const char* cls) { return cls && !std::strncmp(cls, "item_weapon_", 12); }
     inline const Def* Of(const char* cls)
     {
+        if (Placed(cls))
+            cls += 5;
         for (const Def& d : kDefs)
             if (cls && !std::strcmp(cls, d.weapon))
                 return &d;

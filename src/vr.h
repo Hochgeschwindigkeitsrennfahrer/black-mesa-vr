@@ -2731,6 +2731,14 @@ public:
     void* m_StashGun = nullptr;                               // the gun in the hand, or just let go
     double m_StashGunT = 0.0;
     struct EmptiedGun { std::atomic<int> index{ 0 }; void* server = nullptr; } m_EmptiedGuns[16];
+    // The magazine or shells in the hand out of a gun the MAP placed. Only a stand-in: the gun keeps its rounds until they are put
+    // away, then its own touch gives them (its amount, its map outputs, its removal). Let go elsewhere the stand-in goes.
+    struct StandIn { std::atomic<int> gun{ 0 }; int item = 0; void* gunEnt = nullptr; void* itemEnt = nullptr; double heldT = 0.0; bool spent = false; } m_StandIns[4];
+    unsigned m_StandInEpoch = 0;
+    const StandIn* StandInOf(const void* item) const;         // nullptr: none, or from before a load
+    bool GunHasStandIn(const void* gun) const;
+    void StandInServerTick(void* player, double now);
+    void EndStandIn(StandIn& s, void* player, const char* why);
     int m_EmptiedNext = 0;
     void NoteEmptiedGun(int index, void* server);
     // False when the game would leave it lying now (full health, full ammo, switched off).

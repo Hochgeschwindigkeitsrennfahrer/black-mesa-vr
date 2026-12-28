@@ -254,8 +254,11 @@ namespace
     //   and Index(name) at +0x10.
     //  CItem_weapon_* (0x32D330): `mov eax,[edi] / mov ecx,edi / push esi / call [eax+3C4h]` at +0x29 = the ammo type;
     //   `call [edx+3BCh] / push eax / call <weapon to class name>` at +0x3B.
-    int ItemAmmoRoom(void* item, void* player, Game* game, int* ammoType = nullptr)
+    //   `mov eax,[edi] / mov ecx,edi / call [eax+3C0h]` at +0xA7 = the rounds it gives (`rounds`: -1 = not one of these).
+    int ItemAmmoRoom(void* item, void* player, Game* game, int* ammoType = nullptr, int* rounds = nullptr)
     {
+        if (rounds)
+            *rounds = -1;
         const char* weapon = nullptr;
         int type = -1;
         BMVR_TRY
@@ -287,6 +290,9 @@ namespace
                     type = -1;
                 else if (type <= 0)
                     type = -2;   // no ammo of its own: the crowbar
+                static const unsigned char kGives[] = { 0x8B, 0x07, 0x8B, 0xCF, 0xFF, 0x90, 0xC0, 0x03, 0x00, 0x00 };
+                if (rounds && type > 0 && !std::memcmp(give + 0xA7, kGives, sizeof(kGives)))
+                    *rounds = reinterpret_cast<GetFn>(vt[0x3C0 / 4])(item);
             }
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { type = -1; weapon = nullptr; }
@@ -322,12 +328,17 @@ namespace
     // The rounds of a magazine that came out of a gun, in the item itself (m_iHealth, which items do not use and saves keep):
     // the game's item always gives a full one.
     constexpr int kMagMark = 0x424D5600;
+    constexpr int kStandInBit = 0x100;          // the rounds are still in a gun the map placed (VR::StandIn)
     // m_fEffects. server.dll CBaseEntity::KeyValue "disableshadows" (0x12089E in 27526170, disassembled 2026-12-28): AddEffects(0x10).
     constexpr int kEfNoShadow = 0x10;
     int MarkedRounds(void* item)   // 0 = an empty magazine, -1 = none of ours
     {
         const int v = item ? IntField(item, DataMapOf(item), "m_iHealth", 0) : 0;
-        return (v & ~0xFF) == kMagMark ? v & 0xFF : -1;
+        return (v & ~(0xFF | kStandInBit)) == kMagMark ? v & 0xFF : -1;
+    }
+    bool MarkedStandIn(void* item)
+    {
+        return item && (IntField(item, DataMapOf(item), "m_iHealth", 0) & ~0xFF) == (kMagMark | kStandInBit);
     }
 
     constexpr double kLetGoSec = 1.0;           // so long after it was let go the player's own touch still does nothing
@@ -489,6 +500,8 @@ bool VR::PickupWouldTake(void* server, int touchOff) const
         return false;
     if (MarkedRounds(taker.item) == 0)
         return false;   // an empty magazine
+    if (GunHasStandIn(taker.item) || (MarkedStandIn(taker.item) && !StandInOf(taker.item)))
+        return false;   // its rounds are in a hand; or a stand-in out of a save
     // Switched off by the map: the touch returns at once (offsets.h).
     unsigned char on = 1;
     if (ReadAt(taker.item, FindField(map, "m_bEnabled", kFieldBoolean), on) && !on)
@@ -517,6 +530,8 @@ bool VR::PickupWouldTake(void* server, int touchOff) const
 bool VR::BlockWalkOverPickup(void* item, void* other) const
 {
     if (t_SpawningMag || (!t_TakingPickup && m_Game && other && other == ServerPlayer(m_Game) && IsStashItem(item)))
+        return true;
+    if (!t_TakingPickup && m_Game && other && other == ServerPlayer(m_Game) && (GunHasStandIn(item) || MarkedStandIn(item)))
         return true;
     if (m_Game && other && other == ServerPlayer(m_Game))
         if (const int rounds = MarkedRounds(item); rounds == 0 || (rounds > 0 && !t_TakingPickup && DroppedMagWaits(item)))
@@ -809,7 +824,8 @@ void VR::UpdatePickupTargets(const Vector& body)
                 const void* map = DataMapOf(c.server);
                 // Nothing to get from it any more: not in red either, the outline showed a magazine (user 2026-12-27).
                 char cls[64];
-                if (map && bmvr::StashOn() && DroppedGunEmptied(c.index) && OwnsWeapon(player, ClassName(c.server, cls), m_Game))
+                const DroppedGun::Def* gun = map && bmvr::StashOn() && DroppedGunEmptied(c.index) ? DroppedGun::Of(ClassName(c.server, cls)) : nullptr;
+                if (gun && OwnsWeapon(player, gun->weapon, m_Game))
                     continue;
                 // An empty magazine can be taken in the hand, red all the same (user 2026-12-28).
                 if (!(bmvr::StashOn() && IsEmptyMagazine(c.index))
@@ -1286,7 +1302,92 @@ bool VR::DroppedGunEmptied(int entityIndex) const
     for (const EmptiedGun& g : m_EmptiedGuns)
         if (entityIndex > 0 && g.index.load(std::memory_order_acquire) == entityIndex)
             return true;
+    for (const StandIn& s : m_StandIns)
+        if (entityIndex > 0 && s.gun.load(std::memory_order_acquire) == entityIndex)
+            return true;
     return false;
+}
+
+const VR::StandIn* VR::StandInOf(const void* item) const
+{
+    for (const StandIn& s : m_StandIns)
+        if (item && s.gun.load(std::memory_order_relaxed) && s.itemEnt == item && m_StandInEpoch == m_LoadEpoch)
+            return &s;
+    return nullptr;
+}
+
+bool VR::GunHasStandIn(const void* gun) const
+{
+    for (const StandIn& s : m_StandIns)
+        if (gun && s.gun.load(std::memory_order_relaxed) && s.gunEnt == gun && m_StandInEpoch == m_LoadEpoch)
+            return true;
+    return false;
+}
+
+void VR::EndStandIn(StandIn& s, void* player, const char* why)
+{
+    Game::logMsg("Put away: magazine %d out of the map's gun %d: %s", s.item, s.gun.load(std::memory_order_relaxed), why);
+    if (m_Game->ServerEntityByIndex(s.item) == s.itemEnt)
+        SendEntityInput(s.itemEnt, "Kill", player);
+    s.gun.store(0, std::memory_order_release);
+    s.item = 0;
+    s.gunEnt = s.itemEnt = nullptr;
+    s.spent = false;
+}
+
+void VR::StandInServerTick(void* player, double now)
+{
+    if (m_StandInEpoch != m_LoadEpoch)
+    {
+        m_StandInEpoch = m_LoadEpoch;
+        for (StandIn& s : m_StandIns)   // entities of another world now; one that was saved: AmmoDropServerTick
+        {
+            s.gun.store(0, std::memory_order_release);
+            s.item = 0;
+            s.gunEnt = s.itemEnt = nullptr;
+            s.spent = false;
+        }
+    }
+    for (StandIn& s : m_StandIns)
+    {
+        const int gun = s.gun.load(std::memory_order_relaxed);
+        if (!gun)
+            continue;
+        const bool gunThere = m_Game->ServerEntityByIndex(gun) == s.gunEnt;
+        if (s.spent)
+        {
+            // It went straight into the gun in the hand, its rounds are in the reserve already (CreditDroppedMagazine). The map's
+            // gun goes by its own touch, with an empty reserve (it stays when the player has no room) that is put back.
+            int type = -1, have = 0;
+            const int off = gunThere ? (ItemAmmoRoom(s.gunEnt, player, m_Game, &type), Offsets::kServerPlayer_Ammo + type * 4) : 0;
+            if (gunThere && type >= 0 && type < 32 && ReadAt(player, off, have) && m_Game->WriteServerReserve(type, 0))
+            {
+                const uintptr_t touch = ServerBase() + Offsets::kCBasePickup_PickupTouch_Server;
+                t_TakingPickup = true;
+                BMVR_TRY { reinterpret_cast<void(__thiscall*)(void*, void*)>(touch)(s.gunEnt, player); }
+                __except (EXCEPTION_EXECUTE_HANDLER) {}
+                t_TakingPickup = false;
+                m_Game->WriteServerReserve(type, have);
+            }
+            // Still there: never its rounds twice.
+            if (gunThere && m_Game->ServerEntityByIndex(gun) == s.gunEnt && !(IntField(s.gunEnt, DataMapOf(s.gunEnt), "m_iEFlags", 0) & kEFL_KILLME))
+                SendEntityInput(s.gunEnt, "Kill", player);
+            int now = -1;
+            ReadAt(player, off, now);
+            Game::logMsg("Put away: the map's gun %d is spent, reserve %d -> %d (its rounds are in already)", gun, have, now);
+            EndStandIn(s, player, "went into the gun in the hand");
+            continue;
+        }
+        if (HeavyProps::HeldIn(0).index == s.item || HeavyProps::HeldIn(1).index == s.item)
+            s.heldT = now;
+        constexpr double kGoneMs = 750.0;   // also from hand to hand, and until the new one is in the hand
+        if (m_Game->ServerEntityByIndex(s.item) != s.itemEnt)
+            EndStandIn(s, player, "gone, the rounds stay in the gun");
+        else if (!gunThere)
+            EndStandIn(s, player, "the gun is gone");
+        else if (now - s.heldT > kGoneMs)
+            EndStandIn(s, player, "let go, back in the gun");
+    }
 }
 
 // Use pressed with an item lit for that hand: into the hand with it. False = not one of these, taken at once as before.
@@ -1310,9 +1411,10 @@ bool VR::StashOnUsePress(int h)
     ClassName(ent, cls);
     const StashPlace place = ItemStashPlace(index);
     const DroppedGun::Def* dropped = DroppedGun::Of(cls);
-    if (dropped && !(OwnsWeapon(player, cls, m_Game) && AmmoZoneName()))
+    if (dropped && !(OwnsWeapon(player, dropped->weapon, m_Game) && AmmoZoneName()))
         dropped = nullptr;
-    if (dropped && bmvr::g_StashFloorMag)
+    // The map's own goes when its rounds are put away: never out of the other hand.
+    if (dropped && (bmvr::g_StashFloorMag || DroppedGun::Placed(cls)))
     {
         m_StashPull = index;
         m_StashPullHand = h;
@@ -1375,6 +1477,7 @@ void VR::StashServerTick(void* player)
     for (PulledMagItem& m : m_PulledMags)
         if (const int i = m.index.load(std::memory_order_relaxed); i && m_Game->ServerEntityByIndex(i) != m.server)
             m.index.store(0, std::memory_order_relaxed);
+    StandInServerTick(player, now);
     if (!bmvr::StashOn())
     {
         m_StashPull = m_StashWait = 0;
@@ -1428,15 +1531,24 @@ void VR::StashServerTick(void* player)
         const void* map = ent ? DataMapOf(ent) : nullptr;
         char cls[64];
         const int clipOff = map ? FindField(map, "m_iClip1", kFieldInteger) : -1;
-        int rounds = 0;
+        int rounds = 0, type = -1;
         Vector at{};
         QAngle ang{};
         void* mag = nullptr;
         const char* why = nullptr;
         const DroppedGun::Def* def = map ? DroppedGun::Of(ClassName(ent, cls)) : nullptr;
+        const bool placed = def && DroppedGun::Placed(cls);
+        StandIn* stand = nullptr;
+        for (StandIn& s : m_StandIns)
+            if (placed && !stand && !s.gun.load(std::memory_order_relaxed))
+                stand = &s;
+        if (placed)
+            ItemAmmoRoom(ent, player, m_Game, &type, &rounds);
         if (!def)
             why = "the gun is gone";
-        else if (!ReadAt(ent, clipOff, rounds) || rounds <= 0)
+        else if (placed && (!stand || GunHasStandIn(ent)))
+            why = "its rounds are in a hand";
+        else if ((!placed && !ReadAt(ent, clipOff, rounds)) || rounds <= 0)
             why = "no rounds in it";
         else if (!ReadAt(ent, FindField(map, "m_vecAbsOrigin", kFieldPositionVector), at) || !ReadAt(ent, FindField(map, "m_angAbsRotation", kFieldVector), ang))
             why = "no place";
@@ -1452,11 +1564,24 @@ void VR::StashServerTick(void* player)
         {
             m_StashWait = index;
             m_StashPullT = now;
-            WriteAt(ent, clipOff, 0);
-            NoteEmptiedGun(gun, ent);
+            if (stand)
+            {
+                WriteAt(mag, FindField(DataMapOf(mag), "m_iHealth", kFieldInteger), kMagMark | kStandInBit | std::clamp(rounds, 0, 255));
+                stand->item = index;
+                stand->gunEnt = ent;
+                stand->itemEnt = mag;
+                stand->heldT = now;
+                stand->spent = false;
+                stand->gun.store(gun, std::memory_order_release);
+            }
+            else
+            {
+                WriteAt(ent, clipOff, 0);
+                NoteEmptiedGun(gun, ent);
+            }
             m_StashHeld[m_StashPullHand][0] = m_StashHeld[m_StashPullHand][1] = mag;
             m_StashHeldT[m_StashPullHand] = now;
-            Game::logMsg("Put away: %s with %d rounds out of gun %d (%s) = entity %d", def->ammo, rounds, gun, def->weapon, m_StashWait);
+            Game::logMsg("Put away: %s with %d rounds out of gun %d (%s) = entity %d", def->ammo, rounds, gun, cls, m_StashWait);
         }
         if (why)
             Game::logMsg("Put away: no magazine out of entity %d: %s", gun, why);
@@ -1554,11 +1679,16 @@ int VR::CreditDroppedMagazine(void* player, void* item)
     const int rounds = MarkedRounds(item);
     void* gun = m_Game ? m_Game->ServerActiveWeapon() : nullptr;
     int type = -1, have = 0;
+    if (MarkedStandIn(item) && !StandInOf(item))
+        return 0;
     if (rounds <= 0 || !player || !gun || !ReadAt(gun, Offsets::kServerWeapon_PrimaryAmmoType, type) || type < 0 || type >= 32
         || !ReadAt(player, Offsets::kServerPlayer_Ammo + type * 4, have) || have < 0
         || !m_Game->WriteServerReserve(type, have + rounds))
         return 0;
     WriteAt(item, FindField(DataMapOf(item), "m_iHealth", kFieldInteger), kMagMark);   // empty until it is gone
+    for (StandIn& s : m_StandIns)
+        if (&s == StandInOf(item))
+            s.spent = true;
     Game::logMsg("Magazine item: %d rounds in it, reserve %d -> %d", rounds, have, have + rounds);
     return rounds;
 }
@@ -1819,7 +1949,13 @@ void VR::AmmoDropServerTick(void* player)
         // Lying since before a load: known again.
         for (const PickupCand& c : m_PickupCands)
             if (!c.carry && !IsPulledMagazine(c.index) && m_Game->ServerEntityByIndex(c.index) == c.server)
-                if (const int rounds = MarkedRounds(c.server); rounds >= 0)
+                if (MarkedStandIn(c.server))
+                {
+                    // Out of a save or another map: its rounds are in the gun it came from.
+                    Game::logMsg("Put away: magazine %d out of a map's gun, from before a load: cleared away", c.index);
+                    SendEntityInput(c.server, "Kill", player);
+                }
+                else if (const int rounds = MarkedRounds(c.server); rounds >= 0)
                 {
                     NotePulledMag(c.index, c.server, rounds);
                     for (DroppedMag& d : m_DroppedMags)
@@ -2026,6 +2162,18 @@ void VR::TakePickup(void* player, int index, int s)
         return;
     const bool left = s == 0;
     void* ent = m_Game->ServerEntityByIndex(index);
+    // Out of a gun the map placed: that gun is what is taken.
+    StandIn* stand = nullptr;
+    for (StandIn& s : m_StandIns)
+        if (&s == StandInOf(ent))
+            stand = &s;
+    if (stand)
+    {
+        index = stand->gun.load(std::memory_order_relaxed);
+        ent = m_Game->ServerEntityByIndex(index) == stand->gunEnt ? stand->gunEnt : nullptr;
+    }
+    else if (MarkedStandIn(ent))
+        return;
     const void* entMap = ent ? DataMapOf(ent) : nullptr;
     const int touchOff = entMap ? FindField(entMap, "m_pfnTouch", kFieldFunction) : -1;
     PickupTaker taker;
@@ -2083,6 +2231,13 @@ void VR::TakePickup(void* player, int index, int s)
     const bool taken = called && (removed || hidden);
     const bool physLeft = left != bmvr::g_LeftHanded;
     const vr::ETrackedControllerRole role = physLeft ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+    if (taken && stand)
+    {
+        int now = -1;
+        ReadAt(player, ammoOff, now);
+        Game::logMsg("Put away: the map's %s gave its rounds, reserve %d -> %d", cls, have, now);
+        EndStandIn(*stand, player, "put away");
+    }
     if (taken)
         m_PickupResult[s].store(1, std::memory_order_release);
     else
