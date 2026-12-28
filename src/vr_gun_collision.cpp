@@ -223,10 +223,12 @@ namespace
         { { 10.1f, -3.6f, -3.6f }, { 20.3f, -3.6f, -3.6f }, 1.5f },
         { { 10.3f, -4.0f, -12.8f }, { 10.8f, -3.7f, -8.4f }, 2.7f },
     } },
-    // v_mp5: 13722 verts, 99.7% inside (+0.75), worst 0.9 units out
-    { "mp5", 2, {
-        { { -2.1f, -4.4f, -6.2f }, { 26.2f, -4.4f, -6.2f }, 3.5f },
-        { { 23.6f, -4.3f, -10.5f }, { 0.5f, -4.9f, -10.5f }, 6.0f },
+    // v_mp5: 13722 verts, 99.7% inside (+0.75), worst 1.2 units out. By hand: the gun is 3 units wide and the fitted
+    // two parts were 12, it met the wall beside a door gap (user 2026-12-28). Lower and upper half, magazine + grip.
+    { "mp5", 3, {
+        { { -3.5f, -4.4f, -7.4f }, { 27.5f, -4.4f, -7.2f }, 2.2f },
+        { { -2.5f, -4.4f, -4.6f }, { 26.0f, -4.4f, -3.9f }, 2.0f },
+        { { 18.2f, -4.5f, -12.0f }, { 7.0f, -4.7f, -10.4f }, 2.0f },
     } },
     // v_shotgun: 35122 verts, 98.6% inside (+0.75), worst 3.4 units out
     { "shotgun", 2, {

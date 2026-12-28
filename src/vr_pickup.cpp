@@ -64,13 +64,13 @@ namespace
 
     // A door made of a model: a room door (prop_door_rotating), or a model that hangs on a brush door (Gordon's locker:
     // the battery behind it lit with the door shut, user 2026-12-28).
-    bool IsModelDoor(Game* game, const void* client)
+    bool IsModelDoor(Game* game, const void* handleEntity)
     {
         std::uint32_t h = 0xFFFFFFFFu;
         BMVR_TRY
         {
             using tGetRefEHandle = const std::uint32_t*(__thiscall*)(const void*);
-            if (const std::uint32_t* p = reinterpret_cast<tGetRefEHandle>((*static_cast<void** const*>(client))[2])(client))   // IHandleEntity
+            if (const std::uint32_t* p = reinterpret_cast<tGetRefEHandle>((*static_cast<void** const*>(handleEntity))[2])(handleEntity))   // IHandleEntity
                 h = *p;
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -103,8 +103,8 @@ namespace
         return door;
     }
 
-    // Line of sight: the world, its brush entities (doors, glass, crates of brushes; user 2026-12-23: items glowed
-    // behind them) and doors made of a model. Other props and items do not hide it.
+    // Line of sight: the world and its brush entities (doors, glass, crates of brushes; user 2026-12-23: items glowed
+    // behind them). Other props and items do not hide it.
     class SightFilter : public CTraceFilter
     {
     public:
@@ -112,11 +112,50 @@ namespace
         bool ShouldHitEntity(IHandleEntity* e, int) override
         {
             const char* m = e ? m_Game->GetEntityModelName(reinterpret_cast<C_BaseEntity*>(e)) : nullptr;
-            return m && (m[0] == '*' || IsModelDoor(m_Game, e));
+            return m && m[0] == '*';
         }
     private:
         Game* m_Game;
     };
+
+    // Doors made of a model, asked of the server: with the client's trace the locker still did not hide its battery
+    // (headset, 2026-12-28), while the server held the battery back at the door.
+    class ModelDoorFilter : public CTraceFilter
+    {
+    public:
+        explicit ModelDoorFilter(Game* game) : CTraceFilter(nullptr, 0), m_Game(game) {}
+        TraceType GetTraceType() const override { return TraceType::TRACE_ENTITIES_ONLY; }
+        bool ShouldHitEntity(IHandleEntity* e, int) override { return e && IsModelDoor(m_Game, e); }
+    private:
+        Game* m_Game;
+    };
+
+    // What the server has between a hand and the item it lights: a door named here is one the sight check misses.
+    void LogBetween(Game* game, const Vector& from, int item)
+    {
+        class AllBut : public CTraceFilter
+        {
+        public:
+            AllBut(const void* a, const void* b) : CTraceFilter(nullptr, 0), m_A(a), m_B(b) {}
+            bool ShouldHitEntity(IHandleEntity* e, int) override { return e && static_cast<const void*>(e) != m_A && static_cast<const void*>(e) != m_B; }
+        private:
+            const void* m_A; const void* m_B;
+        };
+        void* ent = game->ServerEntityByIndex(item);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        Vector at{};
+        if (!game->m_EngineTraceServer || !map || !ReadAt(ent, FindField(map, "m_vecAbsOrigin", kFieldPositionVector), at))
+            return;
+        AllBut filter(ent, game->ServerEntityByIndex(1));
+        Ray_t ray;
+        ray.Init(from, at + Vector(0.f, 0.f, 4.f));
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        game->m_EngineTraceServer->TraceRay(ray, MASK_SHOT_HULL, &filter, &tr);
+        if (tr.startsolid || tr.fraction < 1.f)
+            Game::logMsg("Pickup target %d: the server has something between at %.0f%% of the way (start solid %d, model door %d)", item,
+                tr.fraction * 100.f, tr.startsolid ? 1 : 0, tr.m_pEnt && IsModelDoor(game, tr.m_pEnt) ? 1 : 0);
+    }
 
     void TraceSight(Game* game, const Vector& from, const Vector& to, CGameTrace& tr)
     {
@@ -125,6 +164,14 @@ namespace
         ray.Init(from, to);
         tr.fraction = 1.f;
         game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &world, &tr);
+        if (tr.startsolid || !game->m_EngineTraceServer)
+            return;
+        ModelDoorFilter doors(game);
+        CGameTrace door{};
+        door.fraction = 1.f;
+        game->m_EngineTraceServer->TraceRay(ray, MASK_SHOT_HULL, &doors, &door);
+        if (!door.startsolid && door.fraction < tr.fraction)
+            tr = door;
     }
 
     // Where the hand looks from. A controller pushed through a wall or a shut vent is past it, though the glove is drawn
@@ -1151,6 +1198,8 @@ void VR::UpdatePickupTargets(const Vector& body)
                 ++s_logs;
                 Game::logMsg("Pickup target (%s hand): entity %d %s%s, nearness %.2f", s == 0 ? "off" : "gun", target[s],
                     glow[s].model, carry[s] ? " (carry)" : "", nearness[s]);
+                if (!carry[s])
+                    LogBetween(m_Game, pos[s], target[s]);
             }
         }
 }
