@@ -62,16 +62,57 @@ namespace
     std::atomic<bool> g_LastLitCarry[2]{};
     constexpr DWORD kLitGraceMs = 250;      // a prop lit until just before the press: the squeeze moved the aim
 
-    // Line of sight: the world and its brush entities (doors, glass, crates of brushes; user 2026-12-23: items glowed
-    // behind them). Props and other items do not hide it.
-    class BrushOnlyFilter : public CTraceFilter
+    // A door made of a model: a room door (prop_door_rotating), or a model that hangs on a brush door (Gordon's locker:
+    // the battery behind it lit with the door shut, user 2026-12-28).
+    bool IsModelDoor(Game* game, const void* client)
+    {
+        std::uint32_t h = 0xFFFFFFFFu;
+        BMVR_TRY
+        {
+            using tGetRefEHandle = const std::uint32_t*(__thiscall*)(const void*);
+            if (const std::uint32_t* p = reinterpret_cast<tGetRefEHandle>((*static_cast<void** const*>(client))[2])(client))   // IHandleEntity
+                h = *p;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        if ((h & 0xFFFFE000u) == 0x40000000u)   // a static prop: the rest is its place in the map's lump, no entity
+            return false;
+        const int index = static_cast<int>(h & Offsets::kEHandleEntryMask);
+        void* server = h != 0xFFFFFFFFu && index > 0 ? game->ServerEntityByIndex(index) : nullptr;
+        if (!server)
+            return false;
+        static struct { int index = 0; const void* server = nullptr; DWORD ms = 0; bool door = false; } s_known[16];   // game thread
+        auto& k = s_known[index % 16];
+        const DWORD now = GetTickCount();
+        if (k.index == index && k.server == server && now - k.ms < 1000)
+            return k.door;
+        bool door = false;
+        const void* ent = server;
+        for (int up = 0; ent && up < 4 && !door; ++up)   // itself, then what it hangs on
+        {
+            const void* map = DataMapOf(const_cast<void*>(ent));
+            door = map && (DataMapChainHas(map, "CBasePropDoor") || DataMapChainHas(map, "CBaseDoor"));
+            std::uint32_t parent = 0xFFFFFFFFu;
+            if (door || !map || !ReadAt(const_cast<void*>(ent), FindField(map, "m_hMoveParent", kFieldEHandle), parent) || parent == 0xFFFFFFFFu || !parent)
+                break;
+            ent = game->ServerEntityByIndex(static_cast<int>(parent & Offsets::kEHandleEntryMask));
+        }
+        k.index = index;
+        k.server = server;
+        k.ms = now;
+        k.door = door;
+        return door;
+    }
+
+    // Line of sight: the world, its brush entities (doors, glass, crates of brushes; user 2026-12-23: items glowed
+    // behind them) and doors made of a model. Other props and items do not hide it.
+    class SightFilter : public CTraceFilter
     {
     public:
-        explicit BrushOnlyFilter(Game* game) : CTraceFilter(nullptr, 0), m_Game(game) {}
+        explicit SightFilter(Game* game) : CTraceFilter(nullptr, 0), m_Game(game) {}
         bool ShouldHitEntity(IHandleEntity* e, int) override
         {
             const char* m = e ? m_Game->GetEntityModelName(reinterpret_cast<C_BaseEntity*>(e)) : nullptr;
-            return m && m[0] == '*';
+            return m && (m[0] == '*' || IsModelDoor(m_Game, e));
         }
     private:
         Game* m_Game;
@@ -79,7 +120,7 @@ namespace
 
     void TraceSight(Game* game, const Vector& from, const Vector& to, CGameTrace& tr)
     {
-        BrushOnlyFilter world(game);
+        SightFilter world(game);
         Ray_t ray;
         ray.Init(from, to);
         tr.fraction = 1.f;
