@@ -8602,6 +8602,11 @@ namespace
             ButtonInfo z;
             if (!map || !ClassIs(map, "CBreakable") || !ReadBox(ent, map, z, kZoneMaxHu))
                 continue;
+            // Glass that only the map breaks is none to smash first: the cover on Blast Pit's FIRE button goes by a trigger
+            // on the way there, and would keep the button shut without it. No other big button has one (all maps, 2026-12-28).
+            constexpr int kSfBreakTriggerOnly = 1;
+            if (int flags = 0; ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) && (flags & kSfBreakTriggerOnly))
+                continue;
             out.push_back(Pane{ i, z.origin + z.f * ((z.mn[0] + z.mx[0]) * 0.5f) - z.r * ((z.mn[1] + z.mx[1]) * 0.5f)
                 + z.u * ((z.mn[2] + z.mx[2]) * 0.5f) });
         }
