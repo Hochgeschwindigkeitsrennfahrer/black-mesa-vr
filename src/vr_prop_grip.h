@@ -163,6 +163,9 @@ namespace PropGrip
     {
         M34 prop;                 // prop -> hand frame at the grab
         V3 aim{ 1.f, 0.f, 0.f };  // which way the hand points (hand frame): where a prop out of reach was grabbed
+        // Flares and magazines (user 2026-12-28): however it lay, `up` (prop space) goes to the thumb's side and `at` into the palm.
+        V3 up{ 0.f, 0.f, 0.f }, at{ 0.f, 0.f, 0.f };   // up 0 = held as it was grabbed
+        bool Upright() const { return FingerFit::Dot(up, up) > 0.25f; }
     };
 
     // Between two rigid poses, share 0..1 of the way (the turn along its shortest arc).

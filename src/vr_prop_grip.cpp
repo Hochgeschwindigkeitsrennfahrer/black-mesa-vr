@@ -924,7 +924,13 @@ namespace PropGrip
         float Fitter::Moved(const M34& prop) const
         {
             const float side = Len(prop.Point(m_Anchor) - m_Start.Point(m_Anchor)) / m_MoveMax, turn = TurnAngle(prop, m_Start) / m_TurnMax;
-            return 0.45f * side * side + (turn < 1.f ? turn * turn : 1.f + (turn - 1.f) * 1.8f) + std::max(0.f, turn - m_TurnWall) * 8.f;
+            float cost = 0.45f * side * side + (turn < 1.f ? turn * turn : 1.f + (turn - 1.f) * 1.8f) + std::max(0.f, turn - m_TurnWall) * 8.f;
+            if (G.Upright())   // round the knuckle line it may turn as any prop, over to a side hardly
+            {
+                const float tilt = std::acos(std::clamp(Dot(Unit(prop.Dir(G.up)), H.k), -1.f, 1.f)) / Rad(16.f);
+                cost += tilt * tilt;
+            }
+            return cost;
         }
 
         float Fitter::Misses(const Eval& e, int from, V3* fingers, int* touching) const
@@ -1131,8 +1137,19 @@ namespace PropGrip
 
         bool Fitter::Run(Hold& out, const std::function<void(const Hold&)>& early)
         {
-            const M34 to = FingerFit::Hand::Inverse(G.prop);
             m_Start = G.prop;
+            if (G.Upright())
+            {
+                V3 up = Unit(m_Start.Dir(G.up));
+                if (Dot(up, H.k) < -0.95f)   // upside down: over the fingers, not any way round
+                {
+                    m_Start = TurnedAbout(m_Start, Turn(H.n, kPi * 0.5f), H.c);
+                    up = Unit(m_Start.Dir(G.up));
+                }
+                m_Start = TurnedAbout(m_Start, TurnTo(up, H.k, kPi), H.c);
+                m_Start.Move(H.c + H.n * 0.5f - m_Start.Point(G.at));
+            }
+            const M34 to = FingerFit::Hand::Inverse(m_Start);
             Mesh::Hit h;
             const V3 palm = to.Point(H.c), aim = Unit(to.Dir(G.aim));
             const float radius = M.Radius();

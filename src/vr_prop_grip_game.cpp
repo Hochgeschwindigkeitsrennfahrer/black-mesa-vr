@@ -59,6 +59,8 @@ namespace PropGrip
             V3 lo, hi;
             bool boxOnly = false;   // only the triangles in lo..hi
             Hold known;             // ok: held so, nothing to fit
+            Hold start;             // ok: the fit starts from this one's place, not from the grab
+            V3 up, at;              // Grab's, in the entity's space
             int shells = 0;         // this many shells are drawn in the item's place (vr_shell_bundle.h)
             Clock::time_point asked;
             float gameMs = 0.f;        // what collecting it cost the game thread
@@ -157,6 +159,13 @@ namespace PropGrip
                 if (const size_t n = std::strlen(a.model); model.size() > n && _stricmp(model.c_str() + model.size() - n, a.model) == 0)
                     return bmvr::IsBlueShift() && a.weapon == MagReload::kWeaponCrossbow ? nullptr : &a;   // its hold is a single bolt's
             return nullptr;
+        }
+
+        // A flare is held with its fuse up at the thumb (user 2026-12-28: it burned in the palm). Model space: the fuse is at z +6.
+        constexpr float kFlareInPalm = -1.5f;
+        bool IsFlare(const std::string& model)
+        {
+            return model.size() >= 9 && _stricmp(model.c_str() + model.size() - 9, "flare.mdl") == 0;
         }
 
         // The bones of a static prop come without the item's scale, which the draw puts on round the entity's place. Without
@@ -338,6 +347,11 @@ namespace PropGrip
             return mesh;
         }
 
+        float TiltOf(const M34& prop, const V3& up, const V3& k)
+        {
+            return std::acos(std::clamp(FingerFit::Dot(FingerFit::Unit(prop.Dir(up)), k), -1.f, 1.f)) * 57.29578f;
+        }
+
         void Work(const Job& j)
         {
             const std::string name = j.shells ? std::to_string(j.shells) + " shotgun shells" : j.parts.empty() ? "brush prop" : j.parts[0].model;
@@ -348,6 +362,21 @@ namespace PropGrip
             Grab grab = j.grab;
             if (j.glove->mirrored)
                 grab.prop = Mirrored(grab.prop);
+            grab.up = j.up;
+            grab.at = j.at;
+            if (j.glove->mirrored)
+            {
+                grab.up.y = -grab.up.y;
+                grab.at.y = -grab.at.y;
+            }
+            if (j.start.ok)
+            {
+                // Another size than the pouch's: turned as that one, the fingers fitted.
+                const M34 back = FingerFit::Hand::Inverse(j.start.prop);
+                grab.prop = j.start.prop;
+                grab.up = back.Dir(j.glove->hand.k);
+                grab.at = back.Point(j.glove->hand.c + j.glove->hand.n * 0.5f);
+            }
             std::shared_ptr<const Mesh> mesh;
             if (j.shells)
             {
@@ -422,10 +451,15 @@ namespace PropGrip
             else if (hold.baked)
                 Game::logMsg("Prop grip: %s in the %s hand as one from the pouch, %.0f ms after the grab", name.c_str(), j.left ? "left" : "right", MsSince(j.asked));
             else
+            {
+                if (grab.Upright())
+                    Game::logMsg("Prop grip: %s held upright in the %s hand, %.0f deg off the thumb's side (as it lay: %.0f)", name.c_str(), j.left ? "left" : "right",
+                        TiltOf(hold.prop, grab.up, j.glove->hand.k), TiltOf(j.glove->mirrored ? Mirrored(j.grab.prop) : j.grab.prop, grab.up, j.glove->hand.k));
                 Game::logMsg("Prop grip: %s, %zu triangles: %s, touching %s%s%s%s%s%s, moved %.1f u, turned %.0f deg, cost %.2f; game thread %.2f ms, mesh %.1f ms, fit %.1f ms (%d tries), %.0f ms after the grab; first guess after %.0f ms, cost %.2f, core %lu",
                     name.c_str(), mesh->Triangles(), KindName(hold.kind), hold.touch & 1 ? "T" : "-", hold.touch & 2 ? "I" : "-", hold.touch & 4 ? "M" : "-",
                     hold.touch & 8 ? "R" : "-", hold.touch & 16 ? "P" : "-", hold.touch & 32 ? " palm" : "", hold.moved, hold.turned, hold.cost, j.gameMs, loadMs, fitMs, hold.tries,
                     MsSince(j.asked), guessMs, guessed.cost, GetCurrentProcessorNumber());
+            }
             const auto solid = mesh ? PropTouch::MakeSolid(mesh, j.glove->mirrored) : nullptr;
             std::lock_guard<std::mutex> lock(S.lock);
             Slot& h = Of(j.left);
@@ -748,17 +782,20 @@ namespace PropGrip
                 for (int i = 0; i < partCount; ++i)
                     studio(parts[i]);
             const bool ours = game->m_VR && game->m_VR->IsPulledMagazine(index) && job->parts.size() == 1 && !job->parts[0].bones.empty();
-            const HeldAmmo* ammo = ours && job->glove->mag.ok ? HeldAmmoOf(job->parts[0].model) : nullptr;
+            const bool single = job->parts.size() == 1 && !job->parts[0].bones.empty();
+            const HeldAmmo* const kind = single && job->glove->mag.ok ? HeldAmmoOf(job->parts[0].model) : nullptr;
+            const HeldAmmo* ammo = ours ? kind : nullptr;
             const bool dropped = ammo && game->m_VR->PulledRounds(index) >= 0;   // out of the player's gun: at the gun's size
             float drawnAt[12];
             int none = 0;
-            if (ammo && ammo->weapon == MagReload::kWeaponRpg && !game->m_VR->PulledMagDrawn(index, drawnAt, none))
+            // Off the map's floor, or a rocket: as the gun's own only if it is drawn so.
+            if (ammo && (!dropped || ammo->weapon == MagReload::kWeaponRpg) && !game->m_VR->PulledMagDrawn(index, drawnAt, none))
             {
                 if (MsSince(job->asked) < 100.f)
                     return;
-                ammo = nullptr;   // drawn as the canister it is
+                ammo = nullptr;   // drawn as the item it is
             }
-            if (ammo && (dropped || ammo->weapon == MagReload::kWeaponMp5))
+            if (ammo)
             {
                 M34& b = job->parts[0].bones[0];
                 if (AmmoItem::Def def; dropped && AmmoItem::Of(ammo->weapon, def))
@@ -773,6 +810,17 @@ namespace PropGrip
                     return;
                 if (job->shells)
                     ScaleBone(job->parts[0].bones[0], job->entity, size);
+            }
+            if (!job->known.ok && job->parts.size() == 1)
+            {
+                if (IsFlare(job->parts[0].model))
+                {
+                    const M34 in = Mul(FingerFit::Hand::Inverse(job->entity), job->parts[0].world);
+                    job->up = FingerFit::Unit(in.Dir({ 0.f, 0.f, 1.f }));
+                    job->at = in.Point({ 0.f, 0.f, kFlareInPalm });
+                }
+                else if (kind && kind->weapon != MagReload::kWeaponRpg)
+                    job->start = MagHold(*job->glove, Mul(FingerFit::Hand::Inverse(job->entity), job->parts[0].bones[0]), *kind);
             }
         }
         std::lock_guard<std::mutex> lock(S.lock);

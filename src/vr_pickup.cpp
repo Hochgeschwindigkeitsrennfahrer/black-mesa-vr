@@ -1471,7 +1471,7 @@ bool VR::StashOnUsePress(int h)
     else
     {
         // The same magazine, whether out of a gun or off the floor.
-        if (!std::strcmp(cls, "item_ammo_mp5") || !std::strcmp(cls, "item_ammo_glock"))
+        if (!std::strcmp(cls, "item_ammo_mp5") || !std::strcmp(cls, "item_ammo_glock") || !std::strcmp(cls, "item_ammo_crossbow"))
             NotePulledMag(index, ent);
         Game::logMsg("Put away: entity %d (%s) into the %s hand, goes to the %s", index, cls, h == 0 ? "left" : "right",
             place == StashPlace::Pouch ? "ammo pouch" : "chest");

@@ -5,6 +5,8 @@
 //   ... HAND_GLOVE.txt --props MESHES.bin OUT.bin [name part] [threads]
 // The same over real models (MESHES.bin: count, then name length, vertices, triangles, name, floats, ints); one line per
 // prop and grab, and the posed gloves in OUT.bin.
+//   ... HAND_GLOVE.txt --upright MESHES.bin OUT.bin
+// Flares (Grab::up = the models' z): grabbed any way up, 40 times each, held with z at the thumb's side.
 #include "hand_glove.h"
 #include "vr_prop_grip.h"
 
@@ -209,7 +211,8 @@ int main(int argc, char** argv)
     if (!h.ok)
         return std::fprintf(stderr, "no hand in %s\n", argv[1]), 2;
 
-    const bool props = argc > 4 && std::string(argv[2]) == "--props";
+    const bool upright = argc > 4 && std::string(argv[2]) == "--upright";
+    const bool props = upright || (argc > 4 && std::string(argv[2]) == "--props");
     std::vector<Model> models;
     if (props)
     {
@@ -233,6 +236,60 @@ int main(int argc, char** argv)
     }
     else
         models = Shapes();
+
+    if (upright)
+    {
+        std::atomic<size_t> next{ 0 };
+        std::vector<std::string> said(models.size());
+        std::atomic<int> bad{ 0 };
+        std::vector<std::thread> pool;
+        for (size_t t = 0; t < std::min<size_t>(models.size(), 6); ++t)
+            pool.emplace_back([&] {
+                for (size_t i; (i = next++) < models.size();)
+                {
+                    Mesh m;
+                    m.Build(models[i].v, models[i].t);
+                    std::mt19937 rng(11);
+                    std::normal_distribution<float> u;
+                    float lo = 1e9f, hi = -1e9f, worst = 0.f, sum = 0.f, in = 0.f, least = 9.f;
+                    for (const V3& v : models[i].v) { lo = std::min(lo, v.z); hi = std::max(hi, v.z); }
+                    int made = 0, tilted = 0, thin = 0, flipped = 0;
+                    constexpr int kN = 40;
+                    for (int n = 0; n < kN; ++n)
+                    {
+                        Grab g;
+                        V3 x = Unit({ u(rng), u(rng), u(rng) }), z = Unit({ u(rng), u(rng), u(rng) });
+                        if (n == 0) { x = h.f; z = h.k * -1.f; }   // exactly upside down
+                        z = Unit(z - x * Dot(x, z));
+                        const V3 y = Cross(z, x);
+                        for (int r = 0; r < 3; ++r) { g.prop.m[r][0] = (&x.x)[r]; g.prop.m[r][1] = (&y.x)[r]; g.prop.m[r][2] = (&z.x)[r]; }
+                        g.up = { 0.f, 0.f, 1.f };
+                        g.at = { 0.f, 0.f, lo + (hi - lo) * 0.38f };
+                        g.prop.Move(h.c + h.n * (n % 4 * 6.f) - g.prop.Point(g.at));   // in the hand .. out of reach
+                        flipped += Dot(z, h.k) < 0.f;
+                        Hold o;
+                        if (!Fit(h, m, g, o)) continue;
+                        ++made;
+                        const Seen s = Measure(gl, h, m, o);
+                        const float tilt = std::acos(std::clamp(Dot(Unit(o.prop.Dir(g.up)), h.k), -1.f, 1.f)) * 57.29578f;
+                        worst = std::max(worst, tilt); sum += tilt; tilted += tilt > 30.f;
+                        for (const float d : s.in) in = std::max(in, d);
+                        int touch = 0;
+                        for (int f = 0; f < 5; ++f) touch += s.gap[f] < 0.15f;
+                        thin += touch < 3;
+                        least = std::min(least, static_cast<float>(touch));
+                    }
+                    char b[256];
+                    std::snprintf(b, sizeof b, "%s: held %d of %d (%d lay upside down), tilt mean %.0f worst %.0f deg, over 30 deg %d, deepest skin %.1f mm, under 3 fingers on it %d (least %.0f)",
+                        models[i].name.c_str(), made, kN, flipped, sum / std::max(made, 1), worst, tilted, in / kMm, thin, least);
+                    said[i] = b;
+                    if (made < kN || tilted || in > 3.f * kMm) { said[i] += "  ^ BAD"; ++bad; }
+                }
+            });
+        for (std::thread& t : pool) t.join();
+        for (const std::string& l : said) std::puts(l.c_str());
+        return bad ? 1 : 0;
+    }
 
     struct Row { bool made = false; Hold hold; Seen seen; M34 grab; float ms = 0.f; };
     std::vector<std::array<Row, kGrabs>> rows(models.size());

@@ -3,7 +3,7 @@
 // dropped MP5, or picked up (vr_pickup.cpp). The item is w_9mmarclip, a block of 28 triangles; drawn in its place is the magazine of the
 // gun in the hand (v_mp5, every other bone folded away), as large as one from the pouch (user 2026-12-26).
 // Out of a shotgun: up to three of its shells in place of the box; a rocket in place of its canister. A glock's and a
-// crossbow's only out of the player's gun (rounds noted); off the floor they are the items themselves. False: draw the item itself.
+// crossbow's too, also off the floor once in a hand (user 2026-12-28: held as from the pouch). False: draw the item itself.
 bool DrawPulledMag(void* ecx, void* state, const ModelRenderInfo_t& info, const void* itemBones)
 {
     const auto refuse = [](const char* why) {
@@ -30,10 +30,9 @@ bool DrawPulledMag(void* ecx, void* state, const ModelRenderInfo_t& info, const 
             fit = &f;
     if (item == PulledMag::kRocket.item)
         fit = &PulledMag::kRocket;
-    if (rounds >= 0)
-        for (const PulledMag::Fit* f : { &PulledMag::kXbow, &PulledMag::kGlock })
-            if (f->item == item)
-                fit = f;
+    for (const PulledMag::Fit* f : { &PulledMag::kXbow, &PulledMag::kGlock })
+        if (f->item == item)
+            fit = f;
     if (!fit)
         return refuse("another item model");
     MdlCacheApi& mc = MdlCache();
@@ -90,7 +89,7 @@ bool DrawPulledMag(void* ecx, void* state, const ModelRenderInfo_t& info, const 
                 bones[b][r][3] = at[r];
     }
     if (fit == &PulledMag::kXbow)
-        for (int i = 0; i < std::min(rounds, static_cast<int>(std::size(PulledMag::kXbowBolts))); ++i)
+        for (int i = 0; i < std::min(rounds < 0 ? 99 : rounds, static_cast<int>(std::size(PulledMag::kXbowBolts))); ++i)
             if (const int b = FindStudioBoneIndex(w.hdr, PulledMag::kXbowBolts[i].bone); b >= 0 && b < n)
                 PulledMag::BoltAt(bones[mag], PulledMag::kXbowBolts[i], bones[b]);
     static_assert(PulledMag::kGlock.outline == ReloadGhost::kGlockMag && PulledMag::kFits[0].outline == ReloadGhost::kMp5Mag && PulledMag::kShell.outline == ReloadGhost::kShotgunShell
