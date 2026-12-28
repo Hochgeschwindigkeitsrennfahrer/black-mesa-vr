@@ -293,6 +293,7 @@ namespace bmvr
     extern float g_DryFireHapticStrength;
     // The heartbeat in both controllers while health is low (LowHealthHaptic, vr_heartbeat.h).
     extern bool g_LowHealthHaptic;
+    extern float g_HeartbeatStrength;   // its first beat, 0..1; the second is two thirds of it
     extern bool g_HideCrosshair;
     extern bool g_MatchHmdHz;
     extern bool g_DisableViewBob;

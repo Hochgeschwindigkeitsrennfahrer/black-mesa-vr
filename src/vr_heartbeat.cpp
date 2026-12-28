@@ -56,7 +56,7 @@ void VR::UpdateHeartbeat()
     // Row "Low health vibration"; off, the HUD still pulses.
     if (bmvr::g_LowHealthHaptic)
         for (const auto hand : { vr::TrackedControllerRole_LeftHand, vr::TrackedControllerRole_RightHand })
-            Buzz(dub ? bmvr::haptics::Ev::HeartDub : bmvr::haptics::Ev::HeartLub, hand);
+            Buzz(dub ? bmvr::haptics::Ev::HeartDub : bmvr::haptics::Ev::HeartLub, hand, bmvr::g_HeartbeatStrength);
     s_nextMs = now + static_cast<uint32_t>((dub ? pace.rest : pace.dub) * 1000.f + 0.5f);
     s_dubNext = !dub;
 }

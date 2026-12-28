@@ -287,6 +287,7 @@ namespace bmvr
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
     bool g_LowHealthHaptic = true;
+    float g_HeartbeatStrength = 0.15f;   // 0.40 drowned everything else (headset 2026-12-28)
     float g_LastShotHapticStrength = 1.f;
     float g_DryFireHapticStrength = 0.8f;
     static bool g_FlashlightFromSeen = false;
@@ -1778,6 +1779,8 @@ namespace bmvr
                 g_HapticScale[0] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
             else if (std::strcmp(n, "HapticScaleReload") == 0)
                 g_HapticScale[1] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "HeartbeatStrength") == 0)
+                g_HeartbeatStrength = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "HapticScaleWorld") == 0)
                 g_HapticScale[2] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
             else if (std::strcmp(n, "HapticScaleUi") == 0)
