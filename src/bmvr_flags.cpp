@@ -776,7 +776,7 @@ namespace bmvr
     float g_VentSmashDamage = 12.f;
     // Windows and glass panes broken by a hard blow with the held gun or a bare hand (user 2026-12-28: "clear intent, so
     // sufficient speed"). Speeds are starting values, headset tuning pending.
-    float g_SmashWindowGunCmS = 200.f, g_SmashWindowHandCmS = 250.f;
+    float g_SmashWindowGunCmS = 225.f, g_SmashWindowHandCmS = 250.f;
     // Swung or thrown props break windows, vents and fire-box glass (user 2026-12-24). Player row, on.
     bool g_PropSmash = true;
     float g_PropSmashCmS = 250.f, g_PropSmashThrowCmS = 500.f, g_PropSmashLightCmS = 900.f;   // starting values, headset tuning pending
