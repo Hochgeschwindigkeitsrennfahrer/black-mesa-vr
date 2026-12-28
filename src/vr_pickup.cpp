@@ -711,7 +711,16 @@ bool VR::BlockWalkOverPickup(void* item, void* other) const
     if (m_Game && other && other == ServerPlayer(m_Game))
         if (const int rounds = MarkedRounds(item); rounds == 0 || (rounds > 0 && !t_TakingPickup && DroppedMagWaits(item)))
             return true;   // the touch gives a full magazine: never for an empty one
-    if (t_TakingPickup || bmvr::g_PickupMode >= 0.5f || !m_PickupWalked || !m_IsVREnabled || !m_ControllerPoseValid || !m_Game || !item
+    // Until the player has walked off from where a load or the map put them, what lies there is the game's to give: that,
+    // not all within the first steps (a health kit 93 units off was taken, headset 2026-12-28).
+    auto liesAtStart = [&] {
+        constexpr float kReach = 40.f;   // the player's box and the item's, per side
+        const void* im = DataMapOf(item);
+        Vector at{};
+        return !im || !ReadAt(item, FindField(im, "m_vecAbsOrigin", kFieldPositionVector), at)
+            || (std::fabs(at.x - m_PickupStart.x) < kReach && std::fabs(at.y - m_PickupStart.y) < kReach);
+    };
+    if (t_TakingPickup || bmvr::g_PickupMode >= 0.5f || !item || (!m_PickupWalked && liesAtStart()) || !m_IsVREnabled || !m_ControllerPoseValid || !m_Game || !item
         || !other || other != ServerPlayer(m_Game))
         return false;
     const void* map = DataMapOf(item);
