@@ -1,6 +1,7 @@
 #pragma once
 #include "vr_mag_palm.h"
 #include "vr_clip_hand_poses.h"
+#include "vr_grip_approach.h"
 
 // The left hand on the Glock's slide taken from any side, anywhere along it (user 2026-12-24: only the rear part could be
 // held). Same layout as vr_clip_hand_poses.h. Fitted with the skinned hand meshes of both games to the gun's profile, which is
@@ -188,9 +189,6 @@ namespace GlockSlideGrip
     // its palm comes down on the slide.
     inline constexpr float kBehindPinch = 1.17f;
     inline constexpr float kBehindMax = 0.6f;
-    // How far the fingers point along the gun (cosine) for either: within 63 degrees (hands from behind came in at 0.52 to 0.95, across the gun at about 0).
-    inline constexpr float kBehindAlong = 0.45f;
-
     // The grip for a hand whose back points angleDeg from up toward the right.
     inline bool At(float angleDeg, ClipHandPose::Pose& out)
     {
@@ -206,5 +204,19 @@ namespace GlockSlideGrip
         MagPalm::ToRows(MagPalm::Inverse(MagPalm::Mix(MagPalm::Inverse(p), MagPalm::Inverse(q), k, kKnuckle)), out.object);
         MagPalm::OpenFingers(out.fingers, kKeys[i + 1].fingers, k);
         return true;
+    }
+
+    // Taken from behind, or from the side? The side, unless the grip from behind turns the hand this much less (degrees):
+    // it is palm down. Chosen by the fingers' direction alone, it took every hand from the left with its palm to the gun and
+    // turned it 60 to 90 degrees, the wrist's underside up (headset, 2026-12-28). Near the limit it keeps the grip it has.
+    inline constexpr float kBehindNearer = 30.f, kBehindStay = 10.f;
+    // wrist: the free hand's, in the slide bone's axes (x muzzle, y up, z right); side: At's grip for it.
+    inline bool Behind(const MagPalm::Xf& wrist, const ClipHandPose::Pose& side, bool had, bool hadBehind)
+    {
+        MagPalm::Xf b, s;
+        if (!MagPalm::FromRows(kBehind.object, b) || !MagPalm::FromRows(side.object, s))
+            return false;
+        const float nearer = GripApproach::TurnDeg(wrist, MagPalm::Inverse(s)) - GripApproach::TurnDeg(wrist, MagPalm::Inverse(b));
+        return nearer > kBehindNearer + (had ? (hadBehind ? -kBehindStay : kBehindStay) : 0.f);
     }
 }
