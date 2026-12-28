@@ -64,6 +64,8 @@ namespace PropWeight
             { "wood_board", 2.5f, 1 }, { "bench", 14.f, 2 }, { "cattle_skull", 5.f, 1 }, { "lantern", .9f, 1 },
             // radios
             { "prc77", 7.f, 1 }, { "army_radio", 22.f, 2 }, { "reciever", 7.f, 1 }, { "receiver", 7.f, 1 },
+            // dead ones: 15 kg in the game and a wide box with the legs out, which made it a thing for both hands (user 2026-12-28)
+            { "headcrab", 5.f, 1 }, { "bebcrab", 1.5f, 1 },
             // Vortigaunts
             { "vort_pot", 6.f, 1 }, { "vort_vase01", 6.f, 1 }, { "vort_vase", 20.f, 2 },
         };

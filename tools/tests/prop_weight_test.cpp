@@ -98,6 +98,10 @@ int main(int argc, char** argv)
     Check(kg("models/props_generic/bm_supplycrate01.mdl", 20.f, { 47, 45, 27 }).hands == 1, "supply crate: one hand", 1.f);
     Check(kg("models/props_junk/cardboardbox04.mdl", 3.f, { 25, 19, 12 }).hands == 2, "large cardboard box: both hands", 2.f);
     Check(kg("models/props_junk/cardboardbox01b.mdl", 1.f, { 14, 10, 11 }).hands == 1, "small cardboard box: one hand", 1.f);
+    for (const float d : { 11.95f, 15.f })   // its first body, all of it
+        Check(kg("models/xenians/headcrab.mdl", d, { 28.4f, 17.9f, 16.6f }).hands == 1, "dead headcrab: one hand", d);
+    Check(kg("models/xenians/bebcrab.mdl", 5.f, { 22.3f, 22.1f, 12.8f }).hands == 1, "dead baby headcrab: one hand", 5.f);
+    Check(kg("models/xenians/houndeye.mdl", 30.f, { 58.4f, 35.7f, 47.8f }).hands == 2, "dead houndeye: both hands", 30.f);
     Check(kg("models/props_junk/popcan01a.mdl", 1.f, { 4, 4, 7 }).kg < 0.5f, "can", kg("popcan01a", 1.f, { 4, 4, 7 }).kg);
     Check(std::fabs(kg("some/new_thing.mdl", 7.f, { 14, 14, 14 }).kg - 7.f) < 0.01f, "unknown prop keeps the mass the game gives it", 7.f);
     Check(kg("models/weapons/w_mp5.mdl", 20.f, { 31, 20, 5 }).hands == 1 && kg("models/weapons/w_mp5.mdl", 20.f, { 31, 20, 5 }).kg < 5.f, "a soldier's MP5, 20 kg in the game: one hand", 1.f);
