@@ -8153,6 +8153,7 @@ namespace
         bool big = false;   // flat hand + palm, quick move (kBigButtonHu)
         bool hold = false;  // health/HEV charger: flat hand, palm resting on it = Use held (no speed)
         bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
+        bool glass = false; // ... a fire box's pane: as hard to break as a window (vr_glass_smash.cpp)
         bool passBox = false; // a zone at a drawn button: the hands pass the button's own (larger) Use box (VR::IsButtonBox)
         bool recess = false;  // drawn button in a recess, front = +y (buttonmodels::Model::recess)
         Vector top{};         // the drawn button's own top: outward normal (world), a point on it; 0 = the box's faces
@@ -8392,7 +8393,8 @@ namespace
         if (!ReadBytes(ent, prop ? FieldOf(map, "m_ModelName", kFieldModelName) : FieldOf(map, "m_iName", kFieldString), &name, 4))
             return false;
         // Most fire-box panes have no name (13 of 18): found by index, before the name is asked for.
-        bool vent = !prop && std::find(g_FirePanes.begin(), g_FirePanes.end(), index) != g_FirePanes.end();
+        const bool pane = !prop && std::find(g_FirePanes.begin(), g_FirePanes.end(), index) != g_FirePanes.end();
+        bool vent = pane;
         if (!vent && name)
         {
             BMVR_TRY { vent = NameHasVent(name); }
@@ -8408,6 +8410,7 @@ namespace
         if (!ReadBox(ent, map, b, kVentMaxHu))
             return false;
         b.big = b.smash = true;
+        b.glass = pane;
         out = b;
         if (healthOut)
             *healthOut = health;
@@ -9781,6 +9784,21 @@ void VR::PhysicalButtonStep()
         }
         speedCm[h] = s_peak[h];
     }
+    // The hand's fastest speed into this box over the last kSlamWindowS, for its point at p (cm/s).
+    auto peakInto = [&](int h, const ButtonInfo& b, const Vector& p) {
+        float most = 0.f;
+        for (int i = s_histN[h] - 1; i > 0 && nowS - s_hist[h][i].t < kSlamWindowS; --i)
+        {
+            int o = i - 1;
+            while (o > 0 && s_hist[h][i].t - s_hist[h][o].t < kSpeedSpanS)
+                --o;
+            const double span = s_hist[h][i].t - s_hist[h][o].t;
+            if (span > 0.005 && span < 0.25)
+                most = std::max(most, SpeedInto(b, p, (ControllerTrackingToWorld(body, s_hist[h][i].p) - ControllerTrackingToWorld(body, s_hist[h][o].p))
+                    * static_cast<float>(1.0 / span)) / ucm);
+        }
+        return most;
+    };
     // Nearest button per hand (distance from the hand), the hand's fingertip and palm.
     float nearD[2] = { 1e9f, 1e9f };
     const ButtonInfo* nearB[2] = { nullptr, nullptr };
@@ -10116,17 +10134,17 @@ void VR::PhysicalButtonStep()
             }
             if (nowS - s_palmFreeS[h] > kSlamWindowS)
                 continue;   // the palm was already in: resting there or pulling out, not a slam
-            const float need = b->smash ? bmvr::g_VentSmashSpeedCmS : bmvr::g_ButtonSlamSpeedCmS;
+            const float need = b->glass ? bmvr::g_SmashWindowHandCmS : b->smash ? bmvr::g_VentSmashSpeedCmS : bmvr::g_ButtonSlamSpeedCmS;
             // A button: how fast the hand goes into it as it touches. By its peak, reaching for it quickly and laying the hand
-            // down pressed it (user 2026-12-28: 54..76 cm/s, need 35). Glass keeps the peak.
-            const float into = b->smash ? speedCm[h] : SpeedInto(*b, palm[h], move[h]) / ucm;
+            // down pressed it (user 2026-12-28: 54..76 cm/s, need 35). Glass: its peak into the pane, as a window. A vent: the peak.
+            const float into = b->glass ? peakInto(h, *b, palm[h]) : b->smash ? speedCm[h] : SpeedInto(*b, palm[h], move[h]) / ucm;
             if (need > 0.f && into < need)
             {
                 if (!s_slowLogged[h])
                 {
                     s_slowLogged[h] = true;
                     Game::logMsg("Physical button: %s palm on %s %d at %.0f cm/s (peak %.0f), needs %.0f: no %s", h == 0 ? "left" : "right",
-                        b->smash ? "vent" : "big button", b->index, into, speedCm[h], need, b->smash ? "smash" : "press");
+                        b->glass ? "fire box glass" : b->smash ? "vent" : "big button", b->index, into, speedCm[h], need, b->smash ? "smash" : "press");
                 }
                 continue;
             }
@@ -10191,14 +10209,15 @@ void VR::PhysicalButtonStep()
             }
         if (touching && touching != s_gunArmed)
         {
-            const float sp = speedCm[gunHand];
+            const float sp = hitVent->glass ? peakInto(gunHand, *hitVent, at) : speedCm[gunHand];
+            const float need = hitVent->glass ? bmvr::g_SmashWindowGunCmS : bmvr::g_VentSmashSpeedCmS;
             static int s_gunSlowLogged = 0;
-            if (bmvr::g_VentSmashSpeedCmS > 0.f && sp < bmvr::g_VentSmashSpeedCmS)
+            if (need > 0.f && sp < need)
             {
                 if (s_gunSlowLogged != touching)
                 {
                     s_gunSlowLogged = touching;
-                    Game::logMsg("Physical button: gun on vent %d at %.0f cm/s, needs %.0f: no smash", touching, sp, bmvr::g_VentSmashSpeedCmS);
+                    Game::logMsg("Physical button: gun on vent %d at %.0f cm/s, needs %.0f: no smash", touching, sp, need);
                 }
             }
             else
