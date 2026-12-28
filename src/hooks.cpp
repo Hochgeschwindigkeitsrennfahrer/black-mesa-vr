@@ -24352,6 +24352,10 @@ void Hooks::EnsureWeaponShootOriginHooks()
     hookServerFn(hkSnarkThrow, Offsets::kSnarkThrow_Server, "558BEC83EC3C53578B7D088BD9",
         &dSnarkThrow, "server snark throw");
     BodyRadius::Install(server);
+    hookServerFn(hkGroupsShouldCollide, Offsets::kSpRules_ShouldCollide_Server, "558BECFF750CFF7508E8????????83C4085DC20800",
+        &HeldClutter::dGroupsShouldCollide, "server held props against clutter (game rules ShouldCollide)");
+    hookServerFn(hkPairShouldCollide, Offsets::kCCollisionEvent_ShouldCollide_Server, "558BEC83EC1C8BC1538B5D1056FF80580100008945E85785DB",
+        &HeldClutter::dPairShouldCollide, "server held props against clutter (CCollisionEvent::ShouldCollide)");
     hookServerFn(hkPickupTouch, Offsets::kCBasePickup_PickupTouch_Server, "558BEC568BF180BEE0040000",
         &dPickupTouch, "server item touch (walk-over pickup)");
     hookServerFn(hkWeaponTouch, Offsets::kCBaseCombatWeapon_DefaultTouch_Server,

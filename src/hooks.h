@@ -2,6 +2,7 @@
 #include <atomic>
 #include <iostream>
 #include "MinHook.h"
+#include "vr_held_clutter.h"
 
 class Game;
 class VR;
@@ -224,6 +225,8 @@ public:
     static inline Hook<tGrenadeThrowPosition> hkGrenadeThrowPosition;
     static inline Hook<tSnarkThrow> hkSnarkThrow;
     static inline Hook<tShouldSwitchWeapon> hkShouldSwitchWeapon;
+    static inline Hook<HeldClutter::tPairShouldCollide> hkPairShouldCollide;
+    static inline Hook<HeldClutter::tGroupsShouldCollide> hkGroupsShouldCollide;
     static inline Hook<tWeaponCanSwitchTo> hkWeaponCanSwitchTo;
     static inline Hook<tSwitchToNextBestWeapon> hkSwitchToNextBestWeapon;
     static inline Hook<tGrenadeThrowPosition> hkSnarkPlace;

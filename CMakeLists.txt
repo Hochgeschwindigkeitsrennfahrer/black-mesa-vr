@@ -63,6 +63,7 @@ set(BMVR_SOURCES
   src/vr_prop_weight.cpp
   src/vr_heavy_props.cpp
   src/vr_held_touch.cpp
+  src/vr_held_clutter.cpp
   src/vr_npc_touch.cpp
   src/vr_satchel_release.cpp
   src/vr_second_prop.cpp

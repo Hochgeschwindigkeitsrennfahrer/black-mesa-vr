@@ -309,6 +309,14 @@ public:
     // answers, so the group is never written without it (physical carry).
     // Bytes: 55 8B EC 53 8B D9 56 57 8B 7D 08 39 BB E0 01 00 00.
     static inline int kCBaseEntity_SetCollisionGroup_Server = 0x120E00;
+    // server.dll CCollisionEvent::ShouldCollide(IPhysicsObject*, IPhysicsObject*, void* entity0, void* entity1), thiscall,
+    // ret 0x10, -> 0 / 1 (disassembled 2026-12-28, beta 27526170): slot 0 of the class's second vtable (RTTI, +0x4), what
+    // vphysics asks about two objects. Same entity, constraint, parents, solid flags, shadow controllers first; then at
+    // +0x379 g_pGameRules slot +0x74 with both m_CollisionGroup (+0x1E0); then contents and the disabled pairs.
+    static inline int kCCollisionEvent_ShouldCollide_Server = 0x1FC2E0;
+    // server.dll CBM_SP_GameRules::ShouldCollide(int group0, int group1), thiscall, ret 8: slot +0x74 of its vtable (RTTI),
+    // passes both on to the rule itself (cdecl 0x2D0C10): 1, 2 (debris) with any group but 0, and 3 with 3 = no.
+    static inline int kSpRules_ShouldCollide_Server = 0x362690;
     // server.dll CBaseEntity::TakeDamage(const CTakeDamageInfo&), thiscall, ret 4, stable 26768221
     // (disassembled 2026-12-21): the only user of "CBaseEntity::TakeDamage:  with
     // inputInfo.GetDamageForce() == vec3_origin" (push at +0x102). g_pGameRules null -> 0;
@@ -420,6 +428,9 @@ public:
     // on every body of its list.
     static constexpr int kIPhysicsObject_EnableMotionVt = 0x3C;
     static inline int kCPhysicsObject_EnableMotion_VPhysics = 0x18A10;
+    // slot 26 (+0x68) RecheckCollisionFilter(): see kCBaseEntity_SetCollisionGroup_Server, which calls it on a changed group.
+    static constexpr int kIPhysicsObject_RecheckCollisionFilterVt = 0x68;
+    static inline int kCPhysicsObject_RecheckCollisionFilter_VPhysics = 0x1A120;
     static constexpr int kIPhysicsObject_IsMoveableVt = 0x28;
     static constexpr int kIPhysicsObject_GetMassVt = 0x74;
     static constexpr int kIPhysicsObject_ApplyForceOffsetVt = 0xF0;

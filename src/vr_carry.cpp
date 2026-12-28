@@ -27,6 +27,7 @@
 #include "vr_prop_grip_game.h"
 #include "vr_pickup_signal.h"
 #include "vr_prop_smash.h"
+#include "vr_held_clutter.h"
 #include "vr_crate_smack.h"
 #include "in_buttons.h"
 #include <algorithm>
@@ -878,6 +879,8 @@ namespace
         if (ReadAt(hold.ent, g_PropF.group, group) && group != kCollisionGroupInteractiveDebris
             && SetCollisionGroup(hold.ent, kCollisionGroupInteractiveDebris))
             hold.savedGroup = group;
+        else if (group == kCollisionGroupInteractiveDebris)
+            VrPhys::RecheckCollisions(PropPhys(hold.ent));   // no change of group: vphysics would not ask again
         int visited = 0;
         PassChildren(game, hold, hold.ent, 0, visited);
         return group;
@@ -1663,6 +1666,8 @@ bool VR::CarryTake(bool left, int index, bool tell, bool gun)
     C_BaseEntity* client = m_Game->GetClientEntity(index);
     T.weight = PropWeight::Of(client ? m_Game->GetEntityModelName(client) : nullptr, T.mass, T.boxSize);
     Adopt(T);
+    if (!gun)
+        HeldClutter::Begin(prop);
     const int group = BeginHold(m_Game, T);
     if (!gun)
         SmashBegin(m_Game, T, true);
@@ -1814,6 +1819,9 @@ void VR::CarryLetGo(void* player, int which, const Vector* speed, const char* wh
         return;
     const bool gone = !m_Game || m_Game->ServerEntityByIndex(T.index) != T.ent;
     const char* how = "dropped";
+    HeldClutter::End(T.ent);
+    if (!gone && which < 2)
+        VrPhys::RecheckCollisions(PropPhys(T.ent));   // its group changes back later, or not at all
     if (player)
         if (const void* pmap = DataMapOf(player))
             ResolvePlayer(pmap);

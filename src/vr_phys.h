@@ -112,6 +112,19 @@ namespace VrPhys
         return ok;
     }
 
+    // vphysics asks again what it collides with.
+    inline bool RecheckCollisions(void* phys)
+    {
+        void* fn = Slot(phys, Offsets::kIPhysicsObject_RecheckCollisionFilterVt, Offsets::kCPhysicsObject_RecheckCollisionFilter_VPhysics);
+        if (!fn)
+            return false;
+        using Fn = void(__thiscall*)(void*);
+        bool ok = false;
+        BMVR_TRY { reinterpret_cast<Fn>(fn)(phys); ok = true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        return ok;
+    }
+
     // kg; <= 0 when unknown.
     inline float GetMass(void* phys)
     {

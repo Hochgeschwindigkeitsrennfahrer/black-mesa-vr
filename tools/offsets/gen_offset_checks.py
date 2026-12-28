@@ -90,7 +90,7 @@ MODULES = {
         kBmWeaponSound_Server kSpRules_FShouldSwitchWeapon_Server kReloadOrSwitchNoAutoSwitchInsn_Server
         kBmWeaponEquipSwitchJeInsn_Server kCBlackMesaPlayer_Weapon_CanSwitchTo_Server
         kCanSwitchToAmmoJneInsn_Server kDefaultDeployAmmoJneInsn_Server kShotgunEmptyHevPushInsn_Server kShotgunEmptySwitchReturn_Server kCBaseEntity_SetLocalAngles_Server kCBaseEntity_UpdatePhysicsShadow_Server kServerTrackTrainOwnerStoreRva kServerTrackTrainNextRva kServerSetLocalOriginRva
-        kCBaseEntity_SetCollisionGroup_Server kCBaseEntity_TakeDamage_Server kCBaseEntity_GetRefEHandle_Server
+        kCBaseEntity_SetCollisionGroup_Server kCCollisionEvent_ShouldCollide_Server kSpRules_ShouldCollide_Server kCBaseEntity_TakeDamage_Server kCBaseEntity_GetRefEHandle_Server
         kCBasePlayer_SwitchToNextBestWeapon_Server kExhaustibleEmptySwitchReturn_Server
         kCBasePlayer_SetSuitUpdate_Server kCWeapon_RPG_ItemPostFrame_Server kServerGpGlobalsPtr_Server kCWeapon_RPG_Vtable_Server
         kCBasePlayer_InitVCollision_Server kPhysCreateBbox_Server kCGameMovement_LockTraceFilter_Server kCGameMovement_TracePlayerBBox_Server kCGameMovement_TestPlayerPosition_Server
@@ -105,7 +105,7 @@ MODULES = {
         kCMaterialArtificialAddRefRva kCMaterialGetRealTimeVersionRva kCMaterialQueueFriendlyGetRealTimeVersionRva
         kMatQueuedVertexStackMaxPushInsnRva''',
     'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_SetPosition_VPhysics kCPhysicsObject_GetPosition_VPhysics kCPhysicsObject_GetVelocity_VPhysics'
-        ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_EnableMotion_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
+        ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_EnableMotion_VPhysics kCPhysicsObject_RecheckCollisionFilter_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva kStudioCacheVertexDataRva',
     'studiorender': 'kStudioRenderLoadModelRva kStudioRenderAddDecalRva',
     'soundemittersystem': 'kSoundEmitterFlushRva kSoundEmitterClearOverridesRva',
