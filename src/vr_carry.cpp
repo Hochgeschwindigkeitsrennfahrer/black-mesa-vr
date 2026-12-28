@@ -315,17 +315,19 @@ namespace
     const Vector kKitAt(5.97f, 0.96f, -0.09f), kKitMins(-7.69f, -12.47f, 0.09f), kKitMaxs(8.93f, 3.15f, 3.70f);
     const Mat3 kKitRot{ { Vector(0.f, -1.f, 0.f), Vector(1.f, 0.f, 0.f), Vector(0.f, 0.f, 1.f) } };
     bool IsKitClass(const char* cls) { return cls && std::strcmp(cls, "CItem_HealthKitRagdoll") == 0; }
-    bool KitPose(void* phys, Vector& o, QAngle& a, Mat3& body)
+    // The pose that sits at (at, rot) in the physics body's axes; body: those axes.
+    bool PoseOnBody(void* phys, const Vector& at, const Mat3& rot, Vector& o, QAngle& a, Mat3& body)
     {
-        Vector at{};
+        Vector p{};
         QAngle ang{};
-        if (!VrPhys::GetPosition(phys, at, ang))
+        if (!VrPhys::GetPosition(phys, p, ang))
             return false;
         body = FromAngles(ang);
-        o = at + Apply(body, kKitAt);
-        a = ToAngles(Mul(body, kKitRot));
+        o = p + Apply(body, at);
+        a = ToAngles(Mul(body, rot));
         return true;
     }
+    bool KitPose(void* phys, Vector& o, QAngle& a, Mat3& body) { return PoseOnBody(phys, kKitAt, kKitRot, o, a, body); }
     // The same from the drawn model's bones (3x4 rows each).
     bool KitPoseOfBones(const void* boneToWorld, Vector& o, Mat3& rot)
     {
@@ -387,6 +389,11 @@ namespace
         PropGrip::M34 at;    // where the server has it
         Vector target{};
         bool kit = false;   // a health kit (KitPose)
+        // Another ragdoll (a dead headcrab): its entity's angles never change, so turned to the hand by those it turned on and
+        // on (headset, 2026-12-28). Its entity's pose as it was at the grab goes with its physics body: here in the body's axes.
+        bool limp = false;
+        Vector limpAt{};
+        Mat3 limpRot{};
         float err = 0.f;
         int savedGroup = -1;     // group to put back (-1 = not changed)
         // Solid children parented to the prop (a power plug's solid
@@ -435,6 +442,18 @@ namespace
         } total;
         double winT = 0.0;           // last within reach of its place
     };
+    bool LimpBegin(Carry& c, void* phys, const Vector& o, const Mat3& rot)
+    {
+        Vector at{};
+        QAngle ang{};
+        if (!VrPhys::GetPosition(phys, at, ang))
+            return false;
+        const Mat3 b = FromAngles(ang);
+        c.limpAt = ApplyT(b, o - at);
+        c.limpRot = MulT(b, rot);
+        return c.limp = true;
+    }
+    bool LimpPose(const Carry& c, void* phys, Vector& o, QAngle& a, Mat3& body) { return PoseOnBody(phys, c.limpAt, c.limpRot, o, a, body); }
     Carry g_H[2];   // by hand, [0] left
     Carry g_G;      // a lying gun held to pull its magazine (vr_pickup.cpp), the other hand may hold something
     // Let go, until their groups are back.
@@ -1469,6 +1488,8 @@ void VR::PhysicalCarryHandOver(bool left, const FingerFit::M34* as, const PropGr
         Mat3 body;
         if (c.kit)
             KitPose(PropPhys(c.ent), o, a, body);
+        else if (c.limp)
+            LimpPose(c, PropPhys(c.ent), o, a, body);
         const Mat3 handRot = FromAngles(ha), rot = FromAngles(a);
         const Vector mid(c.boxCentre.x, c.boxCentre.y, c.boxCentre.z), size(c.boxSize.x, c.boxSize.y, c.boxSize.z), half = size * 0.5f;
         const Vector mins = mid - half, maxs = mid + half;
@@ -1651,6 +1672,8 @@ bool VR::CarryTake(bool left, int index, bool tell, bool gun)
     const bool both = !gun && HeavyPropGripped() == index;   // in both hands: it stays where it is, they have it already
     T = Carry{};
     T.kit = kit;
+    if (!kit && DataMapChainHas(omap, "CRagdollProp"))
+        Game::logMsg("Physical carry: entity %d is limp, held by its physics body: %s", index, LimpBegin(T, phys, o, rot) ? "ok" : "NO (pose not readable)");
     T.t0 = NowSec();
     T.flare = IsFlareClass(cls);
     T.active = true;
@@ -1750,8 +1773,8 @@ void VR::CarryTick(void* player, int which)
         CarryLetGo(player, which, nullptr, "gone");
         return;
     }
-    Mat3 body = FromAngles(a);
-    if (T.kit && !KitPose(phys, o, a, body))
+    Mat3 body = FromAngles(a);   // the physics body's axes
+    if ((T.kit && !KitPose(phys, o, a, body)) || (T.limp && !LimpPose(T, phys, o, a, body)))
         return;
     if (!CarryHandPose(T.left, hand, ha, true))
         return;
@@ -1799,7 +1822,7 @@ void VR::CarryTick(void* player, int which)
         w = w * (mostTurn / s);
     T.err = T.target.LengthSqr() > 0.f ? (o - T.target).Length() : (o - pos).Length();
     T.target = pos;
-    T.at = GripPose(o, body);
+    T.at = GripPose(o, T.limp ? cur : body);
     T.arrived = T.arrived || T.err < 6.f;
     if (T.err < kDrawMaxErr || T.nearT <= 0.0)
         T.nearT = now;

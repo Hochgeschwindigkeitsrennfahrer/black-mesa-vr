@@ -1587,6 +1587,9 @@ public:
     {
         ULONGLONG ms = 0;                  // written then; 0 = not at one
         Vector face{}, normal{}, tipLocal{};   // as FingerRecess; tipLocal = the fingertip, or the palm's skin
+        // A palm on a button's own top: the palm lies along these from tipLocal (controller frame), the top is this big round centre.
+        Vector along{}, across{}, centre{};
+        float radius = 0.f;                // 0 = the one point only
     } m_ButtonStop[2];
     // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
     std::atomic<int> m_ChargerPalm[2]{};

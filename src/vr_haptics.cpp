@@ -93,8 +93,8 @@ namespace bmvr::haptics
             { "charger palm", Cat::World, 0.25f, 160.f, 25.f },
             { "charger tick", Cat::World, 0.25f, 200.f, 20.f },
             { "two-hand grab", Cat::World, 0.30f, 140.f, 25.f },
-            { "heart lub", Cat::World, 0.15f, 55.f, 60.f },      // very soft, in the background (0.40 was far too strong, headset 2026-12-28)
-            { "heart dub", Cat::World, 0.10f, 70.f, 45.f },
+            { "heart lub", Cat::World, 1.00f, 55.f, 60.f },      // in the background; scaled by g_HeartbeatStrength
+            { "heart dub", Cat::World, 0.67f, 70.f, 45.f },
             // UI / input / zones
             { "panel open", Cat::Ui, 0.30f, 200.f, 25.f },
             { "panel hover", Cat::Ui, 0.15f, 250.f, 10.f },
