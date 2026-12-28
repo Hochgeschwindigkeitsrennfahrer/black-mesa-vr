@@ -99,9 +99,9 @@ namespace bmvr
 
     float PinBoardX(float x)
     {
-        constexpr float kCork = -0.25f, kTopPaper = 0.35f, kFrame = 0.75f, kSpread = 0.8f;
-        const float above = Near(x, kFrame) ? 0.f : std::min(x, kTopPaper) - kCork;   // pins go with the top paper, the frame does not
-        return x + kPinBoardForward + kSpread * std::max(above, 0.f);
+        constexpr float kCork = -0.25f, kFrame = 0.75f, kNoteGap = 0.48f;
+        const bool onCork = x > kCork + 0.01f && !Near(x, kFrame);   // notes and pin heads, as they are; not the frame
+        return x + kPinBoardForward + (onCork ? kNoteGap : 0.f);
     }
 
     int LocatePinBoard(const uint8_t* studioHdr, uint8_t* vvd, uint8_t* (&x)[kPinBoardVerts], const char** why)
