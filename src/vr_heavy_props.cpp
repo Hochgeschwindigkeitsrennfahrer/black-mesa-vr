@@ -38,6 +38,8 @@ namespace
     constexpr double kThrowWaitSec = 0.12;   // swung and one hand opens: the other one's let-go this soon after is the same throw
     constexpr float kSlip = 18.f;            // hand moved this far against the prop since it gripped: it slips off
     constexpr float kApart = 11.f;           // lifted: hands this much further apart than at the start
+    constexpr float kWrungDeg = 110.f;       // lifted, held up by a wall or railing and turned this far against the hands: no arms do that
+    constexpr double kWrungSec = 0.25;       // ... for this long
     constexpr float kThrowSpeed = 60.f;      // hand faster than this at the let-go: a throw (vr_carry.cpp kThrowMinSpeed)
     constexpr float kLiftShare = 0.6f;       // of its weight, one hand's pull
     constexpr float kPullFrom = 2.f, kPullTo = 0.7f;   // units: one hand on it, this far from its grip it pulls, until this near
@@ -105,6 +107,8 @@ namespace
         M34 prop;                // where the hands want it
         M34 shown;               // where it is drawn, the gloves on it: there, or held up by what is in the way
         HeldUp up;
+        double wrung = 0.0;      // shown turned more than kWrungDeg against the hands since then, 0 = it is not
+        bool Wrung(double now) const { return lifted && wrung > 0.0 && now - wrung > kWrungSec; }
         double pulled = 0.0;     // the last pull
         double opened = 0.0;     // kShared: the carrying hand let go in a swing
     } H;
@@ -586,6 +590,7 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
             const M34 at = Shifted(H.prop, H.pair.Middle());
             H.swing.GoOn(at, at, g_Hang[f].swing);
             H.lifted = true;
+            H.wrung = 0.0;
             H.phase = kShared;
             H.since = now;
             break;
@@ -603,7 +608,7 @@ void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& 
         H.hand[s].mute = true;
         how = "no longer in both hands";
     }
-    else if (HeavyHandRoom(0, room[0]) && HeavyHandRoom(1, room[1]) && H.pair.Apart(room) > kApart)
+    else if (H.Wrung(now) || (HeavyHandRoom(0, room[0]) && HeavyHandRoom(1, room[1]) && H.pair.Apart(room) > kApart))
     {
         PropBackToOneHand(f);
         H.hand[s].mute = true;
@@ -716,7 +721,9 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
             Buzz(bmvr::haptics::Ev::Pickup, Role(1));
         }
         M34 room[2];
-        const bool apart = H.lifted && HeavyHandRoom(0, room[0]) && HeavyHandRoom(1, room[1]) && H.pair.Apart(room) > kApart;
+        // Rolling along a railing it turned round and round, both gloves on it (user 2026-12-28).
+        const bool wrung = H.Wrung(now);
+        const bool apart = wrung || (H.lifted && HeavyHandRoom(0, room[0]) && HeavyHandRoom(1, room[1]) && H.pair.Apart(room) > kApart);
         if (H.phase == kCarried && !has)
         {
             // It got away (blocked, broken, a script).
@@ -749,7 +756,7 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
                 Buzz(bmvr::haptics::Ev::PickupMiss, Role(1));
             }
             if (g_Logs++ < kLogs)
-                Game::logMsg("Heavy prop: entity %d %s, hand %.0f u/s%s", H.index, apart ? "slipped, hands apart" : thrown ? "thrown" : "let go",
+                Game::logMsg("Heavy prop: entity %d %s, hand %.0f u/s%s", H.index, wrung ? "turned out of the hands" : apart ? "slipped, hands apart" : thrown ? "thrown" : "let go",
                     speed, held() ? ", one hand still on it" : "");
             drop();
         }
@@ -1083,6 +1090,7 @@ void VR::StepPropWeight()
         {
             H.lifted = true;
             H.up = HeldUp{};
+            H.wrung = 0.0;
             H.prop = HeavyToRoom(H.drawn, room[0]);
             H.swing.Reset(Shifted(H.prop, mid));
         }
@@ -1097,6 +1105,10 @@ void VR::StepPropWeight()
         M34 server;
         const bool blocked = HeldBlocked(carried.left ? 0 : 1, server);
         H.shown = H.up.Step(blocked, server, dt) ? PropGrip::Between(H.prop, HeavyToRoom(H.up.at, room[0]), H.up.share) : H.prop;
+        if (!(Len(PropWeight::TurnBetween(H.prop, H.shown)) > DEG2RAD(kWrungDeg)))
+            H.wrung = 0.0;
+        else if (H.wrung <= 0.0)
+            H.wrung = now;
         for (int h = 0; h < 2; ++h)
             if (H.hand[h].on)
                 hang(h, Mul(H.shown, PropWeight::Inverse(H.hand[h].Now(now))));
