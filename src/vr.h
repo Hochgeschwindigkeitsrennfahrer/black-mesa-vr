@@ -1104,11 +1104,16 @@ public:
     uint32_t m_MenuWorldAnchorEpoch = 0;
     unsigned int m_MenuWorldCamera = 0;       // view entity the map set
     int m_MenuWorldCameraFrames = 0;
+    Vector m_MenuWorldShift{};                // view moved off the map's camera spot (MenuWorldRoomFor)
+    unsigned int m_MenuWorldShiftCamera = 0;
+    bool m_MenuWorldShiftValid = false;
+    Vector MenuWorldRoomFor(const Vector& camera, float yaw) const;
     DWORD m_MenuWorldSinceMs = 0;
     float m_MenuPanelTrackYaw = 0.f;          // the menu panel in tracking space, at its latch
     Vector m_MenuPanelTrackPos{};
     uint32_t m_MenuPanelTrackEpoch = 0;
     bool MenuWorldActive() const { return m_MenuWorld; }
+    const Vector& MenuWorldShift() const { return m_MenuWorldShift; }
     void AnchorMenuWorld(const QAngle& cameraAngles);
     void AllowMenuWorldMulticore();
     bool m_MenuWorldQueueAllowed = false;   // game thread, this menu map

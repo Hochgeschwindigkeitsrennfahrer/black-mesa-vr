@@ -1136,7 +1136,7 @@ namespace
             // User 2026-12-26: the map around you in 3D instead of a picture; from the next time the menu loads.
             { "Main menu: stand in the map", RowKind::Toggle, "MenuInMap", &bmvr::g_MenuInMap, nullptr, 0, 0, 0, nullptr },
             // User 2026-12-08: the game's ~0.74 menu backdrop hid too much of the map.
-            { "Main menu: backdrop opacity", RowKind::Number, "MenuBackdropOpacity", nullptr, &bmvr::g_MenuBackdropOpacity, 0.05f, 0.f, 1.f, "%.2f" },
+            { "Menu backdrop opacity", RowKind::Number, "MenuBackdropOpacity", nullptr, &bmvr::g_MenuBackdropOpacity, 0.05f, 0.f, 1.f, "%.2f" },
             { "HANDS", RowKind::SubTab, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "GLOVES", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Gloves are always built from the installed game's own first-person arms.

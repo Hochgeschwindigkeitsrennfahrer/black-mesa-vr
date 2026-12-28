@@ -17526,6 +17526,8 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         setup.origin.x += shift.x;
         setup.origin.y += shift.y;
     }
+    if (m_VR && m_VR->m_IsVREnabled && mainView && inGame && originOk && m_VR->MenuWorldActive())
+        setup.origin += m_VR->MenuWorldShift();
     if (m_VR && mainView)
     {
         m_VR->m_SetupOrigin = setup.origin;

@@ -4092,6 +4092,8 @@ void VR::OnLevelInit(const char* newmap)
     m_MenuWorldCamera = 0;
     m_MenuWorldCameraFrames = 0;
     m_MenuWorldSinceMs = 0;
+    m_MenuWorldShift = Vector(0.f, 0.f, 0.f);
+    m_MenuWorldShiftValid = false;
     m_MenuWorldQueueAllowed = false;
     if (m_MenuWorld)
     {
@@ -7091,6 +7093,10 @@ bool VR::PublishOpenXrHudOverlay(uint32_t frameId)
 
     float dist = 0.f, width = 0.f, yOff = 0.f;
     GetMenuOverlayMetrics(dist, width, yOff);
+    // Subtitles, credits and the suit's start-up share this layer; their size was set by eye at this distance.
+    constexpr float kTitleDistanceM = 1.7f;
+    if (!WantPauseWorldOverlay())
+        dist = kTitleDistanceM;
     if (!WantPauseWorldOverlay() && m_BootHudActive)
         width *= std::clamp(bmvr::g_BootHudScale, 0.5f, 2.f);
     overlay.widthMeters = (std::max)(0.10f, width);
@@ -14437,15 +14443,60 @@ void VR::GetMenuOverlayMetrics(float& distM, float& widthM, float& yOffM) const
     yOffM = bmvr::g_MenuHeightOffsetMeters;
     if (!(distM > 0.2f && distM < 4.f))
         distM = 1.4f;
-    // The main menu standing in its map: a little closer (user 2026-12-27). In the open room the pause menu's
-    // distance looks further away than it does in the level.
-    constexpr float kMainMenuCloserM = 0.3f;
-    if (m_MenuWorld)
-        distM = (std::max)(0.5f, distM - kMainMenuCloserM);
     if (!(widthM > 0.4f && widthM < 4.f))
         widthM = 1.6f;
     if (!(yOffM >= -0.5f && yOffM <= 0.5f))
         yOffM = -0.02f;
+}
+
+// A menu map's camera is placed for a flat picture: background03 (Anomalous Materials) has it 16 u above the floor
+// and 5 u off the wall behind, so the head stood in the floor (user 2026-12-28). How far to move the view so a
+// standing head fits there: eye height above the floor, an arm's length of air around it. No room = less of it.
+Vector VR::MenuWorldRoomFor(const Vector& camera, float yaw) const
+{
+    Vector shift(0.f, 0.f, 0.f);
+    if (!m_Game || !m_Game->m_EngineTrace || !m_Game->m_EngineClient)
+        return shift;
+    CTraceFilterSkipSelf filter(m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer()), 0);
+    // Free way from p along dir, up to len; -1 = p itself is inside something.
+    auto freeWay = [&](const Vector& p, const Vector& dir, float len) {
+        CGameTrace tr{};
+        tr.fraction = 1.f;
+        Ray_t ray;
+        ray.Init(p, p + dir * len);
+        m_Game->m_EngineTrace->TraceRay(ray, CONTENTS_SOLID | CONTENTS_MOVEABLE | CONTENTS_WINDOW | CONTENTS_GRATE, &filter, &tr);
+        return tr.startsolid || tr.allsolid ? -1.f : len * std::clamp(tr.fraction, 0.f, 1.f);
+    };
+    constexpr float kEyeHu = 64.f;    // the game's own standing eye height
+    constexpr float kTopHu = 10.f;    // over the eyes
+    constexpr float kSideHu = 24.f;
+    const Vector up(0.f, 0.f, 1.f), down(0.f, 0.f, -1.f);
+    Vector fwd, right, unused;
+    QAngle::AngleVectors(QAngle(0.f, yaw, 0.f), &fwd, &right, &unused);
+    if (freeWay(camera, up, 1.f) < 0.f)
+        return shift;
+    // Twice: the floor can be higher where the walls push the view to.
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const float floorAt = freeWay(camera + shift, down, kEyeHu);
+        if (floorAt >= 0.f && floorAt < kEyeHu)
+        {
+            const float want = kEyeHu - floorAt;
+            const float room = freeWay(camera + shift, up, want + kTopHu) - kTopHu;
+            shift.z += std::clamp(room, 0.f, want);
+        }
+        for (const Vector& axis : { fwd, right })
+        {
+            const float ahead = freeWay(camera + shift, axis, 2.f * kSideHu);
+            const float behind = freeWay(camera + shift, axis * -1.f, 2.f * kSideHu);
+            if (ahead < 0.f || behind < 0.f || (ahead >= kSideHu && behind >= kSideHu))
+                continue;
+            // Off the near wall; between two near ones to the middle.
+            const float middle = (ahead - behind) * 0.5f;
+            shift += axis * (behind < ahead ? (std::min)(kSideHu - behind, middle) : (std::max)(ahead - kSideHu, middle));
+        }
+    }
+    return shift;
 }
 
 // Game thread, main view of a menu map (MenuInMap): puts the head's place at the map's
@@ -14477,6 +14528,16 @@ void VR::AnchorMenuWorld(const QAngle& cameraAngles)
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     if (!m_MenuPanelPoseValid || (m_MenuWorldAnchored && m_MenuWorldAnchorEpoch == m_MenuPanelTrackEpoch))
         return;
+    if (m_MenuWorldShiftCamera != camera || !m_MenuWorldShiftValid)
+    {
+        // From the map's own spot, once per camera; the view uses it from the next frame on.
+        const Vector own = m_SetupOrigin - m_MenuWorldShift;
+        m_MenuWorldShift = MenuWorldRoomFor(own, cameraAngles.y);
+        m_MenuWorldShiftCamera = camera;
+        m_MenuWorldShiftValid = true;
+        Game::logMsg("Main menu in the map: view moved (%.0f %.0f %.0f) from the map's camera (%.0f %.0f %.0f) to make room for the head",
+            m_MenuWorldShift.x, m_MenuWorldShift.y, m_MenuWorldShift.z, own.x, own.y, own.z);
+    }
     m_MenuWorldAnchored = true;
     m_MenuWorldAnchorEpoch = m_MenuPanelTrackEpoch;
     m_HmdPosAbsZero = m_MenuPanelTrackPos;
@@ -27702,7 +27763,7 @@ static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, Layer
     return s_ps;
 }
 
-// Main menu over the background map (MenuBackdropOpacity): the game's backdrop is one see-through layer behind the
+// Main menu over the background map, pause menu over the level (MenuBackdropOpacity): the game's backdrop is one see-through layer behind the
 // whole page, its colour changing only from left to right (2026-12-27: alpha 0.59 all over). The page's top row has it
 // alone (c0.y), so it can be taken out from under everything else, which keeps its own colour, soft edges and shadows;
 // c0.x of it stays. Text and buttons get a soft dark edge instead (c0.zw = a 1080th of the page): without the backdrop
@@ -28296,7 +28357,7 @@ void VR::StampPauseOverlayCursor()
     // New game UI: the menu is the QML layer, not VGUI (that paint is empty,
     // so the old alpha-from-paint path published a transparent overlay).
     const bool qml = !title && bmvr::NewUiWindow()
-        && DrawNewUiLayerTo(device, m_D9HUDSurface, m_MenuWorld ? bmvr::g_MenuBackdropOpacity : 1.f);
+        && DrawNewUiLayerTo(device, m_D9HUDSurface, bmvr::g_MenuBackdropOpacity);
     // The QML layer brings its own alpha (backdrop 0.74, text 1): the classic
     // menu's alpha boost turned that backdrop opaque black (user 2026-11-30).
     if (title)
