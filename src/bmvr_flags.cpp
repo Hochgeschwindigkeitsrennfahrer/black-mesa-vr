@@ -565,7 +565,7 @@ namespace bmvr
     bool g_SkyWaterPerEye = true;
     bool g_EyeUnderwaterWorld = true;
     bool g_WaterLineClipFix = true;
-    float g_WaterReflectWorldAboveM = 8.f;
+    float g_WaterReflectWorldAboveM = 12.f;
     bool g_HiddenWaterNoReflection = true;
     float g_WaterBubblesMaxM = 90.f;
     bool g_HeadphoneMix = true;

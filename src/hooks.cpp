@@ -3233,9 +3233,11 @@ static void InstallCascadeSetupHook(uintptr_t client)
 // Water reflections from high above (WaterReflectWorldAboveM): with water detail High the reflection view draws
 // every prop and character the mirrored eye sees. High above the water that eye is as far below it and sees the whole
 // canyon: at the dam (bm_c2a5a) 18.8 ms a frame against 12.8 with the world only (2026-12-23). What is missing then
-// gets smaller with the height. The switch was at 90 m until 2026-12-28; on the dam (eyes 10 m above the reservoir)
-// nothing is seen to be missing either, and the road beside it is 18 m up: 16.8 -> 11.6 ms there. So 8 m. Only the "reflect entities" flag of the view being set up is
-// cleared, so r_waterforcereflectentities and the saved settings stay as they are; with the cvar at 0 (water detail
+// gets smaller with the height. 12 m: on the dam (bm_c2a5a, eyes 10 m above the reservoir, a jump 1.4 m more) the user saw
+// props missing at 8 m; the road beside it goes up to 18 m and needs it, 16.8 -> 11.6 ms there (2026-12-28; 90 m before).
+// The way back on is close below the switch: with 4 m the props stayed away on the whole dam after coming down that
+// road. Only the "reflect entities" flag of the view being set up is cleared, so r_waterforcereflectentities and the
+// saved settings stay as they are; with the cvar at 0 (water detail
 // Medium or Low) nothing is done. Decided once per pair of eyes and water surface, from the point between the eyes;
 // the scope picture and monitors stay as the game draws them.
 namespace
@@ -3252,7 +3254,7 @@ namespace
 
     bool WaterReflectsWorldOnly(float surfaceZ)
     {
-        constexpr float kUnitsPerMetre = 39.37f, kBandM = 4.f;   // back on this far below the switch height
+        constexpr float kUnitsPerMetre = 39.37f, kBandM = 0.5f;   // back on this far below the switch height
         constexpr int kMaxLogs = 40;
         static WaterSurface s_surfaces[8];   // main thread
         WaterSurface* s = nullptr;
@@ -3280,7 +3282,7 @@ namespace
             s->worldOnly = worldOnly;
             static int s_log;
             if (s_log < kMaxLogs)
-                Game::logMsg("Water reflection: %s, eyes %.1f m above the water at z %.0f (switch at %.0f m, back %.0f m lower; 0 = off)%s",
+                Game::logMsg("Water reflection: %s, eyes %.1f m above the water at z %.0f (switch at %.0f m, back %.1f m lower; 0 = off)%s",
                     worldOnly ? "world only" : "everything", height, surfaceZ, limit, kBandM,
                     ++s_log == kMaxLogs ? "; not logged any more" : "");
         }
