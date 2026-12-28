@@ -8809,15 +8809,21 @@ namespace
     struct KnownPane { Vector zone; int pane; Vector paneCentre; };
     std::vector<KnownPane> g_KnownPanes;
     // slamOnly: a small Use box, which stays a finger button unless a
-    // palm-sized button is drawn in it (user 2026-12-22).
+    // palm-sized button is drawn in it (user 2026-12-22). Not one deep on every side and nearly all air: the 16 u
+    // cube in the corner of bm_c1a4a's lift was pressed by walking into it (headset, 2026-12-28). There the small switch drawn in
+    // it counts. The lift posts' panel fills 30 % of theirs and stays as it was.
+    constexpr float kDeepBoxHu = 12.f, kMostlyAir = 0.15f;
     std::vector<ModelZone> ModelZones(const std::vector<ButtonModelProp>& props, const std::vector<Pane>& panes, const ButtonInfo& big, bool slamOnly)
     {
         std::vector<ModelZone> out;
         const std::vector<int> inBox = ButtonZones(panes, big);
+        const float side[3] = { big.mx[0] - big.mn[0], big.mx[1] - big.mn[1], big.mx[2] - big.mn[2] };
+        const bool deep = std::min({ side[0], side[1], side[2] }) >= kDeepBoxHu;
         for (const ButtonModelProp& p : props)
         {
             const bmvr::buttonmodels::Model& model = bmvr::buttonmodels::kModels[p.model];
-            if (slamOnly && !model.slam)
+            const float drawn = (model.mx[0] - model.mn[0]) * (model.mx[1] - model.mn[1]) * (model.mx[2] - model.mn[2]);
+            if (slamOnly && !model.slam && !(deep && drawn < side[0] * side[1] * side[2] * kMostlyAir))
                 continue;
             // Counts by where it is drawn too: a console's origin is on the
             // floor, 30 u from a Use box around its button.
