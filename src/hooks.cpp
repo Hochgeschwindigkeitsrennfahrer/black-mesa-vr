@@ -24660,7 +24660,7 @@ void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
     if (original)
         original(ecx);
     if (carryProp)
-        m_VR->PointedCarryEnd(ecx, pressedOff, pressed, carryProp, use(carryProp, 3));
+        m_VR->PointedCarryEnd(ecx, pressedOff, pressed, carryProp, m_VR->CarryPastGameLimit(carryProp) || use(carryProp, 3));
     if (!slotsOk || !m_VR || !m_Game || !ecx)
     {
         --s_depth;

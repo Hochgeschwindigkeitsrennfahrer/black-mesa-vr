@@ -20,8 +20,9 @@ namespace PropWeight
     };
     // model: any path; declaredKg: the prop's own mass in the game (1 = nobody set it); size: its box, units.
     What Of(const char* model, float declaredKg, const V3& size);
-    // The heaviest one of these the hands take, by its mass in the game; most = the game's own pickup limit.
-    float CarryLimit(const char* model, float most);
+    // The hands take it, by its mass in the game; most = the game's own pickup limit. A thing with a weight of its own in the
+    // table goes by that one, whatever the map gave it.
+    bool CanCarry(const char* model, float declaredKg, float most);
     // The second hand finds a place on it (a chair, a box, a plank; not a can or a map's own piece, a power plug).
     bool RoomForTwo(const char* model, const V3& size);
 

@@ -291,7 +291,7 @@ bool VR::IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const
     // The game's pickup limits (CBasePlayer::CanPickupObject): a tram has a use and moves too.
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
-    if (!(mass > 0.f && mass <= PropWeight::CarryLimit(m_Game->GetEntityModelName(client), kMaxCarryKg)) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize)
+    if (!PropWeight::CanCarry(m_Game->GetEntityModelName(client), mass, kMaxCarryKg) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize)
         return false;
     what = PropWeight::Of(m_Game->GetEntityModelName(client), mass, Of(size));
     return what.hands == 2;
@@ -309,7 +309,7 @@ VR::PropHands VR::PropHandsFor(int index, PropBox& box) const
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
     C_BaseEntity* client = m_Game->GetClientEntity(index);
-    if (mass > PropWeight::CarryLimit(client ? m_Game->GetEntityModelName(client) : nullptr, kMaxCarryKg) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize || !MovesForHand(server, box.phys))
+    if ((mass > 0.f && !PropWeight::CanCarry(client ? m_Game->GetEntityModelName(client) : nullptr, mass, kMaxCarryKg)) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize || !MovesForHand(server, box.phys))
         return PropHands::None;
     if (!(mass > 0.f))
         return PropHands::Unread;
@@ -908,6 +908,21 @@ bool VR::HeavyPropMayBeCarried(int index, int& h)
     return false;
 }
 
+// The game's pickup refuses what weighs over kMaxCarryKg in the map, its Use does nothing then. One the hands take by the
+// weight table goes to them without it. False: the game's Use as ever.
+bool VR::CarryPastGameLimit(void* prop)
+{
+    PropBox box;
+    if (!CarryWeapon::On() || !ServerPropBox(prop, box) || !(VrPhys::GetMass(box.phys) > kMaxCarryKg))
+        return false;
+    int index = 0;
+    for (int e = 1; e <= static_cast<int>(Offsets::kEHandleEntryMask) && !index; ++e)
+        if (m_Game->ServerEntityByIndex(e) == prop)
+            index = e;
+    const PropHands hands = index ? PropHandsFor(index, box) : PropHands::None;
+    return (hands == PropHands::One || hands == PropHands::Both) && CarryFromGame(prop);
+}
+
 void VR::HeavyPropServerTick(void* player)
 {
     if (!player || !m_Game)
@@ -961,7 +976,7 @@ void VR::HeavyPropServerTick(void* player)
             feltKg = H.what.kg;
         }
     }
-    if (take && !Hooks::ServerUse(player, take, 3) && g_Logs++ < kLogs)
+    if (take && !CarryPastGameLimit(take) && !Hooks::ServerUse(player, take, 3) && g_Logs++ < kLogs)
         Game::logMsg("Heavy prop: Use not possible");
     if (!pulled)
         return;
