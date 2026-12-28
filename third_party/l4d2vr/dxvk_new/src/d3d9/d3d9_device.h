@@ -1241,6 +1241,9 @@ namespace dxvk {
     }
 
     void Begin(D3D9Query* pQuery);
+
+    // The occlusion query that is open (nullptr = none): draws inside one do not write depth.
+    void BmvrSetOcclusionQuery(const D3D9Query* pQuery);
     void End(D3D9Query* pQuery);
 
     void SetVertexBoolBitfield(uint32_t idx, uint32_t mask, uint32_t bits);
@@ -1777,6 +1780,7 @@ namespace dxvk {
     D3D9InputAssemblyState          m_iaState;
 
     D3D9DeviceDirtyFlags            m_dirty;
+    const D3D9Query*                m_bmvrOcclusionQuery = nullptr;
 
     D3D9TextureSlotTracking         m_textureSlotTracking;
 
