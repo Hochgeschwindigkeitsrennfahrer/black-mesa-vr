@@ -9735,11 +9735,16 @@ namespace
     // viewmodel: the 15 finger joints (Black Mesa's L_/R_<Finger><1..3>, or
     // ValveBiped.Bip01_<L|R>_Finger<f><0..2> on ported rigs) turn in their own
     // frames; other bones named after a finger (tip nubs) ride its last joint.
-    void ApplyPoseEditBones(unsigned char* hdr, float* bones, int nBones, bool right, int slot)
+    // amount: how much of them, 0..1.
+    void ApplyPoseEditBones(unsigned char* hdr, float* bones, int nBones, bool right, int slot, float amount = 1.f)
     {
         PoseEdit::Offsets edit;
-        if (!hdr || !bones || !PoseEdit::Current(slot, edit))
+        if (!hdr || !bones || amount <= 0.f || !PoseEdit::Current(slot, edit))
             return;
+        if (amount < 1.f)
+            for (auto& joint : edit.rot)
+                for (float& deg : joint)
+                    deg *= amount;
         struct Map
         {
             unsigned char* hdr = nullptr;
@@ -13623,6 +13628,15 @@ namespace
                 m_Bones = nBones;
                 m_Have = m_Drawn = m_On = false;
                 m_IdleSince = 0;
+                m_Wrist = FindStudioBoneIndex(hdr, "R_Wrist");
+                static const char* const kFinger[4] = { "Index", "Middle", "Ring", "Pinky" };
+                for (int f = 0; f < 4; ++f)
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        char name[24];
+                        std::snprintf(name, sizeof(name), "R_%s%d", kFinger[f], j + 1);
+                        m_Finger[f][j] = FindStudioBoneIndex(hdr, name);
+                    }
             }
             int seq = -1;
             BMVR_TRY
@@ -13691,7 +13705,38 @@ namespace
                 m_Have = true;
             }
         }
+        // How much of the hand's finger edits (PoseEdit::kGrip) fits these bones: they are made for the fist round the
+        // grenade, and bent the throw's open, empty hand backwards (user 2026-12-29). 1 = as closed as in the idle.
+        float Closed(unsigned char* hdr, const void* bones) const
+        {
+            if (!m_Have || !bones || hdr != m_Hdr)
+                return 1.f;
+            const float idle = Curl(&m_Idle[0][0][0]);
+            float now = 0.f;
+            BMVR_TRY { now = Curl(static_cast<const float*>(bones)); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { return 1.f; }
+            if (idle < 30.f)
+                return 1.f;
+            return std::clamp((now / idle - 0.3f) / 0.65f, 0.f, 1.f);
+        }
     private:
+        // Mean bend of the four fingers, wrist to last joint, degrees.
+        float Curl(const float* bones) const
+        {
+            float sum = 0.f;
+            for (const auto& finger : m_Finger)
+                for (int j = 0; j < 3; ++j)
+                {
+                    const int a = j ? finger[j - 1] : m_Wrist, b = finger[j];
+                    if (a < 0 || b < 0 || a >= m_Bones || b >= m_Bones)
+                        return 0.f;
+                    Vector u(bones[a * 12], bones[a * 12 + 4], bones[a * 12 + 8]), v(bones[b * 12], bones[b * 12 + 4], bones[b * 12 + 8]);
+                    if (VectorNormalize(u) < 1e-4f || VectorNormalize(v) < 1e-4f)
+                        return 0.f;
+                    sum += std::acos(std::clamp(u.Dot(v), -1.f, 1.f));
+                }
+            return sum * 57.2958f / 4.f;
+        }
         static constexpr ULONGLONG kSettleMs = 400;   // of idle: past the blend
         static constexpr float kEaseMs = 120.f;
         static bool Straighten(float (&m)[3][4])
@@ -13706,7 +13751,11 @@ namespace
             if (ly < 0.1f)
                 return false;
             y = y * (1.f / ly);
-            const Vector z(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x);
+            // The viewmodel's frame is forward, right, up (BuildMatrix3x4FromOrgAngles): left-handed, so are the bones in it.
+            // A right-handed z here mirrored the hand and the grenade for as long as the easing ran (user 2026-12-28).
+            Vector z(x.y * y.z - x.z * y.y, x.z * y.x - x.x * y.z, x.x * y.y - x.y * y.x);
+            if (z.x * m[0][2] + z.y * m[1][2] + z.z * m[2][2] < 0.f)
+                z = z * -1.f;
             const Vector* const col[3] = { &x, &y, &z };
             for (int c = 0; c < 3; ++c)
             {
@@ -13718,6 +13767,7 @@ namespace
         }
         unsigned char* m_Hdr = nullptr;
         int m_Bones = 0;
+        int m_Wrist = -1, m_Finger[4][3]{};
         bool m_Have = false, m_Drawn = false, m_On = false, m_Settled = false;
         ULONGLONG m_IdleSince = 0, m_Start = 0;
         float m_Idle[kMaxStudioBones][3][4]{}, m_Last[kMaxStudioBones][3][4]{}, m_From[kMaxStudioBones][3][4]{}, m_Out[kMaxStudioBones][3][4]{};
@@ -22409,7 +22459,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                 // hand carries the glove's).
                 if (gunRightHand)
                 {
-                    ApplyPoseEditBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, true, PoseEdit::kGrip);
+                    ApplyPoseEditBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, true, PoseEdit::kGrip,
+                        std::strstr(modelName, "v_grenade") ? g_NextGrenade.Closed(hdr, sourceBones) : 1.f);
                     if (t_KeepLeftHand && t_SnapClipPose < 0 && !t_EngineOffHand && t_LeftHandCount > 0)
                         ApplyPoseEditBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, false, PoseEdit::kSupport);
                 }
