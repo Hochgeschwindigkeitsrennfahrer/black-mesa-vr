@@ -104,6 +104,7 @@ namespace
         int freedByPickup = 0;   // the spawnflag "Enable motion on pickup" (VR::MovesForHand)
         bool ragdoll = false;   // CRagdollProp (VR::TraceRayProps)
         bool grenade = false;   // a thrown grenade / satchel (CBaseGrenade): flies as thrown, never pushed
+        bool kit = false;       // a health kit lying loose (CItem_HealthKitRagdoll): KitWatch
     };
 
     const EntFields& FieldsOf(const void* map)
@@ -131,6 +132,7 @@ namespace
         f.spawnflags = FindField(map, "m_spawnflags", kFieldInteger);
         f.freedByPickup = DataMapChainHas(map, "CPhysBox") ? 0x20000 : DataMapChainHas(map, "CPhysicsProp") ? 0x40 : 0;
         f.ragdoll = DataMapChainHas(map, "CRagdollProp");
+        f.kit = DataMapChainHas(map, "CItem_HealthKitRagdoll");
         f.grenade = DataMapChainHas(map, "CBaseGrenade") || DataMapChainHas(map, "CBlackMesaBaseGrenade");
         static int s_logs;
         if (s_logs++ < 24)
@@ -299,6 +301,73 @@ bool VR::MovesForHand(void* serverEnt, void* phys)
     return f.freedByPickup && f.spawnflags > 0 && ReadAt(serverEnt, f.spawnflags, flags) && (flags & f.freedByPickup);
 }
 
+// A health kit out of a smashed crate fell through the floor once (user 2026-12-28; not reproduced headless in 133 crates). The last
+// seconds of each loose kit near the player are kept, and logged only when one drops far below where it was first seen.
+namespace
+{
+    struct KitSample { DWORD ms; Vector at, v, push; };
+    struct KitTrack
+    {
+        const void* ent = nullptr;
+        DWORD lastMs = 0;
+        float startZ = 0.f;
+        bool told = false;
+        unsigned n = 0;
+        KitSample ring[192];
+    };
+    constexpr float kKitLostDrop = 96.f;      // u below where it was first seen (it must still be within kScanRadius)
+    constexpr DWORD kKitGapMs = 1000;         // not seen for this long: another one, or a load
+    KitTrack g_Kits[4];                       // game thread
+
+    void KitWatch(int index, const void* server, void* phys)
+    {
+        Vector at{}, v{};
+        QAngle ang{};
+        if (!phys || !VrPhys::GetPosition(phys, at, ang) || !VrPhys::GetVelocity(phys, v))
+            return;
+        const DWORD now = GetTickCount();
+        KitTrack* t = nullptr;
+        for (KitTrack& k : g_Kits)
+            if (k.ent == server && now - k.lastMs < kKitGapMs)
+                t = &k;
+        if (!t)
+        {
+            t = &g_Kits[0];
+            for (KitTrack& k : g_Kits)
+                if (now - k.lastMs > now - t->lastMs)
+                    t = &k;
+            *t = KitTrack{};
+            t->ent = server;
+            t->startZ = at.z;
+        }
+        t->lastMs = now;
+        const unsigned size = static_cast<unsigned>(std::size(t->ring));
+        // Lying still, or no physics step since the last frame: nothing new.
+        if (!t->n || (t->ring[(t->n - 1) % size].at - at).LengthSqr() > 1e-6f)
+            t->ring[t->n++ % size] = { now, at, v, Vector{} };
+        if (t->told || at.z > t->startZ - kKitLostDrop)
+            return;
+        t->told = true;
+        static int s_logs;
+        if (s_logs++ >= 3)
+            return;
+        Game::logMsg("Health kit fell far: entity %d from z %.0f to %.0f (through the floor?); its last steps (ms before now, place, speed, our push):", index, t->startZ, at.z);
+        for (unsigned i = t->n > size ? t->n - size : 0; i < t->n; ++i)
+        {
+            const KitSample& k = t->ring[i % size];
+            Game::logMsg("  kit %5lu (%.1f %.1f %.1f) (%.0f %.0f %.0f) (%.0f %.0f %.0f)", now - k.ms, k.at.x, k.at.y, k.at.z,
+                k.v.x, k.v.y, k.v.z, k.push.x, k.push.y, k.push.z);
+        }
+    }
+
+    void KitPushed(const void* server, const Vector& dv)
+    {
+        for (KitTrack& k : g_Kits)
+            if (k.ent == server && k.n)
+                k.ring[(k.n - 1) % std::size(k.ring)].push += dv;
+    }
+}
+
 void VR::RefreshNearbyEntities(const Vector& body)
 {
     LARGE_INTEGER now{}, freq{};
@@ -420,6 +489,12 @@ void VR::RefreshNearbyEntities(const Vector& body)
             if (!propNear && !pickupNear)
                 continue;
             const EntFields& f = FieldsOf(map);
+            if (f.kit && f.phys > 0)
+            {
+                void* phys = nullptr;
+                if (ReadAt(server, f.phys, phys))
+                    KitWatch(e, server, phys);
+            }
             if (pickupNear && f.touch > 0)
             {
                 PickupTaker taker;
@@ -729,6 +804,7 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
             at.z = p.centre.z;
             if (!VrPhys::ApplyForceOffset(p.phys, dv * p.mass, at))
                 return;
+            KitPushed(p.server, dv);
             m_PushedThisFrame.push_back(p.index);
             m_PushMarks.push_back({ contact, pull, true });
             if (newContact)
@@ -797,6 +873,7 @@ void VR::PushPropContact(const void* ent, const Vector& contact, Vector into, co
         at.z = p.centre.z + (contact.z - p.centre.z) * (struck ? kStrikeLever : kPushLever);
     if (!VrPhys::ApplyForceOffset(p.phys, impulse, at))
         return;
+    KitPushed(p.server, impulse * (1.f / p.mass));
     m_PushedThisFrame.push_back(p.index);
     m_PushMarks.push_back({ contact, into, false });
     // A buzz on a new contact, by how hard it hit (the hands' own contact
