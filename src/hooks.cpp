@@ -12595,7 +12595,9 @@ namespace
             if (!rail || best < 0 || VectorNormalize(A) < 1e-5f || VectorNormalize(H) < 1e-5f)
             {
                 s_railOn = false;
-                MagReload::g_MagSlide.store(-1.f);
+                // The shotgun's shell keeps its own (the port, below).
+                if (!def.tube)
+                    MagReload::g_MagSlide.store(-1.f);
             }
             else
             {
@@ -12885,9 +12887,11 @@ namespace
             };
             const Vector otherEnd = magAnchor * 2.f - shellTip;
             const float sc = (std::min)(portScore(shellTip), portScore(otherEnd));
-            MagReload::g_MagSlide.store(-1.f);
             if (s_latchQ <= 0.0 && sc <= 1.f)
                 s_latchQ = QpcSeconds();
+            // Not cleared in between while it slides in: letting go reads it from the game thread.
+            if (s_latchQ <= 0.0)
+                MagReload::g_MagSlide.store(-1.f);
             if (s_latchQ > 0.0)
             {
                 // From the shell's pose in the hand this frame (m as posed
