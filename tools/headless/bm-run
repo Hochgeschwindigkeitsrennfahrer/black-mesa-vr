@@ -24,6 +24,7 @@
 #      BMVR_PUTMOD="src:mod/relative/dst ..." (same, into the -game mod folder, e.g. a save: save/x.sav)
 #      BMVR_KEEP_UPPER=1 (keep the overlay's written files, e.g. to read a save the run made)
 #      BMVR_HIDE="bshift ..." (hide these entries next to bms.exe for the run, e.g. a mod's game link)
+#      BMVR_SAVES="autosave bms-109" (only these savegames exist in the run; one or a few = a new player's menu)
 #      -game 'Z:\...\<mod>' (an addon by its own folder, e.g. in the workshop: overlaid like a linked mod)
 #      BMVR_AUTOCONFIG=<n> (AutoConfigVersion the tested build expects: stable 26768221 = 13, beta 27526170 = 14;
 #       another number in videoconfig.cfg makes the game reset its video settings)
@@ -142,6 +143,15 @@ if [[ $profile != live ]]; then
 		echo "refusing: flat run with profile $profile, but the live settings (and so Steam Cloud's config) are not $profile" | tee -a "$out/run.log" >&2
 		exit 1
 	fi
+fi
+# BMVR_SAVES: the layer's save folder hides the real one (opaque) and holds copies of the named saves.
+if [[ -n ${BMVR_SAVES:-} ]]; then
+	mkdir -p "$upper/$GAMEDIR/save"
+	setfattr -n user.overlay.opaque -v y "$upper/$GAMEDIR/save"
+	for n in $BMVR_SAVES; do
+		for e in sav tga; do [[ ! -f $GAME/$GAMEDIR/save/$n.$e ]] || put "$GAME/$GAMEDIR/save/$n.$e" "$GAMEDIR/save/$n.$e"; done
+	done
+	echo "only these saves: $BMVR_SAVES" >> "$out/run.log"
 fi
 for kv in ${BMVR_PUT:-}; do put "${kv%%:*}" "${kv#*:}"; done
 for kv in ${BMVR_PUTMOD:-}; do putmod "${kv%%:*}" "${kv#*:}"; done

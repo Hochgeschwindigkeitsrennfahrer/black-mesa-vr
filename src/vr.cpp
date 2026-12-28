@@ -4292,6 +4292,9 @@ void VR::UpdateVrPhase(bool inGame)
     if (prev == VrPhase::Loading && phase != VrPhase::Loading)
         m_PoseDiagUntilMs = now + 30000;   // pose diagnostic after every load
     m_PauseFromLoading = prev == VrPhase::Loading && phase == VrPhase::Pause;
+    // The window picture from before a level is no longer the one to show in a flat menu after it (the copy at Present waits for a new one).
+    if (phase == VrPhase::Menu2D && (prev == VrPhase::Pause || prev == VrPhase::Gameplay))
+        m_FrameCopyLatched = false;
     m_VrPhase = phase;
     m_VrPhaseSinceMs = now;
     CheckGameVideoOptions();
@@ -27766,7 +27769,8 @@ static IDirect3DPixelShader9* CompileLayerShader(IDirect3DDevice9* device, Layer
 // Main menu over the background map, pause menu over the level (MenuBackdropOpacity): the game's backdrop is one see-through layer behind the
 // whole page, its colour changing only from left to right (2026-12-27: alpha 0.59 all over). The page's top row has it
 // alone (c0.y), so it can be taken out from under everything else, which keeps its own colour, soft edges and shadows;
-// c0.x of it stays. Text and buttons get a soft dark edge instead (c0.zw = a 1080th of the page): without the backdrop
+// c0.x of it stays. The page's own colour can never be more than its own alpha: without that limit a picture fading in behind
+// the page (LEAVE GAME) left bright garbage at alpha 0, seen along the panel's edge (user 2026-12-28). Text and buttons get a soft dark edge instead (c0.zw = a 1080th of the page): without the backdrop
 // the orange entry was hard to read on background12's red rock (2026-12-27). A page with an opaque top row has none and is left as it is. Keying on dark colour (f3e9ada)
 // made the black in save thumbnails see-through (user).
 static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
@@ -27792,7 +27796,8 @@ static IDirect3DPixelShader9* MenuBackdropShader(IDirect3DDevice9* device)
         "  float dark = saturate((near - b.a - 0.006) / (0.994 - b.a) * 2.0) * 0.65;\n"
         "  float under = k.x * b.a;\n"
         "  float a = own + (1.0 - own) * (under + (1.0 - under) * dark);\n"
-        "  return float4(saturate((c.rgb - (1.0 - own) * (1.0 - k.x) * b.rgb) / max(a, 0.004)), a);\n"
+        "  float3 rest = clamp(c.rgb - (1.0 - own) * (1.0 - k.x) * b.rgb, 0.0, own + (1.0 - own) * under);\n"
+        "  return float4(rest / max(a, 0.004), a);\n"
         "}\n";
     return CompileLayerShader(device, s_cache, kSrc, sizeof(kSrc) - 1, "menu_backdrop.hlsl", "ps_2_b");   // 32 samples: with ten, copies of the letters showed
 }
@@ -29433,7 +29438,17 @@ void VR::SubmitVRTextures()
                 MsaaEyesTo1x(copyDev);
                 bool leftOk = false;
                 bool rightOk = true;
-                if (!CopyMenuBackgroundSplit(copyDev, leftOk, rightOk))
+                const bool split = CopyMenuBackgroundSplit(copyDev, leftOk, rightOk);
+                // Just out of a level (LEAVE GAME): no window picture was taken yet, the last one is the loading screen
+                // from before the level (user 2026-12-28). Leave what is shown until there is a new one.
+                if (!split && !m_FrameCopyLatched && m_VrPhase == VrPhase::Menu2D && GetTickCount() - m_VrPhaseSinceMs < 500)
+                {
+                    m_CaptureReentry = false;
+                    copyDev->Release();
+                    m_RenderedNewFrame.store(false, std::memory_order_release);
+                    return;
+                }
+                if (!split)
                 {
                     DrawMenuCursorOnSurface(copyDev, m_D9FrameColorSurface);
                     leftOk = CopySurfaceLetterboxed(copyDev, m_D9FrameColorSurface, m_D9LeftEyeSurface,
