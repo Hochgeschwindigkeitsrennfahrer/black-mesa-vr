@@ -127,7 +127,8 @@ Game::Game()
     m_EngineSound = GetInterfaceAny("engine.dll", { "IEngineSoundClient003", "IEngineSoundClient002" });
     Game::logMsg("IEngineSound=%p", m_EngineSound);
     m_BaseFileSystem = static_cast<IBaseFileSystemBm*>(GetInterfaceAny("filesystem_stdio.dll", { "VBaseFileSystem011" }));
-    Game::logMsg("IBaseFileSystem=%p", m_BaseFileSystem);
+    m_FileSystem = GetInterfaceAny("filesystem_stdio.dll", { "VFileSystem022" });
+    Game::logMsg("IBaseFileSystem=%p IFileSystem=%p", m_BaseFileSystem, m_FileSystem);
     // BM vstdlib only exports VEngineCvar004 (not 007). 007 FindVar slots
     // were what the 2026-08-18 probe called into until load hung.
     m_Cvar = GetInterfaceSafe("vstdlib.dll", "VEngineCvar004");

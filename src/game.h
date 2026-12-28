@@ -49,6 +49,7 @@ public:
     void* m_EngineSound = nullptr;
     void* m_Cvar = nullptr;
     IBaseFileSystemBm* m_BaseFileSystem = nullptr;
+    void* m_FileSystem = nullptr;   // IFileSystem
 
     uintptr_t m_BaseEngine = 0;
     uintptr_t m_BaseClient = 0;

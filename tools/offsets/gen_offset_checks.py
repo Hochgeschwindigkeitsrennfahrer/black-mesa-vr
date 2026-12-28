@@ -57,11 +57,12 @@ DLL = {'client': 'bms/bin/client.dll', 'server': 'bms/bin/server.dll', 'engine':
        'materialsystem': 'bin/materialsystem.dll', 'shaderapidx9': 'bin/shaderapidx9.dll',
        'vphysics': 'bin/vphysics.dll', 'datacache': 'bin/datacache.dll',
        'studiorender': 'bin/studiorender.dll', 'vgui2': 'bin/vgui2.dll',
-       'vguimatsurface': 'bin/vguimatsurface.dll', 'soundemittersystem': 'bin/soundemittersystem.dll'}
+       'vguimatsurface': 'bin/vguimatsurface.dll', 'soundemittersystem': 'bin/soundemittersystem.dll',
+       'filesystem_stdio': 'bin/filesystem_stdio.dll'}
 
 # Module of every RVA constant in offsets.h (value >= 0x10000, or any value listed here).
 MODULES = {
-    'client': '''kClientSetPoseParameterStoreRva kClientTramPoseRva kClientGetAbsOriginRva kClientGetAbsAnglesRva kClientModeGlobalRva kCBaseEntity_SetAbsOrigin kCBaseEntity_SetAbsAngles kCBaseEntity_EmitSound
+    'client': '''kClientListSavesRva kClientSetPoseParameterStoreRva kClientTramPoseRva kClientGetAbsOriginRva kClientGetAbsAnglesRva kClientModeGlobalRva kCBaseEntity_SetAbsOrigin kCBaseEntity_SetAbsAngles kCBaseEntity_EmitSound
         kCBasePlayer_Weapon_ShootPosition kC_BlackMesaPlayer_GetShootAngles kCBaseAnimating_GetAttachmentVec
         kCBaseAnimating_GetAttachmentMatrix kFormatViewModelAttachment kCTauBeam_ViewMuzzle kCTauBeam_WorldBeam
         kCTauBeam_FireTrace kBmBulletFire_Client kWeaponDataLookup_Client kBmWeaponSound_Client kCWeaponGluon_ImpactTrace kCWeaponGluon_BeamUpdate kCGluonBeamFx_SetBeam
@@ -127,6 +128,7 @@ SLOTS = {
     'engine CVEngineServer 0 1': 'kEngineServer_PEntityOfEntIndexVt',
     'engine CEngineClient 0 1': 'kIEngineClient_GetLightForPoint',
     'engine CEngineSoundClient 0 1': 'kIEngineSound_PrecacheSoundVt kIEngineSound_EmitAmbientSoundVt',
+    'filesystem_stdio CFileSystem_Stdio 0 1': 'kIFileSystem_GetSearchPathVt kIFileSystem_FindNextVt kIFileSystem_FindFirstExVt',
     'materialsystem CMaterialSystem 0 4': 'kIMaterialSystem_GetRenderContext',
     'materialsystem CMaterialSystem 0 1': '''kIMaterialSystem_FindTextureVt kIMaterialSystem_FindMaterialVt
         kIMaterialSystem_FirstMaterialVt kIMaterialSystem_NextMaterialVt kIMaterialSystem_InvalidMaterialVt

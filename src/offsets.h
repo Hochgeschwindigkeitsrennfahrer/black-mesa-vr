@@ -1492,6 +1492,19 @@ public:
     // Player" (Blue Shift's screen water drops followed the gun hand).
     static inline int kParticleQueryEyeVectors = 0x19C570; // beta 27526170 (was 0x19B990)
 
+    // The client's list of saved games for the menu: void ListSaves(int* count, entry* out), thiscall, ret 8. Read in the
+    // binary 2026-12-28: FindFirstEx("save/*.sav", "MOD") / FindNext, skips "__*" and "HLSave*", per file Open, header
+    // ("JSAV"), GetFileTime, Size; every entry found is copied to out (if not null), then *count = how many.
+    // Entry: 0x214 bytes, no pointers, file name first (char[0x80]); both memcpy calls use n * 0x214.
+    static inline int kClientListSavesRva = 0x23F830; // beta 27526170 (stable 26768221: 0x23EAF0)
+    static constexpr int kSaveListEntrySize = 0x214;
+    // IFileSystem (VFileSystem022, filesystem_stdio.dll, the same file in both builds): GetSearchPath 0x8780 (ret 0x10),
+    // FindNext 0x7330 (names itself "CBaseFileSystem::FindNext"), FindFirstEx 0x6CA0 (ret 0xC); ListSaves calls the
+    // last two through +0x7C and +0x88.
+    static constexpr int kIFileSystem_GetSearchPathVt = 16;
+    static constexpr int kIFileSystem_FindNextVt = 31;
+    static constexpr int kIFileSystem_FindFirstExVt = 34;
+
     // L4D2 leftover referenced by copied sdk.h melee helpers. Unused on Black Mesa.
     struct { int address = 0; } GetMeleeWeaponInfoClient;
 };
