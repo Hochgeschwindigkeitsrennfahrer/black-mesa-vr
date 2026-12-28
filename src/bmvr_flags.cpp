@@ -616,6 +616,7 @@ namespace bmvr
     float g_GlowHold = 0.f;
     float g_GlowSmooth = 0.15f;
     float g_GlowHideMs = 20.f;
+    float g_GlowFadeMode = 1.f;
     bool g_LoadingCard = true;
     bool g_TitleLevel = true;
     bool g_TitleGlow = true;
@@ -1979,6 +1980,8 @@ namespace bmvr
                 g_GlowSmooth = std::clamp(static_cast<float>(atof(val)), 0.f, 0.5f);
             else if (std::strcmp(n, "GlowHideMs") == 0)
                 g_GlowHideMs = std::clamp(static_cast<float>(atof(val)), 0.f, 500.f);
+            else if (std::strcmp(n, "GlowFadeMode") == 0)
+                g_GlowFadeMode = std::atof(val) >= 0.5 ? 1.f : 0.f;
             else if (std::strcmp(n, "GlowProxyScale") == 0)
                 g_GlowProxyScale = std::clamp(static_cast<float>(atof(val)), 1.f, 8.f);
             else if (std::strcmp(n, "VrRpgRingScale") == 0)

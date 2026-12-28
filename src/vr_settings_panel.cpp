@@ -1195,6 +1195,8 @@ namespace
             { "LIGHT GLOWS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Glow smoothing", RowKind::Number, "GlowSmooth", nullptr, &bmvr::g_GlowSmooth, 0.05f, 0.f, 0.5f, "%.2f s" },
             { "Dark when hidden after", RowKind::Number, "GlowHideMs", nullptr, &bmvr::g_GlowHideMs, 10.f, 0.f, 500.f, "%.0f ms" },
+            // User 2026-12-28: compare the fade before and after e8254326; needs Glow smoothing above 0.
+            { "Glow fade", RowKind::Choice, "GlowFadeMode", nullptr, &bmvr::g_GlowFadeMode, 1.f, 0.f, 1.f, "Old|New" },
             { "Reset glow values", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "glow_default" },
             // bmvr_* fixes and tests (on/off for A/B) by subject; rows without a key are
             // not saved: a restart brings back the defaults. No forced column break here
@@ -6581,6 +6583,7 @@ void VR::UpdateSettingsPanel()
         {
             bmvr::g_GlowSmooth = 0.15f;
             bmvr::g_GlowHideMs = 20.f;
+            bmvr::g_GlowFadeMode = 1.f;
             break;
         }
         // The bloom/flare values back at their defaults; on or off stays as it is.
