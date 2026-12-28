@@ -1285,7 +1285,7 @@ namespace
             { "Reloading", RowKind::Number, "HapticScaleReload", nullptr, &bmvr::g_HapticScale[1], 0.1f, 0.f, 2.f, "%.1fx" },
             { "World (walls, valves, ladders)", RowKind::Number, "HapticScaleWorld", nullptr, &bmvr::g_HapticScale[2], 0.1f, 0.f, 2.f, "%.1fx" },
             { "Menus, buttons, body zones", RowKind::Number, "HapticScaleUi", nullptr, &bmvr::g_HapticScale[3], 0.1f, 0.f, 2.f, "%.1fx" },
-            { "Low health heartbeat strength", RowKind::Number, "HeartbeatStrength", nullptr, &bmvr::g_HeartbeatStrength, 0.05f, 0.05f, 0.6f, "%.2f" },
+            { "Low health heartbeat strength", RowKind::Number, "HeartbeatStrength", nullptr, &bmvr::g_HeartbeatStrength, 0.01f, 0.f, 0.6f, "%.2f" },
             { "Crowbar hit: ringing after", RowKind::Toggle, "CrowbarRing", &bmvr::g_CrowbarRing, nullptr, 0, 0, 0, nullptr },
             { "Crowbar hit: frequency", RowKind::Number, "CrowbarHitHz", nullptr, &bmvr::g_CrowbarHitHz, 5.f, 40.f, 160.f, "%.0f Hz" },
             { "HAPTIC TEST", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
