@@ -5630,8 +5630,6 @@ void VR::PhysicalValveStep()
         m_ValveTouch[1].store(false, std::memory_order_release);
         m_HandleTrigger[0].store(false, std::memory_order_release);
         m_HandleTrigger[1].store(false, std::memory_order_release);
-        HandleApproach::g_Handle[0].store(0.f, std::memory_order_relaxed);
-        HandleApproach::g_Handle[1].store(0.f, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(g_Shared.lock);
         g_Shared.held[0] = g_Shared.held[1] = 0;
         g_Shared.pendingIndex = 0;
@@ -5810,26 +5808,6 @@ void VR::PhysicalValveStep()
     auto leverDist = [](const ValveInfo& v, const Vector& hand, float& along) {
         along = v.xen ? std::clamp((hand - v.grip).Dot(v.bar), -kXenGripDown * v.radius, kStickGripIn) : 0.f;
         return (hand - (v.grip + v.bar * along)).Length();
-    };
-    // How far a hand is from where it would hold a door handle, lever, valve or knob (HandleApproach; not mounted guns).
-    auto gripDist = [&](const ValveInfo& v, int h) {
-        float d = 1e9f, along = 0.f;
-        if (v.gun || (v.xen && !bmvr::g_XenLeverGrab))
-            return d;
-        if (v.door)
-            doorNearSide(v, world[h], d);
-        else if (v.tram)
-            d = TramLever::HandDist(h);
-        else if (v.lever)
-            d = leverDist(v, world[h], along);
-        else if (v.radius > 2.f || v.knob)
-        {
-            float radius = 0.f;
-            planeDir(v, world[h], radius, along);
-            const float in = v.knob ? std::max(0.f, radius - v.radius) : radius - v.radius;
-            d = std::hypot(in, std::max(0.f, std::fabs(along) - v.depth));
-        }
-        return d;
     };
     auto touching = [&](const ValveInfo& v, const Vector& hand) {
         if (v.door)
@@ -6247,7 +6225,6 @@ void VR::PhysicalValveStep()
         }
         // Touch / grab.
         bool touch = false;
-        float nearGrip = 0.f;
         const ValveInfo* at = nullptr;
         int gunHandle = -1;
         Vector gunLocal{};
@@ -6256,10 +6233,6 @@ void VR::PhysicalValveStep()
         const bool gunFree = m_OnGun || ((h == gunHand || !blocked || !TwoHandGripSqueezed()) && !HeavyProps::HeldIn(0).index && !HeavyProps::HeldIn(1).index);
         if (!pin.valid && valid[h] && !ladder && !HandHoldsProp(h == 0))
         {
-            if (!blocked)
-                for (const ValveInfo& v : infos)
-                    if (!(m_ValvePin[1 - h].valid && m_ValvePin[1 - h].index == v.index && OneHandOnly(v)))
-                        nearGrip = std::max(nearGrip, HandleApproach::Share(gripDist(v, h), HandleApproach::kHandle));
             // The first in reach, but of doors the nearest handle: two locker latches sit 5 u apart (bm_c2a2b).
             float doorDist = 0.f;
             for (const ValveInfo& v : infos)
@@ -6492,7 +6465,6 @@ void VR::PhysicalValveStep()
                         at->lever ? at->grip.x : at->origin.x, at->lever ? at->grip.y : at->origin.y, at->lever ? at->grip.z : at->origin.z);
             }
         }
-        HandleApproach::g_Handle[h].store(pin.valid ? 1.f : nearGrip, std::memory_order_relaxed);   // let go: from bent to open
         m_ValveTouch[h].store(touch || pin.valid, std::memory_order_release);
         if (!pin.valid)
             m_HandleTrigger[h].store(takes, std::memory_order_release);

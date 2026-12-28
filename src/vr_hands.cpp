@@ -12,7 +12,6 @@
 #include "vr_mag_palm.h"
 #include "vr_mag_reload.h"
 #include "vr_grip_approach.h"
-#include "vr_handle_approach.h"
 #include "vr_engine_offhand.h"
 #include "vr_finger_fit.h"
 #include "vr_prop_grip_game.h"
@@ -3091,9 +3090,6 @@ bool BmVrGloves::DrawForEye(
                     straightMiddle *= 1.f - point;
                 }
             }
-            // Near a door handle, lever, valve or rung: the fingers partly round it already (vr_handle_approach.h).
-            const HandleApproach::Now atHandle = g_Game && g_Game->m_VR ? HandleApproach::At(physLeft ? 0 : 1, g_Game->m_VR->OverlaySeconds())
-                : HandleApproach::Now{};
             const int clipId = (rightHand || rungGrip) ? ClipHandPose::kNone : MagReload::WantedClipHandPose();
             if (clipId >= 0 && clipId < ClipHandPose::kAll)
             {
@@ -3179,12 +3175,7 @@ bool BmVrGloves::DrawForEye(
             {
                 const bool plain = hand.rig.valveBiped && gmanThumb == 0.f && straightMiddle == 0.f && straightIndex == 0.f
                     && straightFlat == 0.f && !g_Game->m_VR->CarryPropInHand(physLeft);
-                float held[5];
-                std::copy_n(summary.flFingerCurl, 5, held);
                 FingerTouch::Show(physLeft, plain, summary.flFingerCurl, g_Game->m_VR->OverlaySeconds());
-                if (plain && bmvr::g_GripApproach)
-                    for (int f = 0; f < 5; ++f)
-                        summary.flFingerCurl[f] = HandleApproach::Curl(held[f], summary.flFingerCurl[f], bmvr::g_LadderGripCurl, atHandle);
                 restShare = FingerTouch::RestShare(physLeft, plain, g_Game->m_VR->OverlaySeconds(), rest);
             }
             if (!stockPose && !clipPose

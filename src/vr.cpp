@@ -9,7 +9,6 @@
 #include "vr_sound_cuts.h"
 #include "vr_mag_reload.h"
 #include "vr_grip_approach.h"
-#include "vr_handle_approach.h"
 #include "vr_grab_zones.h"
 #include "vr_clip_hand_poses_bshift.h"
 #include "vr_glock_mag_pose.h"
@@ -9777,8 +9776,6 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         m_LadderActive.store(false, std::memory_order_release);
         m_LadderTouch[0].store(false, std::memory_order_release);
         m_LadderTouch[1].store(false, std::memory_order_release);
-        HandleApproach::g_Rung[0].store(0.f, std::memory_order_relaxed);
-        HandleApproach::g_Rung[1].store(0.f, std::memory_order_relaxed);
     };
     if (!bmvr::LaddersByHand() || !m_Game)
     {
@@ -9961,17 +9958,12 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         // nothing. Ladders without rung props keep a line reach. Not for
         // grabbing; a hand away from the rungs keeps the flashlight grip.
         bool nearRung = false;
-        float rungShare = m_LadderPin[h].valid ? 1.f : 0.f;   // let go: from bent to open
         if (valid[h] && !blocked)
         {
             Vector r{};
             float rd = 1e9f;
             if (bmvr::ladders::NearestRung(m_CurrentMapName.c_str(), world[h], kFlashGuardHu, r, &rd))
-            {
                 nearRung = true;
-                if (!m_LadderPin[h].valid && !HandHoldsProp(h == 0))
-                    rungShare = HandleApproach::Share(rd, HandleApproach::kRung);
-            }
             else if (lineTouch[h])
             {
                 float dl = 0.f, yl = 0.f;
@@ -9980,7 +9972,6 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
                     && nearestLadder(world[h], dl, yl) >= 0 && dl < kNoRungTouchHu + 8.f;
             }
         }
-        HandleApproach::g_Rung[h].store(rungShare, std::memory_order_relaxed);
         m_LadderTouch[h].store(touch[h] || nearRung, std::memory_order_release);
     }
     // Grips on a ladder are ladder grabs, not the mapped action
