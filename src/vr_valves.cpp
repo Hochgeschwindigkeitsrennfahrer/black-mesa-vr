@@ -4895,6 +4895,15 @@ void VR::PhysicalValveServerTick(void* player)
         if (!r.ok)
             continue;
         DoorMaster(m_Game, ent, r);
+        // Locked by the map while the hand has it part open: a gate that locks itself "fully open", told so as the player
+        // slipped through at 8 deg, was stuck there and shut them in (bm_c2a4e, user 2026-12-28). It may still open
+        // further, never close: open for good, as the map means it. The game itself never leaves an open door in between,
+        // so this holds after a load too.
+        if (r.locked && r.state == kDoorStateOpen && fabsf(r.rel) >= kDoorLatchDeg && r.rel > r.lo + 1.f && r.rel < r.hi - 1.f)
+        {
+            r.locked = false;
+            (r.rel > 0.f ? r.lo : r.hi) = r.rel;
+        }
         int stateNow = r.state;
         const DoorModel& dm = DoorModelRow(d.model);
         const int index = d.index;
