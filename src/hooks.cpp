@@ -343,7 +343,8 @@ static float GlowStereoSmooth(const void* handle, int viewId, int eye, float raw
     const uint64_t key = (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle)) << 16) | static_cast<uint16_t>(viewId);
     AcquireSRWLockExclusive(&s_lock);
     auto [it, fresh] = s_glows.try_emplace(key);
-    const float out = bmvr::GlowSmoothStep(it->second, fresh, eye - 1, raw, now, tauMs, hideMs);
+    const auto step = bmvr::g_GlowFadeMode >= 0.5f ? bmvr::GlowSmoothStep : bmvr::GlowSmoothStepOld;
+    const float out = step(it->second, fresh, eye - 1, raw, now, tauMs, hideMs);
     if (now >= s_nextPurge)
     {
         s_nextPurge = now + 10000.0;

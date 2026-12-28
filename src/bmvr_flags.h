@@ -1123,6 +1123,10 @@ namespace bmvr
     // 0 this long shows the glow at 0 at once (no glow through walls).
     extern float g_GlowSmooth;
     extern float g_GlowHideMs;
+    // GlowFadeMode (default 1 = new, cvar bmvr_glow_fade_mode, developer row
+    // "Glow fade"): 0 = the smoothing step from before e8254326, to compare. There
+    // a glow only one eye sees goes dark on a hitch and takes 10+ s to come back.
+    extern float g_GlowFadeMode;
     // Tuning cvars; the PoseHold pair also has Debug-tab developer rows.
     // GlowProxyScale (bmvr_glow_proxy_scale, default 1 since 2026-11-22 (was 1.5),
     // 1 = stock): the glow occlusion test area is this many times wider, so a query counts more pixels and

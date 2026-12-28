@@ -73,4 +73,49 @@ namespace bmvr
         st.emaMs = now;
         return st.ema;
     }
+
+    // The step as it was before e8254326 (GlowFadeMode 0), only to compare in the
+    // headset: "other eye gone" is measured against now, and the eye that does
+    // not see the glow moves the shared fade clock too. Keep it unchanged.
+    inline float GlowSmoothStepOld(GlowSmoothState& st, bool fresh, int e, float raw, double now, double tauMs, double hideMs)
+    {
+        const int o = 1 - e;
+        if (fresh || now - (std::max)(st.seenMs[0], st.seenMs[1]) > 500.0)
+        {
+            st = GlowSmoothState{};
+            st.ema = raw;
+            st.emaMs = now;
+        }
+        st.raw[e] = raw;
+        st.seenMs[e] = now;
+        if (raw > 0.f)
+            st.zeroSinceMs[e] = -1.0;
+        else if (st.zeroSinceMs[e] < 0.0)
+            st.zeroSinceMs[e] = now;
+        const auto hidden = [&](int i) { return st.zeroSinceMs[i] >= 0.0 && now - st.zeroSinceMs[i] >= hideMs; };
+        float out;
+        if (hidden(e))
+        {
+            if (hidden(o) || now - st.seenMs[o] > 100.0)
+                st.ema = 0.f;
+            out = 0.f;
+        }
+        else
+        {
+            float sum = raw;
+            int n = 1;
+            if (now - st.seenMs[o] <= 100.0 && !hidden(o))
+            {
+                sum += st.raw[o];
+                ++n;
+            }
+            const float target = sum / static_cast<float>(n);
+            const double dt = now - st.emaMs;
+            const float a = tauMs > 0.0 ? static_cast<float>(1.0 - std::exp(-(std::max)(dt, 0.0) / tauMs)) : 1.f;
+            st.ema += a * (target - st.ema);
+            out = st.ema;
+        }
+        st.emaMs = now;
+        return out;
+    }
 }
