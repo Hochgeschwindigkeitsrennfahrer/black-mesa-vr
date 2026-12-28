@@ -184,11 +184,11 @@ namespace PropWeight
     }
 
     // Not the whole table: its names are also in a cage ladder's of 1000 kg, a pile of tires', a fuel tank's.
-    float CarryLimit(const char* model, float most)
+    bool CanCarry(const char* model, float declaredKg, float most)
     {
-        // chair_office01a: 50 kg in the game (user 2026-12-27, bm_c2a5a: did not light, no way to take it)
-        const bool chair = model && !std::strstr(model, "gibs/") && (std::strstr(model, "chair_office") || std::strstr(model, "office_chair"));
-        return chair ? std::max(most, 60.f) : most;
+        // An office chair is 50 kg in the game: it lit and could be gripped, the lift was refused (user 2026-12-27 / 28).
+        constexpr float kMostNamed = 300.f;   // heavier is a wall to the hands too (vr_prop_push.cpp kMaxPushMassKg)
+        return declaredKg > 0.f && (declaredKg <= most || (declaredKg <= kMostNamed && Of(model, declaredKg, V3{}).named));
     }
 
     bool RoomForTwo(const char* model, const V3& size)

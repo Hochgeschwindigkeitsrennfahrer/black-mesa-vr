@@ -1592,6 +1592,7 @@ public:
     std::atomic<int> m_ChargerPalm[2]{};
     // What the hands hold (vr_carry.cpp): one hold per hand, `which` 0 left, 1 right, 2 a lying gun held to pull its magazine.
     bool CarryTake(bool left, int index, bool tell, bool gun = false);
+    bool CarryPastGameLimit(void* serverProp);  // too heavy in the map for the game's pickup, not for the hands
     bool CarryFromGame(void* serverProp);       // the game's pickup begins: the mod takes it (vr_carry_weapon.cpp)
     void CarryNewLevel();                       // a save keeps "in the player's hands" on a prop nobody holds now
     void CarryTick(void* player, int which);
