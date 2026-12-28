@@ -15,7 +15,10 @@
 // its cork is one flat panel at x -0.25, there 0.05 units (1.3 mm) in front of
 // the wall: from 16 m the wall showed through it, the notes stayed (user
 // 2026-12-24). All of the board but its back edge (x -0.75) goes 0.3 units out.
-// The papers lie in layers from 0.1 (2.5 mm) above the cork: 1.8 times that, for the last of the flicker.
+// The loose notes start only 0.1 (2.5 mm) above the cork, which showed through
+// them at 45 m (background01, the first main menu: 32-bit vertex math ~9000
+// units from the map origin is off by up to ~0.5 units of depth there). They
+// and the pin heads go another 0.48 out, all by the same amount.
 namespace bmvr
 {
     constexpr int kConsoleMeterVerts = 36;   // 3 thin boxes: 4 front corners each, 3 vertices (normals) per corner

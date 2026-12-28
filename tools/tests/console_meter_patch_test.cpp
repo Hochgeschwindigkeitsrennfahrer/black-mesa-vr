@@ -53,7 +53,9 @@ int main(int argc, char** argv)
         std::printf("pin board: %d of %d vertices move\n", n, bmvr::kPinBoardVerts);
         for (int i = 0; i < n; ++i) { float v; std::memcpy(&v, x[i], 4); v = bmvr::PinBoardX(v); std::memcpy(x[i], &v, 4); }
         const auto to = [](float v) { return bmvr::PinBoardX(v); };
-        CHECK(fabsf(to(-0.25f) - 0.05f) < 1e-4f && to(-0.15f) - to(-0.25f) > 0.17f && fabsf(to(0.75f) - 1.05f) < 1e-4f);
+        CHECK(fabsf(to(-0.25f) - 0.05f) < 1e-4f && fabsf(to(0.75f) - 1.05f) < 1e-4f);
+        // The loose notes' backs (-0.15): under 0.5 the cork shows through them at 45 m; their fronts keep their depth.
+        CHECK(to(-0.15f) - to(-0.25f) > 0.5f && fabsf(to(0.35f) - to(-0.15f) - 0.5f) < 1e-4f && fabsf(to(0.35f) - 1.13f) < 1e-4f);
         why = nullptr;
         CHECK(bmvr::LocatePinBoard(mdl.data(), vvd.data(), x, &why) == 0 && why);   // moved already: refused
     }
