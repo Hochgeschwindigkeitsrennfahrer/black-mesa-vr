@@ -103,7 +103,8 @@ namespace
     struct EntFields
     {
         const void* map = nullptr;
-        int phys = -1, touch = -1, classname = -1, absOrigin = -1, absAngles = -1, mins = -1, maxs = -1;
+        int phys = -1, touch = -1, classname = -1, absOrigin = -1, absAngles = -1, mins = -1, maxs = -1, spawnflags = -1;
+        int freedByPickup = 0;   // the spawnflag "Enable motion on pickup" (VR::MovesForHand)
         bool ragdoll = false;   // CRagdollProp (VR::TraceRayProps)
         bool grenade = false;   // a thrown grenade / satchel (CBaseGrenade): flies as thrown, never pushed
     };
@@ -130,6 +131,8 @@ namespace
             f.mins = base + mn;
             f.maxs = base + mx;
         }
+        f.spawnflags = FindField(map, "m_spawnflags", kFieldInteger);
+        f.freedByPickup = DataMapChainHas(map, "CPhysBox") ? 0x20000 : DataMapChainHas(map, "CPhysicsProp") ? 0x40 : 0;
         f.ragdoll = DataMapChainHas(map, "CRagdollProp");
         f.grenade = DataMapChainHas(map, "CBaseGrenade") || DataMapChainHas(map, "CBlackMesaBaseGrenade");
         static int s_logs;
@@ -306,6 +309,20 @@ bool VR::ServerPropBox(void* serverEnt, PropBox& out)
     return ok;
 }
 
+// A plug in its socket is pinned (DisableMotion) and still there to be taken: the prop's own OnPhysGunPickup frees it when it
+// has this spawnflag (server.dll, disassembled 2026-12-28: CPhysBox bit 17, CPhysicsProp bit 6).
+bool VR::MovesForHand(void* serverEnt, void* phys)
+{
+    if (!phys || VrPhys::IsMoveable(phys))
+        return phys != nullptr;
+    const void* map = serverEnt ? DataMapOf(serverEnt) : nullptr;
+    if (!map)
+        return false;
+    const EntFields& f = FieldsOf(map);
+    int flags = 0;
+    return f.freedByPickup && f.spawnflags > 0 && ReadAt(serverEnt, f.spawnflags, flags) && (flags & f.freedByPickup);
+}
+
 void VR::RefreshNearbyEntities(const Vector& body)
 {
     LARGE_INTEGER now{}, freq{};
@@ -459,7 +476,7 @@ void VR::RefreshNearbyEntities(const Vector& body)
             {
                 void* phys = nullptr;
                 int caps = 0;
-                if (ReadAt(server, f.phys, phys) && phys && VrPhys::IsMoveable(phys) && ServerUseCaps(server, caps)
+                if (ReadAt(server, f.phys, phys) && phys && MovesForHand(server, phys) && ServerUseCaps(server, caps)
                     && (caps & kUseCapsCarry) && !(caps & 0x40))
                 {
                     PickupCand c;

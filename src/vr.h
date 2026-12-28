@@ -2813,6 +2813,7 @@ public:
     static bool SendEntityInput(void* server, const char* input, void* player);   // a map input with no value; false: it has none of that name
     static bool KitBox(void* serverEnt, PropBox& box);   // a health kit's own pose and box (its entity's say nothing)
     static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)
+    static bool MovesForHand(void* serverEnt, void* phys);   // it moves, or the game frees it as it is picked up
     bool IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const;
     // What a hand can do with a prop, for the highlight, the grip, the trigger and the hints alike.
     // Unread: no box or mass to go by, the game decides.

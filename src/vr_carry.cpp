@@ -1626,10 +1626,22 @@ bool VR::CarryTake(bool left, int index, bool tell, bool gun)
     void* phys = PropPhys(prop);
     Vector o{}, mins{}, maxs{}, v{}, hand{};
     QAngle a{}, ha{};
-    if (!g_PropF.ok || !phys || !VrPhys::IsMoveable(phys) || !VrPhys::GetVelocity(phys, v)
+    if (!g_PropF.ok || !phys || !(VrPhys::IsMoveable(phys) || (tell && MovesForHand(prop, phys))) || !VrPhys::GetVelocity(phys, v)
         || !ReadAt(prop, g_PropF.absOrigin, o) || !ReadAt(prop, g_PropF.absAngles, a) || !ReadAt(prop, g_PropF.mins, mins)
         || !ReadAt(prop, g_PropF.maxs, maxs) || !CarryHandPose(left, hand, ha))
         return false;
+    // Pinned, as a plug in its socket: the game's own pickup call frees it, so that one goes first.
+    void* player = m_Game->m_EngineClient ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
+    bool told = false;
+    if (!VrPhys::IsMoveable(phys))
+    {
+        told = PickupSignal::Taken(prop, player);
+        phys = PropPhys(prop);
+        const bool freed = phys && VrPhys::IsMoveable(phys);
+        Game::logMsg("Physical carry: entity %d was pinned, %s by the game's pickup call", index, freed ? "freed" : "NOT freed");
+        if (!freed)
+            return false;
+    }
     Mat3 body;
     const bool kit = IsKitClass(cls) && KitPose(phys, o, a, body);
     if (kit)
@@ -1676,10 +1688,9 @@ bool VR::CarryTake(bool left, int index, bool tell, bool gun)
     ClearLetGoProp(index);
     PublishShared(which);
     g_W.jumpLines = 0;
-    void* player = m_Game->m_EngineClient ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
     if (!gun)
         VrPhys::SetPlayerHeld(phys, true);
-    T.told = tell && PickupSignal::Taken(prop, player);
+    T.told = told || (tell && PickupSignal::Taken(prop, player));
     char name[64];
     ReadName(prop, g_PropF.name, name, sizeof name);
     Game::logMsg("Physical carry: grab %s hand, entity %d '%s' name '%s'%s%s (%.1f kg, %.2f kg in the hand), pulled in %.1f u, size (%.0f %.0f %.0f), group %d%s",
