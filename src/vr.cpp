@@ -31525,6 +31525,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             released = released && !held;
             // A new shell: nothing left of the last one's way into the port, or it loads itself in the hand.
             g_NearWell.store(false);
+            g_MagSlide.store(-1.f);
             g_ShellGrabs.fetch_add(1);
             g_SqueezeSpent.store(true); // not a two-hand grab too (magazine above)
             Buzz(bmvr::haptics::Ev::AmmoFromHip, OffHandRole());
@@ -31532,7 +31533,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         if (w.mag == kInHand)
         {
-            if (g_NearWell.load())
+            // Let go while it slides into the port (0.26 s, hooks.cpp): it goes in, as the magazines do. It fell out,
+            // though the hand was already pushing it in (user 2026-12-28).
+            const bool letGoAtPort = released && g_MagSlide.load() >= 0.f;
+            if (g_NearWell.load() || letGoAtPort)
             {
                 w.mag = kLoaded;
                 // ShotgunTwoShells: two shells go in with one push (as many
@@ -31573,8 +31577,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
                     s_pulseReload = true;
                     s_pulseUntil = now + 200;
                 }
-                Game::logMsg("Mag reload: shotgun %s in (%.1f cm, %.0f deg; %d in the tube, game %d)",
-                    add > 1 ? "two shells" : "shell", g_SeatDistCm.load(), g_SeatAngleDeg.load(), w.shells, clip);
+                Game::logMsg("Mag reload: shotgun %s in%s (%.1f cm, %.0f deg; %d in the tube, game %d)",
+                    add > 1 ? "two shells" : "shell", letGoAtPort ? ", let go at the port" : "",
+                    g_SeatDistCm.load(), g_SeatAngleDeg.load(), w.shells, clip);
             }
             else if (const bool inPouch = atPouch(); pouchItself(s_magOfHand, inPouch) || (released && inPouch))
             {
