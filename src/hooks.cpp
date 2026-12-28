@@ -49,6 +49,7 @@ extern "C" volatile int g_BmvrFlashlightMatrixFix = 1;
 #include "bmvr_glowtrace.h"
 #include "vr_glow_smooth.h"
 #include "vr_grip_approach.h"
+#include "vr_menu_saves.h"
 #include "vr_handle_approach.h"
 #include "vr_pin_ring.h"
 #include "vr_tripmine_hold.h"
@@ -4736,6 +4737,9 @@ int Hooks::initSourceHooks()
         Game::noteMissingOffset("Occlusion tracker BeginView (per-eye occlusion culling)");
     InstallShotgunBoltPatch();
     InstallPixelVisPerEye();
+    if (!bmvr::g_OrigMenuFileRead && HookOrNote(bmvr::MenuFileReadTarget(m_Game->m_BaseFileSystem),
+        reinterpret_cast<void*>(&bmvr::MenuFileRead), &bmvr::g_OrigMenuFileRead, "Menu file read (Load Game with many saves)"))
+        Game::logMsg("Menu saves: file read hook on");
     if (!g_OrigSineProxyOnBind)
     {
         if (!o.SineProxyOnBind.valid)
