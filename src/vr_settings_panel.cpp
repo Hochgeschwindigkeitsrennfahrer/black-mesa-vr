@@ -2894,6 +2894,7 @@ namespace
         { kWizComfort, "FollowScriptedCamera", "On: cutscenes that move the camera move your view too.\nTry off if those scenes feel bad." },
         { kWizComfort, "MenuRoomFront", "On: the main and pause menu open at the front of\nyour play area. Off: they open where you are looking." },
         { kWizGuns, "AimMarker", "Shows where your gun points. Each style above sets its own;\nchange it here if you like." },
+        { kWizGuns, "PistolAutoGrip", "On: your free hand takes a pistol's grip from the side or\nbehind by itself. Off: squeeze the grip button to hold it.", "pistolgrip" },
         { kWizGuns, "HUD style", "Where health and ammo are shown. Wrists: health and ammo\nare on the inside of your wrists.", "hudstyle" },
         { kWizHands, "PickupMode", "Grabbing: point a free hand at an item until it glows, press\nUse and it flies to you. Both: walking over it works too.", "pickup" },
         { kWizHands, "DoorsBy", "By hand: grip a door handle, push it down and\nswing the door.", "doors" },
@@ -2901,7 +2902,6 @@ namespace
         { kWizHands, "ValvesBy", "By hand: grip a valve wheel and turn it.", "valves" },
         { kWizHands, "ButtonsBy", "By hand: push buttons with your index finger.", "buttons" },
         { kWizHands, "LaddersBy", "By hand: grip the rungs and climb.\nStick: climb with the stick, as in a flat game.", "ladders" },
-        { kWizHands, "PistolAutoGrip", "On: your free hand takes a pistol's grip from the side or\nbehind by itself. Off: squeeze the grip button to hold it.", "pistolgrip" },
         { kWizControls, "Preset", "Ready-made button layouts." },
     };
     // Choice cards; `lines` split at '\n'.
