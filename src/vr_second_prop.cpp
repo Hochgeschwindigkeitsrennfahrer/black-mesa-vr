@@ -43,6 +43,7 @@ namespace
     {
         bool was[2] = {}, had[2] = {};
         bool mute[2] = {};           // its press does nothing more until it is let go
+        bool pull[2] = {};           // this press asked for a magazine: nothing else's until it is let go
         struct Slot
         {
             double openT = 0.0;      // its grip opened
@@ -525,7 +526,7 @@ void VR::UpdateHeldProps(bool& leftUse, bool& rightUse)
     for (int h = 0; h < 2; ++h)
     {
         if (!pressed[h])
-            S.mute[h] = false;
+            S.mute[h] = S.pull[h] = false;
         const bool has = m_Game && HeldIn(h).index;
         if (S.had[h] && !has && pressed[h])
             S.mute[h] = true;   // it slipped out: the press does nothing else
@@ -547,13 +548,21 @@ void VR::UpdateHeldProps(bool& leftUse, bool& rightUse)
     if (m_StashPull || m_StashWait)
     {
         if (pressed[m_StashPullHand])
-            use[m_StashPullHand] = false;
+            use[m_StashPullHand] = false, S.pull[m_StashPullHand] = true;
         else
             m_StashPull = m_StashWait = 0;   // let go before the magazine was there: it drops
     }
+    // Also while the server makes the magazine, with neither of the two set: the press counted as a new one then and took the
+    // whole gun as well (2026-12-28, 2 of 4 runs).
+    for (int h = 0; h < 2; ++h)
+        if (S.pull[h] && !HeldIn(h).index)
+            use[h] = false;
     for (int h = 0; h < 2; ++h)
         if (bmvr::StashOn() && use[h] && fresh(h) && StashOnUsePress(h))
+        {
             use[h] = false;
+            S.pull[h] = true;
+        }
     // Something in the other hand: what this one has lit or points at, else that one, taken over.
     for (int h = 0; h < 2; ++h)
     {
