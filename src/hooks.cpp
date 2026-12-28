@@ -1524,13 +1524,30 @@ namespace
     struct FaceScope
     {
         bool on = false;
-        bool identityView = false;   // old-style: until the renderer puts the view back
+        bool identityView = false;   // old-style: only while its renderable is drawn (FaceEffectDraw)
         void* ctx = nullptr;
         DWORD thread = 0;
         bmvr::SpriteFaceView view;
     };
     FaceScope g_Face;
     bool g_FaceSlotsOk = false;
+
+    // One translucent renderable's draw. The old-style effects' RenderEnd is inlined in their DrawModel, so this is
+    // where turning stops. Without it the first meshes of the next view were still turned: floor decals are flat
+    // squares too and stood upright, facing the player, in that eye.
+    int g_FaceEffectDraws = 0;
+    struct FaceEffectDraw
+    {
+        FaceEffectDraw() { ++g_FaceEffectDraws; }
+        ~FaceEffectDraw()
+        {
+            --g_FaceEffectDraws;
+            if (g_Face.identityView)
+                g_Face.on = false;
+        }
+        FaceEffectDraw(const FaceEffectDraw&) = delete;
+        FaceEffectDraw& operator=(const FaceEffectDraw&) = delete;
+    };
 
     // The two slots as the game's own .pcf renderer calls them:
     //   mov eax,[eax+0E0h]; call eax                          GetDynamicMesh
@@ -1658,7 +1675,8 @@ namespace
         BMVR_PROF("hook ParticleRenderStart");
         g_Face.on = false;
         const bool cameraSpace = self && (*(reinterpret_cast<unsigned char*>(self) + 0x94) & 0x80) != 0;
-        if (bmvr::g_SpriteFace && cameraSpace && tempView && Hooks::m_VR && Hooks::m_VR->m_IsVREnabled
+        // Outside FaceEffectDraw nothing would end the turning: level only.
+        if (bmvr::g_SpriteFace && g_FaceEffectDraws > 0 && cameraSpace && tempView && Hooks::m_VR && Hooks::m_VR->m_IsVREnabled
             && Hooks::m_VR->m_StereoEye != 0)
         {
             void* mgr = *reinterpret_cast<void**>(reinterpret_cast<char*>(self) + 0x90);
@@ -2768,7 +2786,10 @@ namespace
             ScreenModel::ClientCtx cc;
             ScreenModel::Probe probe(cc.ctx);
             for (const HeldParticle& h : g_HeldParticles)
+            {
+                FaceEffectDraw face;
                 g_OrigDrawTranslucentRenderable(h.ent, h.twoPass, h.a3, h.a4, h.viewData);
+            }
             probe.After("held-particle replay");
             g_HeldParticles.clear();
         }
@@ -2908,6 +2929,7 @@ static void __cdecl DrawTranslucentRenderableHook(void* ent, int twoPass, int a3
         g_HeldParticles.push_back({ ent, twoPass, a3, a4, viewData });
         return;
     }
+    FaceEffectDraw face;
     g_OrigDrawTranslucentRenderable(ent, twoPass, a3, a4, viewData);
 }
 
