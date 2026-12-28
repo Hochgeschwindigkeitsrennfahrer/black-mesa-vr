@@ -3102,12 +3102,13 @@ namespace
     // Does the entity's output (OnOpen ...) send this input to an entity of this name? An output is its value
     // (Variant) and then its list of actions; an action: target, input, parameter, delay, times, stamp, next
     // (server.dll's own field table, the same in 26768221 and 27526170).
+    struct OutputAction { const char* target; const char* input; const char* param; float delay; int times, stamp; void* next; };
+    static_assert(sizeof(OutputAction) == 0x1C);
     bool OutputSends(void* ent, const char* output, const std::string& target, const char* input)
     {
         const void* map = ent ? DataMapOf(ent) : nullptr;
         const int off = map ? FieldOf(map, output, kFieldCustom) : -1;
-        struct Action { const char* target; const char* input; const char* param; float delay; int times, stamp; void* next; };
-        static_assert(sizeof(Action) == 0x1C);
+        using Action = OutputAction;
         void* at = nullptr;
         if (off <= 0 || !ReadBytes(ent, off + static_cast<int>(sizeof(Variant)), &at, 4))
             return false;
@@ -3122,6 +3123,49 @@ namespace
         }
         return false;
     }
+
+    // For its lifetime a button's short waits are next to nothing. The map starts them at the press, to run while its own
+    // valve turns; after a hand has turned it nothing happened for that long (hatch wheel in bm_c3a1a, user 2026-12-28).
+    // Longer ones are the map's own timing and stay. A fiftieth, not 0: what comes first stays first.
+    class ShortWaitsSkipped
+    {
+    public:
+        explicit ShortWaitsSkipped(void* button)
+        {
+            constexpr float kLongestS = 3.f;   // the valves' waits for their own turn: 1 to 3 s; the next one up is 5 s (bm_c2a4a)
+            const void* map = button ? DataMapOf(button) : nullptr;
+            const int off = map ? FieldOf(map, "m_OnPressed", kFieldCustom) : -1;
+            void* at = nullptr;
+            if (off <= 0 || !ReadBytes(button, off + static_cast<int>(sizeof(Variant)), &at, 4))
+                return;
+            for (int n = 0; at && n < 32 && m_Count < kMax; ++n)
+            {
+                OutputAction a{};
+                if (!ReadBytes(static_cast<const char*>(at) - 4, 4, &a, sizeof(a)))
+                    return;
+                if (a.delay > 0.f && a.delay <= kLongestS && ServerDataMap::WriteAt(at, kDelayOff, a.delay * 0.02f))
+                {
+                    m_Was[m_Count++] = { at, a.delay };
+                    longest = std::max(longest, a.delay);
+                }
+                at = a.next;
+            }
+        }
+        ~ShortWaitsSkipped()
+        {
+            for (int i = 0; i < m_Count; ++i)
+                ServerDataMap::WriteAt(m_Was[i].action, kDelayOff, m_Was[i].delay);
+        }
+        ShortWaitsSkipped(const ShortWaitsSkipped&) = delete;
+        ShortWaitsSkipped& operator=(const ShortWaitsSkipped&) = delete;
+        float longest = 0.f;   // the longest one skipped, s
+
+    private:
+        static constexpr int kMax = 32, kDelayOff = static_cast<int>(offsetof(OutputAction, delay));
+        struct Was { void* action; float delay; };
+        Was m_Was[kMax]{};
+        int m_Count = 0;
+    };
 
     // Is this a door the hands open (scan): known model, lever handle
     // (hardware 1), Use not ignored. A leaf of a double door (slavename /
@@ -4350,12 +4394,20 @@ void VR::PhysicalValveServerTick(void* player)
         void* used = rw.button ? m_Game->ServerEntityByIndex(rw.button) : ent;   // what gets the Use
         const bool nowHeld = held[0] == rw.index || held[1] == rw.index;
         auto use = [&](const char* how) {
-            SendUse(used, player);
+            float skipped = 0.f;
+            if (r.lever)
+                SendUse(used, player);
+            else
+            {
+                const ShortWaitsSkipped waits(used);
+                skipped = waits.longest;
+                SendUse(used, player);
+            }
             rw.done = true;
             rw.doneMs = now;
             buzz = rw.index;
             if (s_logs++ < 40)
-                Game::logMsg("Valve: entity %d %s at %.2f of %.0f deg: used", rw.index, how, rw.f, r.range);
+                Game::logMsg("Valve: entity %d %s at %.2f of %.0f deg: used, waits up to %.1f s skipped", rw.index, how, rw.f, r.range, skipped);
         };
         // Used but it never moved (a script refused it): may be tried again.
         if (rw.done && r.atStart && now - rw.doneMs > 3000)
