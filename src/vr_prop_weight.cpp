@@ -353,6 +353,13 @@ namespace PropWeight
         return At(turn, mid - turn.Dir((m_At[0] + m_At[1]) * 0.5f));
     }
 
+    float TipHeight(const M34& prop, const V3& size, const V3& way)
+    {
+        const V3 l = PropWeight::Inverse(prop).Dir(Unit({ way.x, way.y, 0.f }));
+        // As an ellipse: a round barrel is as wide whichever way its box is turned.
+        return 0.5f * Len({ l.x * size.x, l.y * size.y, l.z * size.z }) / kFriction;
+    }
+
     V3 Steady(const M34& prop, const V3& spin, const V3& size, float kg, float dt, V3& apart)
     {
         constexpr float kLag = 0.1f, kArm = 8.f;

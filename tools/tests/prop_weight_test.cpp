@@ -186,6 +186,11 @@ int main(int argc, char** argv)
         const float kg = 30.f, dt = 0.015f;
         const V3 j = Pull({}, { 0, 0, 60 }, { 15, 0, 40 }, {}, { 0, 0, 23 }, { 30, 30, 46 }, kg, 18.f, 0.5f, dt);
         Check(j.z > 0.f && j.z <= 0.5f * kg * kGravity * dt + 0.01f, "one hand pulls a barrel up with (of its weight)", j.z / (kg * kGravity * dt));
+        const float barrel = TipHeight({}, { 30, 30, 46 }, { 1, 0, 0 });
+        Check(barrel > 30.f && barrel < 38.f, "a barrel topples when pulled from this high up (of 46)", barrel);
+        Check(std::fabs(TipHeight({}, { 30, 30, 46 }, { 1, 1, 0 }) - barrel) < 0.01f, "... whichever way it is turned", barrel);
+        Check(TipHeight({}, { 23.f, 20.4f, 20.2f }, { 0, 1, 0 }) > 20.2f, "a desktop monitor only slides (its height 20.2)", TipHeight({}, { 23.f, 20.4f, 20.2f }, { 0, 1, 0 }));
+        Check(TipHeight(Turn({ 0, 1, 0 }, 1.5708f, {}), { 30, 30, 46 }, { 1, 0, 0 }) > 30.f, "a barrel that lies slides along its length", TipHeight(Turn({ 0, 1, 0 }, 1.5708f, {}), { 30, 30, 46 }, { 1, 0, 0 }));
         // Hanging on it as a step by step run: comes to the hand, does not swing up.
         V3 at{ 0, 0, 0 }, vel;
         float most = 0.f;

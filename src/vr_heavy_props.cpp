@@ -43,6 +43,8 @@ namespace
     constexpr float kPullFrom = 2.f, kPullTo = 0.7f;   // units: one hand on it, this far from its grip it pulls, until this near
     constexpr float kRisePlay = 4.f;         // units: one hand on it, this far up or down along the way does not lift or press it
     constexpr float kDragHeight = 6.f;       // units above its lowest point: one hand's pull along the floor
+    constexpr float kStands = 0.97f;         // cosine: tipped less than this it still stands
+    constexpr float kToppled = 0.6f;         // cosine: tipped this far it falls by itself, and slides from then on
     constexpr float kWristPlay = 0.2f;       // radians: one hand on it, turned less does not turn it
     constexpr double kFitWaitSec = 0.8, kTakeWaitSec = 0.6, kDropWaitSec = 0.6;
     constexpr float kFadeSec = 0.045f;       // a hand that let go: back to its controller
@@ -61,6 +63,9 @@ namespace
         unsigned asked = 0;      // ... and which request it is
         double t0 = 0.0;         // gripped
         bool pulling = false;    // kPullFrom
+        bool topples = false;    // ... from high up: it tips over instead of sliding, until it lies
+        V3 up, foot;             // ... the world's up then and the edge it goes over, in the prop's frame
+        V3 footAt;               // ... which stays here (world)
         void Regrip(const M34& at, const M34& to) { room = at; from = to; }
         M34 Now(double now) const { return fit.At(grab, now); }
     };
@@ -780,8 +785,9 @@ bool VR::UpdateHeavyProps(bool& leftUse, bool& rightUse)
             if (!pressed[h] || slip)
             {
                 if (g_Logs++ < kLogs)
-                    Game::logMsg("Heavy prop: %s hand %s entity %d, %.1f u from where it gripped, after %.2f s", Name(h),
-                        slip ? "slipped off" : "let go of", H.index, gone, now - H.hand[h].t0);
+                    Game::logMsg("Heavy prop: %s hand %s entity %d, %.1f u from where it gripped, after %.2f s (tilted %.0f degrees)", Name(h),
+                        slip ? "slipped off" : "let go of", H.index, gone, now - H.hand[h].t0,
+                        H.drawnOk ? RAD2DEG(std::acos(std::clamp(H.drawn.m[2][2], -1.f, 1.f))) : 0.f);
                 HeavyLetGo(h, slip);
                 if (slip)
                     Buzz(bmvr::haptics::Ev::PickupMiss, Role(h));
@@ -961,6 +967,7 @@ void VR::HeavyPropServerTick(void* player)
         if (!pull[h] || !(kg > 0.f) || !VrPhys::GetVelocity(box.phys, v, &w))
             continue;
         const bool alone = !pull[1 - h];
+        bool foot = false;
         if (alone)
         {
             // Dragged, not toppled: pulled at the height of the hand, the floor's friction tipped a barrel over, and a hand a
@@ -969,7 +976,31 @@ void VR::HeavyPropServerTick(void* player)
             hand[h].z = grip[h].z + std::copysign((std::max)(std::fabs(rise) - kRisePlay, 0.f), rise);
             const V3 half = Of(box.maxs - box.mins) * 0.5f;
             const float lowest = centre.z - std::fabs(prop.m[2][0]) * half.x - std::fabs(prop.m[2][1]) * half.y - std::fabs(prop.m[2][2]) * half.z;
-            const float down = (std::max)(grip[h].z - lowest - kDragHeight, 0.f);
+            // Gripped high for its width it topples (user 2026-12-28), as a real one does.
+            Grip& g = H.hand[h];
+            const V3 pullWay = hand[h] - grip[h];
+            const float high = grip[h].z - lowest, tip = PropWeight::TipHeight(prop, Of(box.maxs - box.mins), pullWay);
+            if (!g.pulling)
+                g.up = PropWeight::Inverse(prop).Dir({ 0.f, 0.f, 1.f });
+            const float upright = prop.Dir(g.up).z;
+            const float level = std::hypot(pullWay.x, pullWay.y);
+            if (upright > kStands)   // once it goes over it does so to the end
+            {
+                const bool was = g.topples && g.pulling;
+                g.topples = high > tip && level > 1.f;
+                if (g.topples && !was)
+                {
+                    const float out = tip * PropWeight::kFriction / level;   // half its width that way
+                    g.footAt = V3{ centre.x + pullWay.x * out, centre.y + pullWay.y * out, lowest };
+                    g.foot = PropWeight::Inverse(prop).Point(g.footAt);
+                }
+            }
+            else if (upright < kToppled)
+                g.topples = false;
+            foot = g.topples;
+            if (!g.pulling && Len(pullWay) > kPullFrom && g_Logs++ < kLogs)
+                Game::logMsg("Heavy prop: %s hand pulls entity %d from %.0f u up, %s (topples from %.0f)", Name(h), H.index, high, foot ? "it topples" : "it slides", tip);
+            const float down = foot ? 0.f : (std::max)(high - kDragHeight, 0.f);
             hand[h].z -= down;
             grip[h].z -= down;
         }
@@ -977,7 +1008,8 @@ void VR::HeavyPropServerTick(void* player)
         // engine, the wrong way at that, so a barrel one hand held still swung round it (measured 2026-12-27).
         bool& pulling = H.hand[h].pulling;
         const float way = Len(hand[h] - grip[h]);
-        pulling = !alone || way > (pulling ? kPullTo : kPullFrom) || std::fabs(turnTo[h]) > (pulling ? 0.4f : 1.4f);
+        // Tipped, it stays in the hand's pull: let go of each time it had come along, it rocked back and walked forward instead.
+        pulling = !alone || (foot && pulling) || way > (pulling ? kPullTo : kPullFrom) || std::fabs(turnTo[h]) > (pulling ? 0.4f : 1.4f);
         if (!pulling)
             continue;
         const V3 spin = prop.Dir({ DEG2RAD(w.x), DEG2RAD(w.y), DEG2RAD(w.z) });
@@ -985,6 +1017,16 @@ void VR::HeavyPropServerTick(void* player)
             kLiftShare, dt);
         const Vector at = Of(grip[h]);
         VrPhys::ApplyForceOffset(box.phys, Of(push), at);
+        if (Vector v2{}, w2{}; foot && VrPhys::GetVelocity(box.phys, v2, &w2))
+        {
+            // The game's floor is too smooth for it (pulled at the top, a barrel slid along upright): the edge it goes over is
+            // held where it stands, as by a second hand.
+            const V3 edge = prop.Point(H.hand[h].foot);
+            V3 hold = PropWeight::Pull(prop, H.hand[h].footAt, edge, Of(v2) + Cross(prop.Dir({ DEG2RAD(w2.x), DEG2RAD(w2.y), DEG2RAD(w2.z) }), edge - centre),
+                centre, Of(box.maxs - box.mins), kg, feltKg, 0.f, dt);
+            hold.z = 0.f;
+            VrPhys::ApplyForceOffset(box.phys, Of(hold), Of(edge));
+        }
         V3 apart;
         const V3 turn = PropWeight::Steady(prop, spin, Of(box.maxs - box.mins), kg, dt, apart);
         if (Len(turn) > 0.01f)
