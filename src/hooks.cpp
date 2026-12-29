@@ -11726,7 +11726,7 @@ namespace
             if (s_slideLive)
             {
                 const Vector sw = swing();
-                const float hard = bmvr::g_MagDropItems ? swung(sw) : 0.f, ts = bmvr::g_MagDropItems ? 0.14f - 0.06f * hard : 0.12f;
+                const float hard = bmvr::MagDropItems() ? swung(sw) : 0.f, ts = bmvr::MagDropItems() ? 0.14f - 0.06f * hard : 0.12f;
                 const float k = (std::min)(t / ts, 1.f);
                 FromGunFrame(s_dropLocal, m, gunOrigin, f, r, u);
                 const Vector a = f * s_dropALocal.x + r * s_dropALocal.y + u * s_dropALocal.z;
@@ -11741,7 +11741,7 @@ namespace
                 goFree((hard > 0.f ? s_velBody + sw * (1.f + hard) : s_velGun) - a * (2.f * s_dropOut / ts), "gun");
             }
             t = (std::max)(t - s_dropT0, 0.f);
-            const float g = bmvr::g_MagDropItems ? 0.5f * MagReload::kItemFallGravity : 193.f, vz = s_dropVel.z;
+            const float g = bmvr::MagDropItems() ? 0.5f * MagReload::kItemFallGravity : 193.f, vz = s_dropVel.z;
             // An item follows it down (vr_pickup.cpp) and takes over where it hits something: as deep as that is.
             const float deep = vr->DropHasItem(dropTick) ? 4000.f : 48.f;
             const float tLand = (vz + std::sqrt(vz * vz + 4.f * g * deep)) / (2.f * g);

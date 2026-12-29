@@ -30748,8 +30748,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             continue;
         const uint32_t handle = o.handle;
         o.handle = 0;
-        // Pulled out by hand and still in it: gone with the switch, its rounds are not (unless "Ejected magazines are lost").
-        if (o.mag == kInHand && o.magPulled && !bmvr::g_VrMagDiscard)
+        // Pulled out by hand and still in it: gone with the switch, its rounds are not.
+        if (o.mag == kInHand && o.magPulled)
         {
             o.magPulled = false;
             o.mag = kEmpty;
@@ -30975,8 +30975,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     else if (w.cap >= 0 && clip >= 0)
         w.cap = clip;
     // A magazine (or the .357's rounds) leaves the gun with live rounds in
-    // it: they are lost only with "Ejected magazines are lost" (VrMagDiscard)
-    // and while the reserve can refill it; `keep` rounds stay (a chambered
+    // it: with "Ammo in dropped magazines: Pick it up" they go with one that
+    // falls, else the game keeps counting them; `keep` rounds stay (a chambered
     // round). Every magazine-out path calls this (hand pull, eject button,
     // .357 cylinder), so the rule lives in one place.
     // The parked chambered round back on top of the game's count.
@@ -30992,7 +30992,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             Game::logMsg("Mag reload: %s chambered round back on top (%s), clip %d", def.name, why, clip);
         }
     };
-    // With "Pick dropped magazines back up" (MagDropItems) one that falls
+    // With "Ammo in dropped magazines: Pick it up" (MagDropItems) one that falls
     // (toFloor) takes them along as an item instead (VR::DropAmmoItem).
     // `fresh`: from the pouch, or just seated: the game's reload may still have
     // to fill it, then its rounds come out of the reserve.
@@ -31020,12 +31020,6 @@ void VR::UpdateMagReload(uint32_t& buttons)
                 item ? "its rounds with it" : "empty", before, clip, owed, reserve);
             return;
         }
-        if (!bmvr::g_VrMagDiscard || clip <= keep || reserve <= 0)
-            return;
-        const int before = clip;
-        if (writeClip(keep))
-            Game::logMsg("Mag reload: %s %s with %d rounds, lost (%d stays, reserve %d)",
-                def.name, what, before - keep, keep, reserve);
     };
     auto startGameReload = [&](bool roundWaits) {
         if (roundWaits || clip < 0 || reserve == 0)
@@ -31179,8 +31173,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     };
     // A live round thrown out of the chamber by working the action (MP5
     // charging handle, glock slide, ...): it flies out, lands and leaves the
-    // count, also with "Ejected magazines are lost" off (user 2026-12-23: that
-    // setting is about the rounds in an ejected magazine).
+    // count, whatever "Ammo in dropped magazines" says (user 2026-12-23).
     // One place for every rack path.
     auto ejectChamberedRound = [&]() {
         if (clip <= 0)
@@ -31739,7 +31732,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             s_phase = 2; // back from a weapon switch with the cylinder open
         if ((w.mag == kLoaded || w.mag == kDry) && reload && !s_reloadWas)
         {
-            // Opening the cylinder dumps every round (VrMagDiscard): the
+            // Opening the cylinder dumps every round: the
             // loader then brings six from the reserve.
             discardMagRounds(0, "cylinder opened");
             w.mag = kEmpty;
@@ -31982,7 +31975,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
     if (!def.singleShot && (w.mag == kLoaded || w.mag == kDry) && reload && !s_reloadWas)
     {
         g_EjectedEmpty.store(w.mag == kDry || clip <= 0);
-        // Rounds left in the magazine go with it (VrMagDiscard); a round in
+        // Rounds left in the magazine go with it (discardMagRounds); a round in
         // the MP5/glock chamber stays. The game's reload below then takes a
         // full magazine from the reserve.
         // Not after a dry fire: the game's own reload has already filled its

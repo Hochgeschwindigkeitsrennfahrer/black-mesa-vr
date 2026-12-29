@@ -1925,7 +1925,7 @@ bool VR::DroppedMagWaits(void* item) const
 bool VR::DropsAmmoItems(int weapon) const
 {
     AmmoItem::Def def;
-    return bmvr::g_MagDropItems && m_Game && AmmoItem::Of(weapon, def) && BMVR_OFFSET_OK(kCBasePlayer_GiveNamedItem_Server);
+    return bmvr::MagDropItems() && m_Game && AmmoItem::Of(weapon, def) && BMVR_OFFSET_OK(kCBasePlayer_GiveNamedItem_Server);
 }
 
 bool VR::DropAmmoItem(int weapon, int rounds, int fromReserve, unsigned dropTick, bool fromHand, bool orEmpty)

@@ -699,8 +699,7 @@ namespace bmvr
     bool g_VrClipHandSnap = true;
     bool g_GripApproach = true;
     bool g_PistolAutoGrip = true;
-    bool g_VrMagDiscard = false;     // off in every preset, player opt-in (user 2026-12-15; Simulation had it 2026-12-08)
-    bool g_MagDropItems = true;      // player row (beta), on (user 2026-12-29)
+    float g_DroppedMagAmmo = 0.f;    // player row (beta); opt-in, nobody loses rounds unasked (user 2026-12-29)
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     bool g_HalfRatePacing = false;    // 2026-12-02: opt-in until headset-tested
@@ -2608,9 +2607,9 @@ namespace bmvr
             else if (std::strcmp(n, "CaptionScale") == 0)
                 g_CaptionScale = std::clamp(static_cast<float>(std::atof(val)), 0.5f, 2.f);
             else if (std::strcmp(n, "VrMagDiscard") == 0)
-                g_VrMagDiscard = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                ;   // retired 2026-12-29 ("Ejected magazines are lost"): "Ammo in dropped magazines: Pick it up"
             else if (std::strcmp(n, "MagDropItems") == 0)
-                g_MagDropItems = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+                g_DroppedMagAmmo = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0) ? 1.f : 0.f;
             else if (std::strcmp(n, "MenuAConfirm") == 0)
                 ;   // retired 2026-12-01: A / Cross always clicks the menu item under the pointer
             else if (std::strcmp(n, "ActionGrabAnyTime") == 0)
