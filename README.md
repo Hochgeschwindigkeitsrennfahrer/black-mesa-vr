@@ -299,7 +299,6 @@ text, one `Key=value` per line).
   pass at 1x that MSAA cannot reach. FXAA softens it.
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws each eye separately,
   and its render thread is the limit there.
-- **Your hands disappear below the water surface** when you reach into water.
 - **Switching to an addon from the game's new menu (Blue Shift, Azure Sheep: Reborn, ...) restarts the game:** the
   game would restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again
   with the addon. This takes as long as a normal start.
