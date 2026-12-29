@@ -1517,6 +1517,7 @@ public:
         Vector slack{};
     };
     LadderPin m_LadderPin[2];
+    LadderPin m_BarPin[2];   // the hand round the jammed crowbar (JammedCrowbarStep); rung + axis = its shaft
     // Physical valves and levers (PhysicalValves, vr_valves.cpp): a grip on
     // a momentary_rot_button wheel or a lever handle holds it; turning the
     // hand round its axis turns it (HL2VR CMomentaryRotButton::HandMoveThink
@@ -1854,6 +1855,7 @@ public:
     // was drawn in the new pose at the old spot for a frame, on the grab and on letting go (user 2026-12-24).
     const ValvePin& ValvePinForDraw(int h) const;
     const LadderPin& LadderPinForDraw(int h) const;
+    const LadderPin& BarPinForDraw(int h) const;
     // Hand at / on a valve: its grip is a grab there, not the mapped action.
     std::atomic<bool> m_ValveTouch[2]{};
     // ... and what it is at / holds takes the trigger too (no Use of its own: TriggerGrabs, vr_valves.cpp).
@@ -2127,6 +2129,7 @@ public:
         // ... and what it holds: the glove's wrap goes by the same moment as its spot above.
         ValvePin valvePin[2]{};
         LadderPin ladderPin[2]{};
+        LadderPin barPin[2]{};
         Vector fwd{}, right{}, up{};
         Vector eyeOrig[3]{};
         Vector viewAngles{};

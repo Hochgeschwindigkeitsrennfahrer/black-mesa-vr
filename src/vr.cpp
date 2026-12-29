@@ -16803,6 +16803,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s, bool forGameBody)
             s.doorOk[h] = HeldDoorForDraw(h, s.door[h]);
             s.valvePin[h] = m_ValvePin[h];
             s.ladderPin[h] = m_LadderPin[h];
+            s.barPin[h] = m_BarPin[h];
         }
         s.gunHudTwoHand = TwoHandGunHudAngles(
             bmvr::g_LeftHanded ? s.leftAng : s.rightAng, s.gunHudAng, s.gunHudShift);
@@ -17248,6 +17249,11 @@ const VR::ValvePin& VR::ValvePinForDraw(int h) const
 const VR::LadderPin& VR::LadderPinForDraw(int h) const
 {
     return t_HandSnap ? t_HandSnap->ladderPin[h] : m_LadderPin[h];
+}
+
+const VR::LadderPin& VR::BarPinForDraw(int h) const
+{
+    return t_HandSnap ? t_HandSnap->barPin[h] : m_BarPin[h];
 }
 
 bool VR::TramHandleNow(int h, int index, HeldDoorPose& p) const
@@ -22803,8 +22809,9 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         trackingPos += dv;
         return true;
     }
-    const LadderPin& pin = m_LadderPin[physicalLeft ? 0 : 1];
-    if (!pin.valid || !bmvr::LaddersByHand())
+    const LadderPin& bar = m_BarPin[physicalLeft ? 0 : 1];
+    const LadderPin& pin = bar.valid ? bar : m_LadderPin[physicalLeft ? 0 : 1];
+    if (!pin.valid || (!bar.valid && !bmvr::LaddersByHand()))
         return false;
     const Vector handWorld = ControllerTrackingToWorld(body, trackingPos);
     Vector d = pin.world - handWorld;
@@ -23054,6 +23061,17 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             if (tiltDeg)
                 *tiltDeg = g.tilt;
         }
+        return true;
+    }
+    // The jammed crowbar: a fist round its shaft, the thumb whichever way the hand is turned.
+    if (const LadderPin& bar = BarPinForDraw(physicalLeft ? 0 : 1); bar.valid && bmvr::g_LadderHandWrap)
+    {
+        point = bar.rung;
+        axis = bar.axis;
+        if (curl)
+            *curl = bmvr::g_LadderGripCurl;
+        if (eitherWay)
+            *eitherWay = true;
         return true;
     }
     const LadderPin& pin = LadderPinForDraw(physicalLeft ? 0 : 1);
