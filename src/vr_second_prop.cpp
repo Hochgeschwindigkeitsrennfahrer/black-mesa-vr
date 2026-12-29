@@ -196,7 +196,7 @@ bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
     AmmoItem::Def def;
     if (!AmmoItem::Of(weapon, def))
         return false;
-    if (!bmvr::g_MagDropItems && (weapon == MagReload::kWeaponShotgun || weapon == MagReload::kWeaponRpg))   // a box of shells, a canister: to the pouch
+    if (!bmvr::MagDropItems() && (weapon == MagReload::kWeaponShotgun || weapon == MagReload::kWeaponRpg))   // a box of shells, a canister: to the pouch
         return false;
     // The one just ejected first: taken at once this one ended its drawing, so it came up at the player instead of falling off
     // the gun (user 2026-12-28: from the right shoulder).

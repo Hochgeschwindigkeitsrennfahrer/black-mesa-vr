@@ -2688,7 +2688,7 @@ public:
     void NotePulledItemDrawn(int index, const float bone[12]);  // drawn as the item itself: its one bone (render thread)
     bool PulledItemDrawn(int index, float bone[12]) const;
     float PulledMagLying(int index);                          // 0 in the hand .. 1 let go for a moment (render thread)
-    // What the player let go of, as an ammo item with its rounds (player row "Pick dropped magazines back up"; vr_pickup.cpp).
+    // What the player let go of, as an ammo item with its rounds (player row "Ammo in dropped magazines: Pick it up"; vr_pickup.cpp).
     bool DropsAmmoItems(int weapon) const;                    // for this gun (vr_ammo_item.h)
     // It left the gun or the hand at g_DropTick. `rounds` are out of the gun already, `fromReserve` are taken here, as many
     // as there are. False: nothing in it; with orEmpty it lies there all the same (an empty magazine).

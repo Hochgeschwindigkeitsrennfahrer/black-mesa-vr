@@ -1330,10 +1330,10 @@ namespace bmvr
     // Manual reloads: rounds left in an ejected magazine / an opened .357
     // cylinder are lost (not topped up again); a chambered MP5/glock round
     // stays. Only while there is reserve ammo (user, 2026-11-18).
-    extern bool g_VrMagDiscard;
     // A magazine, shell or rocket let go of lies there as the game's ammo item with its rounds; at the ammo pouch it goes back
     // to the reserve (vr_pickup.cpp). Beta, developer row.
-    extern bool g_MagDropItems;
+    extern float g_DroppedMagAmmo;        // config MagDropItems: 0 the rounds return by themselves, 1 they lie there to be picked up
+    inline bool MagDropItems() { return g_DroppedMagAmmo > 0.5f; }
     // Reload guides (vr_reload_ghost.h): an orange hologram of the part the
     // next manual-reload step needs (magazine well, slide/handle, shotgun
     // port/pump, grenade pin). On by default; needs Physical weapons.
