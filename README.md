@@ -55,6 +55,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   instead (an empty zone takes it at once). A weapon with its own fixed zone is never stored in a Dynamic one.
 - **Crowbar swinging** that hits where you swing (HL2VR style); the claw can pull props.
 - **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the controller vibrates on contact. One toggle, on by default.
+- **Two-handed aiming around the trigger hand (beta):** a gun held in both hands turns around the hand on the trigger, so the drawn hand stays on yours. On by default; **Guns turn around the trigger hand** (Hands & weapons > Betas) turns it off.
 - **HL2VR-style weapon wheel** with a hologram look; guns with no ammo at all show red and can still be drawn. Tilt,
   animations and an optional VR settings gear: General > Weapon menu.
 - **Grenades thrown at the speed of your hand.**
