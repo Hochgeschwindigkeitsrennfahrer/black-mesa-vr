@@ -188,6 +188,16 @@ bool VR::ItemInOtherHand(int h) const
         && Gap(HeavyToWorld(room).Origin(), box) <= kGripReach;
 }
 
+// The empty gun in the hand takes this item as soon as it is held (TakeHeldMagazineForGun): it goes into the gun, so no
+// "put away" hint, which came up for 0.3 s and was used up (headset, 2026-12-29).
+bool VR::GunWantsAmmoItem(const char* cls) const
+{
+    AmmoItem::Def def;
+    const int weapon = MagReloadWeaponNow();
+    return cls && m_AmmoGrabReady && AmmoItem::Of(weapon, def) && !std::strcmp(def.cls, cls)
+        && (bmvr::g_MagDropItems || (weapon != MagReload::kWeaponShotgun && weapon != MagReload::kWeaponRpg));
+}
+
 // The gun in the hand wants a magazine, shell or rocket and the off hand holds one that was picked up: from here on it is one
 // as from the pouch, wherever the hand is (user 2026-12-28: it stayed a prop until the hands were 35 cm apart). Its rounds go
 // to the reserve, which the reload takes from.
