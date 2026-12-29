@@ -23187,6 +23187,8 @@ namespace ammo_hud
 
     // Built-in per-weapon values = the user's headset tuning (2026-11-27, mp5/rpg 2026-12-09;
     // VR/ammo_hud.txt then, incl. health side + gap); the file still overrides per weapon.
+    // Grenade, snark, tripmine: moved with the item when its hand went to the empty hand's place (2026-12-29), worked out
+    // from the hand's joints before and after: 8.8 deg and 3 to 9 cm.
     Place Builtin(const std::string& key)
     {
         struct Row { const char* key; Place p; };
@@ -23196,14 +23198,14 @@ namespace ammo_hud
             { "gauss", { 6.f, 1.75f, 6.5f, 0.f, 90.f, 60.f, 1.25f, 0.f, 0.f } },
             { "glock", { 0.f, 0.25f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f } },
             { "gluon", { 2.5f, -4.5f, -4.5f, 55.f, 90.f, 0.f, 2.f, 0.f, 0.f } },
-            { "grenade", { -1.25f, -0.5f, 0.f, -5.f, 5.f, 0.f, 1.5f, 0.f, 0.f } },
+            { "grenade", { -1.3f, 0.1f, -1.05f, -2.f, -3.f, -1.f, 1.5f, 0.f, 0.f } },
             { "hgun", { 0.25f, 2.25f, 3.f, 10.f, 35.f, 20.f, 2.f, 0.f, 0.f } },
             { "mp5", { 0.f, 0.f, 3.f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },   // up 3 again (user 2026-12-09, since the HUD follows the grip offset)
             { "rpg", { 5.f, 0.5f, 0.25f, 20.f, 90.f, 0.f, 2.f, 0.f, 0.f } },   // side 1.75 -> 0.5 (user 2026-12-09)
             { "satchel", { -2.f, -0.25f, -0.25f, 0.f, 30.f, 0.f, 1.75f, 0.f, 0.f } },
             { "shotgun", { 3.25f, 0.25f, 2.25f, -5.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
-            { "snark", { 1.25f, -0.75f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
-            { "tripmine", { 1.f, -0.75f, 2.25f, 0.f, 65.f, -10.f, 2.f, 0.f, 0.f } },
+            { "snark", { -0.15f, 1.9f, -0.55f, 1.f, 52.f, -3.f, 2.f, 0.f, 0.f } },
+            { "tripmine", { 0.5f, 2.3f, 0.2f, 1.f, 57.f, -13.f, 2.f, 0.f, 0.f } },
         };
         // Compact layout (HUD style Compact, user 2026-12-11): the user's headset
         // tuning, smaller panels close to the gun (size 1 = half of Large's 2).
@@ -23213,14 +23215,14 @@ namespace ammo_hud
             { "gauss", { 6.f, 1.75f, 6.5f, 0.f, 90.f, 60.f, 1.25f, 0.f, 0.f } },
             { "glock", { 0.f, -0.25f, 2.75f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
             { "gluon", { 1.5f, 0.75f, -3.75f, 70.f, 90.f, 0.f, 1.f, 0.f, 0.f } },
-            { "grenade", { -1.25f, -0.5f, 0.f, -5.f, 5.f, 0.f, 1.f, 1.f, 0.f } },
+            { "grenade", { -1.3f, 0.1f, -1.05f, -2.f, -3.f, -1.f, 1.f, 1.f, 0.f } },
             { "hgun", { 2.5f, 3.25f, 4.f, -5.f, 75.f, 20.f, 1.25f, 0.f, 0.f } },
             { "mp5", { -0.5f, -0.25f, 3.f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.1f } },
             { "rpg", { 5.f, 1.25f, 0.25f, 20.f, 90.f, 0.f, 1.25f, 0.f, 0.f } },
             { "satchel", { -2.5f, 0.25f, -0.25f, 0.f, 25.f, 0.f, 1.f, 0.f, 0.f } },
             { "shotgun", { 3.25f, 0.25f, 2.25f, -5.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
-            { "snark", { 1.25f, -0.75f, 1.5f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },
-            { "tripmine", { 1.f, -0.75f, 2.25f, 20.f, 65.f, -10.f, 1.f, 0.f, 0.f } },
+            { "snark", { -0.15f, 1.9f, -0.3f, 1.f, 52.f, -3.f, 1.f, 0.f, 0.f } },
+            { "tripmine", { 0.5f, 2.3f, 0.2f, 21.f, 58.f, -13.f, 1.f, 0.f, 0.f } },
         };
         // Blue Shift: the user's headset tuning there (2026-12-01, the 357
         // after its 7 cm move; the crossbow retuned once it sat on the hand).
@@ -23228,12 +23230,12 @@ namespace ammo_hud
             { "357", { 2.25f, 0.25f, 0.5f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
             { "crossbow", { 0.f, 1.75f, 1.f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
             { "glock", { 0.5f, -0.25f, 1.75f, 0.f, 0.f, 0.f, 1.5f, 1.f, 0.f } },
-            { "grenade", { -0.75f, 0.f, -0.5f, 0.f, 20.f, 10.f, 1.5f, 0.f, 0.f } },
+            { "grenade", { -0.5f, 0.7f, -1.05f, 0.f, 60.f, 0.f, 1.5f, 0.f, 0.f } },
             { "mp5", { 0.25f, 0.f, 2.f, 0.f, 0.f, 0.f, 2.f, 1.f, 0.f } },
             { "rpg", { 4.f, 0.75f, -0.5f, 20.f, 90.f, 0.f, 2.f, 0.f, 0.f } },
             { "satchel", { -1.75f, 1.f, -0.75f, 0.f, 30.f, 0.f, 1.75f, 0.f, 0.f } },
             { "shotgun", { 3.25f, 1.f, 1.25f, -5.f, -5.f, 0.f, 2.f, 1.f, 0.f } },
-            { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
+            { "snark", { -1.45f, 1.6f, -0.55f, 1.f, 52.f, -3.f, 2.f, 0.f, 0.f } },
         };
         // Blue Shift Compact: starting point for the headset tuning (2026-12-22) = the
         // Large spots above at the Compact sizes; glock and shotgun are headset-tuned (2026-12-24).
@@ -23241,12 +23243,12 @@ namespace ammo_hud
             { "357", { 2.f, -0.25f, 1.75f, -5.f, 0.f, 0.f, 0.75f, 3.f, 0.f } },
             { "crossbow", { 2.25f, 2.f, 2.5f, 0.f, 0.f, 0.f, 0.75f, 3.f, 0.f } },
             { "glock", { -0.25f, -0.25f, 2.5f, 0.f, 0.f, 0.f, 0.75f, 1.f, 0.f } },
-            { "grenade", { 3.f, 1.f, 0.5f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },
+            { "grenade", { -0.5f, 0.7f, -1.05f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },
             { "mp5", { 0.75f, 0.f, 3.25f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
             { "rpg", { 5.f, 0.f, 0.25f, 20.f, 90.f, 0.f, 1.25f, 0.f, 0.f } },
             { "satchel", { -1.75f, 1.f, -0.75f, 0.f, 30.f, 0.f, 1.f, 0.f, 0.f } },
             { "shotgun", { 3.25f, 1.25f, 2.25f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
-            { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },
+            { "snark", { -1.45f, 1.6f, -0.55f, 1.f, 52.f, -3.f, 1.f, 0.f, 0.f } },
         };
         if (bmvr::IsBlueShift())
             for (const Row& r : Compact() ? kRowsBlueShiftCompact : kRowsBlueShift)
