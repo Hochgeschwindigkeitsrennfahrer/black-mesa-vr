@@ -7153,8 +7153,8 @@ namespace
                 local[0][2], local[1][2], local[2][2]);
     }
 
-    // emptyHand (the grenade): turned and placed as the empty hand at that controller instead, so the hand stays where it is
-    // when the grenade comes or goes (user 2026-12-29: it sat higher and more to the left; measured 9 deg and 8 cm).
+    // emptyHand (grenade, snark, tripmine): turned and placed as the empty hand at that controller instead, so the hand stays
+    // where it is when they come or go (user 2026-12-29; measured 9 deg, and 8 to 11 cm).
     void AlignWristToReference(VR* vr, unsigned char* hdr, float* bones, int nBones, const Vector* emptyHand = nullptr)
     {
         if (!vr || !g_WristRef.valid || !bmvr::g_VrGrenadeWristAlign)
@@ -22271,8 +22271,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         NoteGunWristReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, modelName);
                     else if (std::strstr(modelName, "v_grenade") || std::strstr(modelName, "v_squeak")
                         || std::strstr(modelName, "v_tripmine"))
-                        AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
-                            std::strstr(modelName, "v_grenade") ? &pivot : nullptr);
+                        AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, &pivot);
                     if (std::strstr(modelName, "v_satchel_radio") && m_VR->SatchelHandsActive())
                     {
                         SeatDetonatorInHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
