@@ -3,7 +3,7 @@
 // speed straight into the glass, in tracking space, so walking, turning with the stick or a swing along the window never
 // break it, and the gun or hand has to go through the pane in that same movement, from the side the head is on. The damage
 // is the crowbar's kind (PropSmash::BreakWindow): a hole where it hits. What is left in a broken window takes no force: a
-// pane falls out when the hand or gun touches it, at any speed and from either side.
+// pane falls out when the hand, gun or crowbar touches it, at any speed and from either side.
 // CreateMove, main thread: the server's entities are read and hit directly.
 #include "vr.h"
 #include "game.h"
@@ -159,7 +159,9 @@ void VR::GlassSmashStep(void* player)
     static size_t s_logged = ~size_t{ 0 };
     static Hand s_hand[2];
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (!m_Game || !player || !bmvr::SmashOn())
+    // Row on "Crowbar only": the crowbar still clears what is left in a broken window.
+    const bool crowbarOut = IsCrowbarEquipped();
+    if (!m_Game || !player || !(bmvr::SmashOn() || crowbarOut))
     {
         s_glass.clear();
         s_near.clear();
@@ -217,16 +219,17 @@ void VR::GlassSmashStep(void* player)
         }
         hand.s[hand.n++] = Sample{ now, pos[h] };
         const bool gun = h == gunHand && GunInHand();
-        if (blocked || hand.n < 3)
+        const bool crowbar = gun && crowbarOut;
+        if (blocked || hand.n < 3 || !(bmvr::SmashOn() || crowbar))
             continue;
         const Vector ctrl = ControllerTrackingToWorld(body, pos[h]);
         const Vector step = ctrl - ControllerTrackingToWorld(body, hand.s[hand.n - 2].p);
         const float stepLen = step.Length();
 
-        // What hits or touches: the gun's parts (its hand too) as its wall check built them, or the hand's joints. The
-        // crowbar has its own swing; the hand round it touches.
+        // What hits or touches: the gun's or crowbar's parts (the hand too) as the wall check built them, or the hand's
+        // joints. Whole glass the crowbar breaks with its own swing (vr_crowbar.cpp); here it only touches broken windows.
         std::vector<Point> points;
-        if (gun && !IsCrowbarEquipped())
+        if (gun)
         {
             GunSmashParts parts;
             {
@@ -277,10 +280,10 @@ void VR::GlassSmashStep(void* player)
                 h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand, 0.4f);
             static int s_touchLogs = 0;
             if (s_touchLogs++ < 100)
-                Game::logMsg("Glass smash: %s touches broken window %d: %d pane(s) fall out", gun ? "gun" : "hand", from, fell);
+                Game::logMsg("Glass smash: %s touches broken window %d: %d pane(s) fall out", crowbar ? "crowbar" : gun ? "gun" : "hand", from, fell);
         }
 
-        if (stepLen < 0.01f || now - hand.lastBlow < kAgainSec || (gun ? IsCrowbarEquipped() : (!bmvr::SmashByHand() || HandTaken(h))))
+        if (stepLen < 0.01f || now - hand.lastBlow < kAgainSec || (gun ? crowbar : (!bmvr::SmashByHand() || HandTaken(h))))
             continue;
         // The hand's speeds of the last moments, in the world's directions (cm/s). All from this moment's body and
         // head: only the hand's own movement is in them.
