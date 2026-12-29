@@ -8287,6 +8287,7 @@ void VR::ProcessInput()
         // with nothing to fire and only L2 could use.
         const bool emptyHands = m_EmptyHands || !m_HasHeldWeapon;
         bool leftUse = PressedDigitalAction(m_ActionUse);
+        m_OffTriggerSpent = m_OffTriggerSpent && leftUse;
         // Satchel (VrSatchelHands, user 2026-11-18): bag in the left hand,
         // detonator in the right. Left trigger = throw (IN_ATTACK, thrown
         // from the left hand on the release), right trigger = detonate
@@ -8295,7 +8296,7 @@ void VR::ProcessInput()
         const bool satchelHands = SatchelHandsActive();
         if (satchelHands)
         {
-            satchelThrow = leftUse;
+            satchelThrow = leftUse && !m_OffTriggerSpent;
             // (The grip itself: with a prop in that hand it is what holds it. The bag waits meanwhile.)
             leftUse = PhysicalGripValue(GunHandIsLeft() ? 1 : 0) > 0.6f;
             satchelThrow = satchelThrow && !HandHoldsProp(!bmvr::g_LeftHanded);

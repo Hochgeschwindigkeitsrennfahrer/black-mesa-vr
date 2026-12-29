@@ -672,10 +672,12 @@ namespace bmvr
     extern bool g_SprintAimedPose;       // sprint animations show the aimed idle pose
     extern float g_QuickDrawSec;         // after a weapon switch the draw wait is cut to this many seconds (< 0 = off)
     extern bool g_SkipDrawAnim;          // draw/holster/pickup animations show the idle pose
-    // Game auto-switches (user 2026-11-23: both off). Off = a picked-up weapon goes to the
-    // inventory only (CBM_SP_GameRules::FShouldSwitchWeapon -> false), and an emptied weapon stays in
-    // the hand (ReloadOrSwitchWeapons sees ITEM_FLAG_NOAUTOSWITCHEMPTY on every weapon).
-    extern bool g_AutoSwitchPickup;
+    // Game auto-switches (user 2026-11-23: both off). A picked-up weapon: 0 = to the inventory only
+    // (CBM_SP_GameRules::FShouldSwitchWeapon -> false), 1 = a new one into an empty hand (the mod's, vr_pickup.cpp
+    // NewWeaponStep; default, user 2026-12-29), 2 = the game's own switch as well.
+    // Empty off: an emptied weapon stays in the hand (ReloadOrSwitchWeapons sees ITEM_FLAG_NOAUTOSWITCHEMPTY on every weapon).
+    extern float g_AutoSwitchPickup;
+    inline bool PickupSwitchesAlways() { return g_AutoSwitchPickup > 1.5f; }
     extern bool g_AutoSwitchEmpty;
     extern bool g_ThrowStroke;           // frag throw velocity from the throwing stroke (far point of the hold -> release)
     extern bool g_SnarkIdleAlive;        // snark idle/fidget clips play in the hand, the hand held on its idle anchor
