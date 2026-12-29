@@ -890,10 +890,10 @@ void VR::UpdatePickupTargets(const Vector& body)
     const InHands hands = HandsNow();
     bool carryFor[2]{};
     bool carryOk = !CarriedPropClientEntity();   // nothing carried: a prop may be lit
-    const bool base = bmvr::PickupGrabOn() && m_IsVREnabled && m_ControllerPoseValid && m_Game
+    const bool playing = bmvr::PickupGrabOn() && m_IsVREnabled && m_ControllerPoseValid && m_Game
         && m_Game->m_EngineTrace && !m_WeaponMenuOpen && !IsMenuUp() && !MenuGameplayBlocked()
-        && !m_LadderActive.load(std::memory_order_relaxed) && body.LengthSqr() > 1.f && !m_PickupCands.empty()
-        && !PlayerDead();
+        && !m_LadderActive.load(std::memory_order_relaxed) && body.LengthSqr() > 1.f && !PlayerDead();
+    const bool base = playing && !m_PickupCands.empty();
     const bool satchel = SatchelHandsActive();
     Vector head{};
     {
@@ -1212,6 +1212,43 @@ void VR::UpdatePickupTargets(const Vector& body)
             s_logged = shown;
             ++s_logs;
             Game::logMsg("Prop highlight: entity %d wants both hands, orange", shown);
+        }
+    }
+    // The crowbar jammed in the door handles (JammedCrowbarStep) is scenery to the game, so no candidate above. Drawn once,
+    // for the nearer hand; what a hand can take where it points goes first.
+    if (playing && bmvr::g_PickupCarryGlow)
+    {
+        int s = -1;
+        float far_ = 0.f;
+        for (int i = 0; i < 2; ++i)
+        {
+            const int h = (i == 0) != bmvr::g_LeftHanded ? 0 : 1;
+            const float f = m_BarGlowFar[h].load(std::memory_order_relaxed);
+            if (m_BarGlow[h].load(std::memory_order_acquire) && valid[i] && !target[i] && !flying[i] && (s < 0 || f < far_))
+            {
+                s = i;
+                far_ = f;
+            }
+        }
+        const int bar = s < 0 ? 0 : m_BarGlow[(s == 0) != bmvr::g_LeftHanded ? 0 : 1].load(std::memory_order_acquire);
+        C_BaseEntity* const ent = bar ? m_Game->GetClientEntity(bar) : nullptr;
+        const char* mdl = ent ? m_Game->GetEntityModelName(ent) : nullptr;
+        static float s_bones[Offsets::kMaxStudioBones][12];
+        // Only with its bones: its pose is a quarter turn from the mesh.
+        if (mdl && std::strstr(mdl, "w_crowbar.mdl") && std::strlen(mdl) < sizeof(glow[s].model) && m_Game->ClientSetupBones(ent, s_bones))
+        {
+            PickupGlow& g = glow[s];
+            g = PickupGlow{};
+            std::memcpy(g.bone, s_bones, sizeof(g.bone));
+            std::memcpy(g.world, s_bones[0], sizeof(g.world));
+            g.bones = PickupGlow::kBones;
+            std::snprintf(g.model, sizeof(g.model), "%s", mdl);
+            g.active = g.carry = true;
+            g.index = bar;
+            g.tooFar = far_;
+            g.nearness = 1.f - far_;
+            if (static int s_logged = 0; std::exchange(s_logged, bar) != bar)
+                Game::logMsg("Jammed crowbar: lit (entity %d)", bar);
         }
     }
     std::lock_guard<std::mutex> lock(m_PickupMutex);

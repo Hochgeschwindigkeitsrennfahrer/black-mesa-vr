@@ -1556,6 +1556,10 @@ public:
     bool StoppedAtPlunger(const Vector& wish) const;
     void PhysicalButtonServerTick(void* player);
     void JammedCrowbarStep(void* player);   // bm_c1a1b: pulled out of the door handles by hand
+    // Its highlight (UpdatePickupTargets draws it), [0] = left hand: the prop, and how far that hand still has to go
+    // (0 = a grab takes it, 1 = the edge of kLightHu). 0 = not lit.
+    std::atomic<int> m_BarGlow[2]{};
+    std::atomic<float> m_BarGlowFar[2]{};
     // The held gun or a bare hand struck hard into a window or glass pane breaks it (vr_glass_smash.cpp). CreateMove.
     void GlassSmashStep(void* player);
     // This hand holds something or is on a ladder, valve or lever: no presses, no blows (0 = physical left).

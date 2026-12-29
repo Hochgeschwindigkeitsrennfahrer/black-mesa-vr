@@ -9469,6 +9469,7 @@ void VR::JammedCrowbarStep(void* player)
 {
     constexpr float kGrabHu = 8.f;      // the controller this close to the shaft (as a door handle)
     constexpr float kNearHu = 12.f;     // ... this close: no Use on the box
+    constexpr float kLightHu = 32.f;    // ... this close: its outline shows, dim until a grab takes it (user 2026-12-29)
     constexpr float kPullCm = 11.f;     // pulled this far: it comes out (8 gave too easily, user 2026-12-29)
     constexpr ULONGLONG kGiveMs = 3000; // the map gives it 0.2 s after the press
     static ULONGLONG s_scanMs = 0, s_waitMs = 0;
@@ -9482,6 +9483,7 @@ void VR::JammedCrowbarStep(void* player)
         for (int h = 0; h < 2; ++h)
         {
             s_held[h] = m_BarPin[h].valid = false;
+            m_BarGlow[h].store(0, std::memory_order_release);
             g_JammedCrowbarAt[h].store(false, std::memory_order_release);
         }
         s_pulled = -1;
@@ -9620,7 +9622,12 @@ void VR::JammedCrowbarStep(void* player)
         }
         m_BarPin[h].valid = s_held[h] || (s_pulled == h && s_waitMs && drawn);
         g_JammedCrowbarAt[h].store(m_BarPin[h].valid || (there && !taken && off < kGrabHu), std::memory_order_release);
+        m_BarGlowFar[h].store(std::clamp((off - kGrabHu) / (kLightHu - kGrabHu), 0.f, 1.f), std::memory_order_relaxed);
+        m_BarGlow[h].store(there && !taken && off < kLightHu ? g_JammedCrowbar.prop : 0, std::memory_order_release);
     }
+    if (m_BarPin[0].valid || m_BarPin[1].valid)   // in a hand: that shows it
+        for (auto& lit : m_BarGlow)
+            lit.store(0, std::memory_order_release);
     if (!s_waitMs)
         s_pulled = -1;
 }
