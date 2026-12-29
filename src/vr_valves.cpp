@@ -9445,11 +9445,11 @@ namespace
         return ReadBox(ent, map, box, kButtonMaxHu);
     }
 
-    // The nearest point of its straight shaft (w_crowbar, model units), a hand's half width off the hook and the tip.
+    // The nearest point of its straight shaft (w_crowbar as its idle pose draws it: a quarter turn from the mesh), a hand's half width off the hook and the tip.
     Vector ShaftPoint(const ButtonInfo& bar, const Vector& p, Vector& along)
     {
         const auto at = [&](float x, float y, float z) { return bar.origin + bar.f * x - bar.r * y + bar.u * z; };
-        const Vector a = at(-11.5f, -3.23f, 2.74f), b = at(12.5f, 1.23f, 4.f);
+        const Vector a = at(3.23f, -11.5f, 2.74f), b = at(-1.23f, 12.5f, 4.f);
         along = b - a;
         const float len = VectorNormalize(along);
         return a + along * std::clamp((p - a).Dot(along), 0.f, len);
@@ -9467,13 +9467,16 @@ namespace
 
 void VR::JammedCrowbarStep(void* player)
 {
-    constexpr float kGrabHu = 6.f;      // the controller this close to the shaft
+    constexpr float kGrabHu = 8.f;      // the controller this close to the shaft (as a door handle)
     constexpr float kNearHu = 12.f;     // ... this close: no Use on the box
     constexpr float kPullCm = 8.f;      // pulled this far: it comes out
     constexpr ULONGLONG kGiveMs = 3000; // the map gives it 0.2 s after the press
     static ULONGLONG s_scanMs = 0, s_waitMs = 0;
     static bool s_was[2]{}, s_held[2]{};
     static Vector s_from[2]{};
+    static float s_creakCm[2]{};        // pulled this far at the last creak
+    static ULONGLONG s_creakMs[2]{};
+    static int s_creaks[2]{};
     static int s_pulled = -1;           // the hand that pulled it out: stays on the bar until the map takes that away
     auto letGo = [&]() {
         for (int h = 0; h < 2; ++h)
@@ -9584,18 +9587,36 @@ void VR::JammedCrowbarStep(void* player)
             pin.out -= along * pin.out.Dot(along);
             if (VectorNormalize(pin.out) < 0.1f)
                 pin.out = CrossProduct(along, Vector(0.f, 0.f, 1.f));
-            Buzz(bmvr::haptics::Ev::LadderGrab, role);
+            s_creakCm[h] = 0.f;
+            s_creakMs[h] = now;
+            s_creaks[h] = 0;
+            Buzz(bmvr::haptics::Ev::ValveGrab, role, 1.6f);
             Game::logMsg("Jammed crowbar: %s hand on it (%.1f u off)", h == 0 ? "left" : "right", off);
         }
         // Tracking space: the player's own steps count as well, the stick does not.
         const float cm = (pos[h] - s_from[h]).Length() / (m_VRScale > 1.f ? m_VRScale : 39.37f) * 100.f;
+        // Heavy to pull (user 2026-12-29): it grinds in the handles every bit of the way, harder and lower the further it is
+        // pulled, shakes without a pause just before it gives, and comes loose with a jolt. Eased back: nothing.
+        if (const float strain = std::min(cm / kPullCm, 1.f); s_held[h] && cm < kPullCm && !s_waitMs)
+        {
+            s_creakCm[h] = std::min(s_creakCm[h], cm);
+            const ULONGLONG since = now - s_creakMs[h];
+            if ((since >= 35 && cm - s_creakCm[h] >= 0.7f) || (strain > 0.7f && since >= 50))
+            {
+                const float uneven = ++s_creaks[h] % 3 == 0 ? 0.7f : 1.f;
+                Buzz(bmvr::haptics::Ev::TramRub, role, (1.5f + 3.f * strain) * uneven, 1.f + 1.2f * strain, 90.f - 35.f * strain);
+                s_creakCm[h] = cm;
+                s_creakMs[h] = now;
+            }
+        }
         if (s_held[h] && cm >= kPullCm && !s_waitMs)
         {
             s_waitMs = now;
             s_pulled = h;
             SendUse(button, player);
-            Buzz(bmvr::haptics::Ev::Pickup, role);
-            Game::logMsg("Jammed crowbar: pulled out by the %s hand (%.0f cm)", h == 0 ? "left" : "right", cm);
+            Buzz(bmvr::haptics::Ev::TramStop, role);
+            BuzzLater(150, bmvr::haptics::Ev::TramNotch, role, 0.4f);
+            Game::logMsg("Jammed crowbar: pulled out by the %s hand (%.0f cm, %d creaks)", h == 0 ? "left" : "right", cm, s_creaks[h]);
         }
         m_BarPin[h].valid = s_held[h] || (s_pulled == h && s_waitMs && drawn);
         g_JammedCrowbarAt[h].store(m_BarPin[h].valid || (there && !taken && off < kGrabHu), std::memory_order_release);
