@@ -429,19 +429,19 @@ namespace
             // default on (2026-12-14). The palm on health/HEV chargers is always on (user 2026-12-15), not under this row.
             { "Buttons", RowKind::Choice, "ButtonsBy", nullptr, &bmvr::g_ButtonsBy, 1.f, 0.f, 2.f, "By hand|Both|Use button" },
             // A hard blow with the held gun or a bare hand breaks vent covers, grates, windows, glass panes and fire-box glass
-            // (vr_valves.cpp, vr_glass_smash.cpp; never NPCs). One player row (user 2026-12-28), speeds / damage developer rows.
-            { "Smash vents and glass", RowKind::Choice, "SmashBy", nullptr, &bmvr::g_SmashBy, 1.f, 0.f, 2.f, "Off|With a gun|Gun or hand" },
+            // (vr_valves.cpp, vr_glass_smash.cpp; never NPCs). The crowbar always does, by its own swing. Developer rows, on (user 2026-12-29).
+            { "Smash vents and glass", RowKind::Choice, "SmashBy", nullptr, &bmvr::g_SmashBy, 1.f, 0.f, 2.f, "Crowbar only|Crowbar, gun|Crowbar, gun, hand" },
             { "Vent smash: speed", RowKind::Number, "VentSmashSpeed", nullptr, &bmvr::g_VentSmashSpeedCmS, 10.f, 0.f, 600.f, "%.0f cm/s" },
             { "Vent smash: damage", RowKind::Number, "VentSmashDamage", nullptr, &bmvr::g_VentSmashDamage, 1.f, 1.f, 100.f, "%.0f" },
             { "Window smash: gun speed", RowKind::Number, "SmashWindowGunSpeed", nullptr, &bmvr::g_SmashWindowGunCmS, 25.f, 50.f, 800.f, "%.0f cm/s" },
             { "Window smash: hand speed", RowKind::Number, "SmashWindowHandSpeed", nullptr, &bmvr::g_SmashWindowHandCmS, 25.f, 50.f, 800.f, "%.0f cm/s" },
-            // What is carried has a weight; barrels and crates want both hands (vr_heavy_props.cpp). Player rows (user 2026-12-25).
+            // What is carried has a weight; barrels and crates want both hands (vr_heavy_props.cpp). Developer rows, on (user 2026-12-29).
             { "Prop weight", RowKind::Number, "PropWeight", nullptr, &bmvr::g_PropWeight, 0.1f, 0.f, 2.f, "%.1f" },
             { "Heavy props need both hands", RowKind::Toggle, "HeavyPropsTwoHands", &bmvr::g_HeavyPropsTwoHands, nullptr, 0, 0, 0, nullptr },
             { "Second hand holds props too", RowKind::Toggle, "PropSecondHand", &bmvr::g_PropSecondHand, nullptr, 0, 0, 0, nullptr },
             { "Held props are solid", RowKind::Toggle, "HeldPropSolid", &bmvr::g_HeldPropSolid, nullptr, 0, 0, 0, nullptr },
             { "A prop in each hand", RowKind::Toggle, "PropEachHand", &bmvr::g_PropEachHand, nullptr, 0, 0, 0, nullptr },
-            // A prop swung in the hand or thrown breaks windows, vents and fire-box glass (vr_prop_smash.h). Player row, on.
+            // A prop swung in the hand or thrown breaks windows, vents and fire-box glass (vr_prop_smash.h). Developer row, on.
             { "Smash glass with props", RowKind::Toggle, "PropSmash", &bmvr::g_PropSmash, nullptr, 0, 0, 0, nullptr },
             { "Prop smash: swing speed", RowKind::Number, "PropSmashSpeed", nullptr, &bmvr::g_PropSmashCmS, 25.f, 50.f, 1500.f, "%.0f cm/s" },
             { "Prop smash: throw speed", RowKind::Number, "PropSmashThrowSpeed", nullptr, &bmvr::g_PropSmashThrowCmS, 25.f, 50.f, 1500.f, "%.0f cm/s" },
@@ -1376,7 +1376,8 @@ namespace
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
-            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "SmashWindowGunSpeed", "SmashWindowHandSpeed", "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
+            "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "SmashWindowGunSpeed", "SmashWindowHandSpeed", "SmashBy", "PropWeight", "HeavyPropsTwoHands", "PropSecondHand", "HeldPropSolid", "PropEachHand", "PropSmash",   // user 2026-12-29: nobody needs these off; shown to a player who changed one
+            "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // developer toggle, on (user 2026-12-24)
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)
