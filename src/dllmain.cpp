@@ -19,27 +19,29 @@ static LONG CALLBACK FaultVeh(PEXCEPTION_POINTERS info)
     // end the process and were never written (user 2026-11-20: a crash on a
     // save load left no fault line). They also get a minidump.
     const bool fatal = bmvr::crashinfo::IsFatalCode(code);
-    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000094 && !fatal)
+    // The engine stops itself with a breakpoint after an error (tier0's out of memory); its own handler around the
+    // whole game then ends the process with exit code 1, and no other handler here hears of it (user 2026-12-29, a map load).
+    const bool stopped = code == 0x80000003 && !IsDebuggerPresent();
+    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000094 && !fatal && !stopped)
         return EXCEPTION_CONTINUE_SEARCH;
+    if (stopped)
+        bmvr::crashinfo::DumpNow(info, "breakpoint");
     if (fatal)
         bmvr::crashinfo::DumpNow(info, "fatal exception code");
-    // 32 distinct addresses per process (was 8: a run's real crash could be
-    // past the cap behind caught faults).
-    static DWORD seen[32];
-    static volatile LONG count = 0;
+    // 32 distinct addresses per process. Repeats do not count: a caught fault at every magazine used them all up.
+    static volatile LONG seen[32];
     const DWORD eip = info->ContextRecord->Eip;
-    const LONG n = InterlockedIncrement(&count);
-    if (n > 32 && !fatal)
-        return EXCEPTION_CONTINUE_SEARCH;
-    if (n > 32)
-        InterlockedExchange(&count, 32);
-    const LONG slot = n > 32 ? 31 : n - 1;
-    seen[slot] = eip;
-    for (LONG i = 0; i < slot; ++i)
+    bool isNew = false;
+    for (volatile LONG& s : seen)
     {
-        if (seen[i] == eip)
+        const LONG was = InterlockedCompareExchange(&s, static_cast<LONG>(eip), 0);
+        if (was == static_cast<LONG>(eip))
             return EXCEPTION_CONTINUE_SEARCH;
+        if ((isNew = was == 0))
+            break;
     }
+    if (!isNew && !fatal && !stopped)
+        return EXCEPTION_CONTINUE_SEARCH;
 
     char body[1600];
     int used = snprintf(body, sizeof(body), "fault eip=%08X code=%08X tid=%lu tick=%lu\n", eip, code,

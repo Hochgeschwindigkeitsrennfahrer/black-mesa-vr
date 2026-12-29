@@ -2097,7 +2097,7 @@ public:
     // recorded; the eye index stays 1 (left eye's targets).
     bool m_ScopePipPass = false;
     const void* m_ScopePipLightView = nullptr;   // CViewSetup the scope pass tests the lights against (the left eye's)
-    uint32_t m_ScopePipFrame = 0;
+    unsigned m_ScopePipFrame = 0;     // frames since its last picture, 0 = a new one now
     bool m_ScopePipOn = false;      // this frame's lens shows the picture (else the model's own glass)
     float m_ScopePipBlend = 0.f;    // its strength over that glass (mode 1 fades with the distance)
     bool m_ScopeNearClip = false;   // scope fade almost done: eye near plane down to 1 unit

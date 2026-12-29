@@ -13,6 +13,7 @@
 #include "vr_clip_hand_poses_bshift.h"
 #include "vr_glock_mag_pose.h"
 #include "vr_mp5_mag_pose.h"
+#include "vr_scope_fade.h"
 #include "vr_satchel_bag_pose.h"
 #include "vr_fitted_hand_poses.h"
 #include "vr_pack_grips.h"
@@ -25236,7 +25237,7 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
     const Vector moved = setupOrigin - m_ScopePipBody;
     m_ScopePipBody = setupOrigin;
     const bool was = m_ScopePipOn, wasNear = m_ScopeNearClip;
-    float dist = 1e9f;
+    float dist = 1e9f, onLine = -1.f;   // the nearest eye; the one nearest the scope's own line (cosine)
     bool seen = false;
     const unsigned ms = MagReload::g_ScopeBoneMs.load(std::memory_order_acquire);
     if (bmvr::g_ScopePip >= 0.5f && McPipelineEnabled() && !m_ScopeZoomActive && ViewmodelIsCrossbow()
@@ -25258,6 +25259,8 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
                 const Vector d = lens - eye;
                 const float len = d.Length();
                 dist = (std::min)(dist, len);
+                if (len > 0.01f)
+                    onLine = (std::max)(onLine, d.Dot(lensFwd) / len);
                 // Behind the lens and not far outside the view; loose, the
                 // lens position is a frame old.
                 seen = seen || (d.Dot(lensFwd) > -3.f && (len < 10.f || d.Dot(fwd) > 0.25f * len));
@@ -25269,7 +25272,8 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
     const float distCm = dist / m_VRScale * 100.f;
     const float fadeCm = std::clamp(bmvr::g_ScopePipFadeCm, 1.f, (std::max)(1.f, bmvr::g_ScopePipStartCm - 5.f));
     const float t = std::clamp((bmvr::g_ScopePipStartCm - distCm) / fadeCm, 0.f, 1.f);
-    m_ScopePipBlend = bmvr::g_ScopePip >= 1.5f ? 1.f : t * t * (3.f - 2.f * t);
+    // ... and only from behind the scope: held at the hip it is nearer than that too. One value for both eyes.
+    m_ScopePipBlend = bmvr::g_ScopePip >= 1.5f ? 1.f : ScopeFade::Smooth(t) * ScopeFade::Angle(onLine);
     // Near plane down to 1 unit only when the fade is almost done (80 %
     // through it, off again below 70 %), in every mode: switched at a fixed
     // ~40 cm, before the fade even started, the far world shimmered (depth
@@ -25284,9 +25288,9 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
     if ((m_ScopePipOn != was || m_ScopeNearClip != wasNear) && s_log < 200)
     {
         ++s_log;
-        Game::logMsg("Scope picture %s, near clip %s (mode %.0f, lens %.1f units = %.0f cm from the eye, fade %.2f)",
+        Game::logMsg("Scope picture %s, near clip %s (mode %.0f, lens %.1f units = %.0f cm from the eye, fade %.2f, %.0f deg off its line, shown %.2f)",
             m_ScopePipOn ? "on" : "off", m_ScopeNearClip ? "1" : "normal", bmvr::g_ScopePip, dist < 1e8f ? dist : -1.f,
-            dist < 1e8f ? distCm : -1.f, t);
+            dist < 1e8f ? distCm : -1.f, t, RAD2DEG(std::acos(std::clamp(onLine, -1.f, 1.f))), m_ScopePipBlend);
     }
 }
 
@@ -25295,8 +25299,7 @@ bool VR::ScopePipWanted()
     // In a menu the lens keeps its last picture.
     if (!m_ScopePipOn || IsMenuUp() || WantPauseWorldOverlay())
         return false;
-    const uint32_t every = static_cast<uint32_t>((std::max)(1.f, bmvr::g_ScopePipEvery + 0.5f));
-    return (m_ScopePipFrame++ % every) == 0;
+    return ScopeFade::Due(m_ScopePipFrame, ScopeFade::Every(m_ScopePipBlend, static_cast<unsigned>((std::max)(1.f, bmvr::g_ScopePipEvery + 0.5f))));
 }
 
 namespace
