@@ -9138,8 +9138,9 @@ namespace
         return double(t.QuadPart) / double(s_fq.QuadPart ? s_fq.QuadPart : 1);
     }
     // Glock slide: the kept left hand sits where along the slide the hand
-    // took it (user 2026-12-01: not one fixed spot). World offset added to
-    // the snapped hand (SnapLeftHandToClipObject).
+    // took it (user 2026-12-01: not one fixed spot). t_SnapAlong: how far along the gun, kept while held; t_SnapShift: the
+    // same as a world offset for the gun as it is turned now, added to the snapped hand (SnapLeftHandToClipObject).
+    thread_local float t_SnapAlong = 0.f;
     thread_local Vector t_SnapShift(0.f, 0.f, 0.f);
     // Taken further forward or from above: the grip for that (vr_glock_slide_grips.h) instead of the clip's at the rear.
     struct SlideGrip
@@ -11014,7 +11015,7 @@ namespace
                 const bool was = t_SlideGrip.on;
                 const int kindWas = t_SlideGrip.kind;
                 t_SlideGrip.on = false;
-                t_SnapShift = Vector(0.f, 0.f, 0.f);
+                t_SnapAlong = 0.f;
                 if (weapon != MagReload::kWeaponGlock || !handOk || (!taken && boltScore > 2.f))
                     return;
                 // From behind, or from any side: the clip's own grip (thumb and fingers inside the slide, for a hand never
@@ -11057,7 +11058,7 @@ namespace
                         grabAt = std::clamp(at + def.boltCenter[0] - GlockSlideGrip::kCentre,
                             GlockSlideGrip::kShiftMin, GlockSlideGrip::kShiftMax) * vmScale;
                 }
-                t_SnapShift = f * grabAt;
+                t_SnapAlong = grabAt;
                 static int s_gripLog = 0;
                 if (taken && s_gripLog < 40)
                 {
@@ -11177,6 +11178,8 @@ namespace
                 pickSlideGrip(false);
                 t_PumpBack = false;
             }
+            // Every draw, not once at the grab: the hand slid off the slide as the gun was turned (user 2026-12-29).
+            t_SnapShift = f * t_SnapAlong;
             // Shotgun pump as drawn: eases to the back or front stop in
             // 0.12 s, like the pump clip (the gun's own left hand rides it).
             if (def.tube)
