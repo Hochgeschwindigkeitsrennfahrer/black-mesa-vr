@@ -557,7 +557,7 @@ namespace
             { "HUD style", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudstyle" },
             // Health, armor, air and hazards at the end of the off hand's wrist; the ammo at the gun hand's,
             // not beside the gun (user 2026-12-25). Never shown (IsPresetOnlyRow): on through HUD style "Wrists", in the table
-            // to be saved and reset with it. Its looks are developer rows (IsDevRow).
+            // to be saved and reset with it. Its looks are developer rows (IsDevRow), only there with that style.
             { "HUD inside the wrists", RowKind::Toggle, "VrWristHud", &bmvr::g_VrWristHud, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 1.f, "Arcs|Arcs: armor plates" },
             { "Wrist HUD: round arcs", RowKind::Toggle, "VrWristHudRound", &bmvr::g_VrWristHudRound, nullptr, 0, 0, 0, nullptr },
@@ -1358,6 +1358,14 @@ namespace
     // It stays in the table, which is what gets saved, reset and written to a capture.
     bool IsPresetOnlyRow(const Row& r) { return r.b == &bmvr::g_VrWristHud; }
 
+    // The looks of HUD style "Wrists": no row at all while another style is on, also with developer rows on or
+    // when changed (user 2026-12-29: they did nothing there).
+    bool WristHudShown() { return bmvr::g_HandHud && bmvr::g_VrWristHud; }
+    bool WristLookRowHidden(const Row& r)
+    {
+        return !WristHudShown() && r.key && std::strncmp(r.key, "VrWristHud", 10) == 0;
+    }
+
     // Single developer rows inside a player section (user's panel review,
     // 2026-11-19): shown only with "Show developer rows", like a DevSection.
     bool IsDevRow(const Row& r)
@@ -2048,6 +2056,8 @@ namespace
     // at its default): not counted as changed, not reset.
     bool DevRowHidden(size_t i)
     {
+        if (WristLookRowHidden(Rows()[i]))
+            return true;
         if (bmvr::g_PanelDevRows)
             return false;
         return IsDevRowAt(i) && !DevRowShownChanged(i);
@@ -2628,6 +2638,7 @@ namespace
             hidden[i] = ((inDev || IsDevRow(rows[i])) && !IsHeading(k) && !devRows && !DevRowShownChanged(i))
                 || k == RowKind::ColumnBreak
                 || IsPresetOnlyRow(rows[i])
+                || WristLookRowHidden(rows[i])
                 || (k == RowKind::Bind && BindRowHidden(rows[i]))
                 || (k == RowKind::BindPicture && !PictureShown(hand))
                 || (k != RowKind::BindPicture && hand >= 0 && PictureShown(hand))
@@ -3075,7 +3086,7 @@ namespace
         return (bmvr::g_PanelDevRows ? 1 : 0) | static_cast<int>(g_PanelFamily << 1)
             | static_cast<int>(((g_PanelRaw[0] >> 16) & 0xF) << 8) | static_cast<int>(((g_PanelRaw[1] >> 16) & 0xF) << 12)
             | (PictureShown(0) ? 1 << 16 : 0) | (PictureShown(1) ? 1 << 17 : 0)
-            | (bmvr::MoveStickRight(g_PanelFamily) ? 1 << 18 : 0) | (GunHandNoteShown() ? 1 << 19 : 0);
+            | (bmvr::MoveStickRight(g_PanelFamily) ? 1 << 18 : 0) | (GunHandNoteShown() ? 1 << 19 : 0) | (WristHudShown() ? 1 << 20 : 0);
     }
     // Content bottom every tab shares: the tallest tab without developer rows.
     // With developer rows on, only a tab that grows past it (DEBUG) makes the
@@ -3466,7 +3477,7 @@ namespace
                     break;
                 continue;
             }
-            if (t == tab && DevRowHidden(i) && RowChanged(r))
+            if (t == tab && DevRowHidden(i) && !WristLookRowHidden(r) && RowChanged(r))
                 ++n;
         }
         return n;
