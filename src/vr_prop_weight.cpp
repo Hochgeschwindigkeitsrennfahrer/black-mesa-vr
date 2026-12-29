@@ -32,7 +32,7 @@ namespace PropWeight
             { "paperfolder", .8f, 1 }, { "folder", .3f, 1 }, { "binder", .8f, 1 }, { "notepad", .25f, 1 }, { "clipboard", .3f, 1 }, { "book_", .8f, 1 },
             { "book0", .8f, 1 }, { "books_", 4.f, 1 }, { "wideognomes", .5f, 1 }, { "paper_box", 7.f, 0 }, { "woodpaperfile", 2.f, 1 }, { "file_box_bottom", 1.f, 1 }, { "computer_keyboard", .9f, 1 },
             { "bim_keyboard", .9f, 1 }, { "computer01_keyboard", .9f, 1 }, { "computer_mouse", .12f, 1 }, { "stapler", .3f, 1 }, { "holepunch", .5f, 1 }, { "scissors", .15f, 1 }, { "newspaper", .3f, 1 }, { "chumplush", .8f, 1 }, { "mugmat", .05f, 1 }, { "office_phone", 1.2f, 1 }, { "calculator", .15f, 1 }, { "pencil", .02f, 1 },
-            { "nameplaque", .4f, 1 }, { "computer_monitor04", 8.f, 2 }, { "computer_monitor", 13.f, 0 }, { "macmonitor", 11.f, 0 }, { "bim_screen", 11.f, 0 },
+            { "nameplaque", .4f, 1 }, { "computer_monitor04", 8.f, 2 }, { "computer_monitor", 13.f, 0 }, { "macmonitor", 11.f, 0 }, { "monitor01b", 11.f, 2 }, { "bim_screen", 11.f, 0 },
             { "computer_desktop", 9.f, 2 }, { "bim_processor", 9.f, 2 }, { "open_laptop", 2.5f, 1 }, { "cd_drive", .9f, 1 }, { "vcr", 4.f, 1 }, { "videocassettes", 1.f, 1 }, { "videocassette", .25f, 1 },
             { "tv_small", 13.f, 2 }, { "desklamp", 1.8f, 1 }, { "lamp_floor", 6.f, 1 }, { "pictureframe01", .4f, 1 }, { "pictureframe", 2.f, 1 },
             { "office_chair", 12.f, 2 }, { "chair_office", 12.f, 2 }, { "stackingchair", 4.5f, 1 }, { "lab_stool", 6.f, 1 }, { "chair", 6.f, 1 },
@@ -57,13 +57,13 @@ namespace PropWeight
             { "drill", 2.f, 1 }, { "shovel", 2.f, 1 }, { "plunger", .6f, 1 }, { "gluegun", .4f, 1 }, { "aircan", .5f, 1 }, { "oil_can", .8f, 1 }, { "shoe001", .6f, 1 }, { "smoking_boots", 1.2f, 1 }, { "mop0", 1.5f, 1 }, { "caulktube", .4f, 1 }, { "duct_tape", .3f, 1 }, { "padlock", .5f, 1 }, { "wd43", .45f, 1 },
             { "cable_reel", 11.f, 0 }, { "wirespool01a", 5.f, 1 }, { "flashlight", .5f, 1 }, { "walkietalkie", .6f, 1 }, { "goggles", .2f, 1 }, { "earmuffs", .25f, 1 }, { "welding_mask", .6f, 1 },
             { "dust_mask", .05f, 1 }, { "hardhat", .4f, 1 }, { "hev_mark3_helmet", 2.f, 1 }, { "helmet", 1.3f, 1 }, { "guard_vest", 5.f, 1 }, { "c4_", 1.5f, 1 }, { "valvewheel", 7.f, 1 },
-            { "grapple_gun", 5.f, 1 }, { "grapple_hook", 2.f, 1 }, { "crane_hook", 14.f, 0 }, { "carcass_hook", 4.f, 1 }, { "handtruck", 11.f, 2 }, { "ladder", 9.f, 2 }, { "tire", 9.f, 1 },
+            { "grapple_gun", 5.f, 1 }, { "grapple_hook", 2.f, 1 }, { "crane_hook", 14.f, 0 }, { "carcass_hook", 4.f, 1 }, { "handtruck", 11.f, 2 }, { "ladder", 9.f, 2 }, { "tire001b_truck", 25.f, 2 }, { "truck_tire", 25.f, 2 }, { "tire", 9.f, 1 },
             // outside, signs, building
             { "cone_stack", 9.f, 2 }, { "cone", 3.f, 1 }, { "wetfloorsign", 1.5f, 1 }, { "roadsign", 3.f, 1 }, { "signpanel", 2.5f, 1 }, { "barricade", 17.f, 2 }, { "light_floodlight", 9.f, 1 },
             { "survey_tripod", 5.f, 1 }, { "dopplerscanner", 3.f, 1 }, { "cinderblock", 15.f, 2 }, { "breezeblock", 10.f, 1 }, { "concrete_bag", 25.f, 2 }, { "wood_board06", 8.f, 1 }, { "wood_board04", 4.5f, 1 },
             { "wood_board", 2.5f, 1 }, { "bench", 14.f, 2 }, { "cattle_skull", 5.f, 1 }, { "lantern", .9f, 1 },
             // radios
-            { "prc77", 7.f, 1 }, { "army_radio", 22.f, 2 }, { "reciever", 7.f, 1 }, { "receiver", 7.f, 1 },
+            { "prc77", 7.f, 1 }, { "army_radio", 22.f, 2 }, { "reciever_cart", 90.f, 2 } /* over the limit: stays */, { "reciever", 7.f, 1 }, { "receiver", 7.f, 1 },
             // the ground turret, 50 kg in the game
             { "sentry_ground", 16.f, 2 },
             // dead ones: 15 kg in the game and a wide box with the legs out, which made it a thing for both hands (user 2026-12-28)
@@ -190,7 +190,10 @@ namespace PropWeight
     {
         // An office chair is 50 kg in the game: it lit and could be gripped, the lift was refused (user 2026-12-27 / 28).
         constexpr float kMostNamed = 300.f;   // heavier is a wall to the hands too (vr_prop_push.cpp kMaxPushMassKg)
-        return declaredKg > 0.f && (declaredKg <= most || (declaredKg <= kMostNamed && Of(model, declaredKg, V3{}).named));
+        if (!(declaredKg > 0.f) || declaredKg <= most)
+            return declaredKg > 0.f;
+        const What own = Of(model, declaredKg, V3{});
+        return declaredKg <= kMostNamed && own.named && own.kg <= most;
     }
 
     bool RoomForTwo(const char* model, const V3& size)
