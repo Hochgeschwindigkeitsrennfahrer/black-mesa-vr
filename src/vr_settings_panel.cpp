@@ -543,6 +543,16 @@ namespace
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Player row, on. Not the .357's (user 2026-12-28).
             { "Dropped magazines as items", RowKind::Toggle, "MagDropItems", &bmvr::g_MagDropItems, nullptr, 0, 0, 0, nullptr },
+            // Weapons vs walls (user 2026-12-08: one player row, beta, on by default;
+            // was two: haptics only did nothing for the crowbar). Contact buzzes the hand,
+            // guns lower/stop at walls, the crowbar stops and pivots about the hand
+            // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
+            { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
+            // An empty hand's fingers bend on walls, tables and props (user 2026-12-26; vr_finger_touch.h).
+            { "Fingers react to surfaces", RowKind::Toggle, "FingerTouch", &bmvr::g_FingerTouch, nullptr, 0, 0, 0, nullptr },
+            // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
+            // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
+            { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
             // Gun tweaks under test (user 2026-12-10: one place to find them while testing; whole
             // section shows only with "Show developer rows"). Defaults = the user's tuned values
             // (2026-12-11, so the other dev tests the same; was stock): spread 0/0, fast fire
@@ -617,17 +627,6 @@ namespace
             { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
             { "Smoothing strength", RowKind::Number, "MotionSmoothingStrength", nullptr, &bmvr::g_MotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Gun angle", RowKind::Number, "GunPitchOffset", nullptr, &bmvr::g_GunPitchOffset, 1.f, -45.f, 45.f, "%+.0f\xB0" },
-            // Weapons vs walls (user 2026-12-08: one player row, beta, on by default;
-            // was two: haptics only did nothing for the crowbar). Contact buzzes the hand,
-            // guns lower/stop at walls, the crowbar stops and pivots about the hand
-            // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
-            { "WEAPON COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
-            // An empty hand's fingers bend on walls, tables and props (user 2026-12-26; vr_finger_touch.h).
-            { "Fingers react to surfaces", RowKind::Toggle, "FingerTouch", &bmvr::g_FingerTouch, nullptr, 0, 0, 0, nullptr },
-            // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
-            // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
-            { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
             { "AMMO FEEDBACK", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Last shot vibration", RowKind::Choice, "LastShotHaptic", nullptr, &bmvr::g_LastShotHaptic, 1.f, 0.f, 2.f, "Off|Double|Long" },
             { "Last shot strength", RowKind::Number, "LastShotHapticStrength", nullptr, &bmvr::g_LastShotHapticStrength, 0.05f, 0.05f, 1.f, "%.2f" },
