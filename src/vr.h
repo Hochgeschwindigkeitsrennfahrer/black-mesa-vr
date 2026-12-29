@@ -1568,6 +1568,7 @@ public:
     // ... and the body touches its machine: the stick walks no further (it slid off the turned box's corner).
     bool StoppedAtPlunger(const Vector& wish) const;
     void PhysicalButtonServerTick(void* player);
+    void JammedCrowbarStep(void* player);   // bm_c1a1b: pulled out of the door handles by hand
     // The held gun or a bare hand struck hard into a window or glass pane breaks it (vr_glass_smash.cpp). CreateMove.
     void GlassSmashStep(void* player);
     // This hand holds something or is on a ladder, valve or lever: no presses, no blows (0 = physical left).
