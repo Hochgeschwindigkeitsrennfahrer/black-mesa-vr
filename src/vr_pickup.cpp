@@ -2397,6 +2397,82 @@ void VR::AmmoDropServerTick(void* player)
     }
 }
 
+bool VR::GunHandFree() const
+{
+    const int hand = bmvr::g_LeftHanded ? 0 : 1;
+    if (!(m_EmptyHands || !m_HasHeldWeapon) || m_OnGun || m_LadderActive.load(std::memory_order_relaxed) || PlayerDead())
+        return false;
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    return !HandsNow().Full(hand) && !m_ValvePin[hand].valid && !m_BarPin[hand].valid
+        && !(m_GrabUseEntityHeld && m_GrabHandLeft == bmvr::g_LeftHanded);
+}
+
+void VR::BeginWeaponTouch(WeaponTouch& t, void* item, void* other) const
+{
+    if (bmvr::g_AutoSwitchPickup < 0.5f || !m_IsVREnabled || t_SpawningMag || !m_Game || !item || !other || other != ServerPlayer(m_Game))
+        return;
+    const void* pm = DataMapOf(other);
+    if (!t_TakingPickup)
+    {
+        // Only what the player picks up: not what is left to the game while the hands do that, nor what the map or the
+        // console gives (made at the player's origin, see BlockWalkOverPickup).
+        const void* map = DataMapOf(item);
+        Vector at{}, me{};
+        if (bmvr::g_PickupMode < 0.5f || !map || !pm
+            || !ReadAt(item, FindField(map, "m_vecAbsOrigin", kFieldPositionVector), at)
+            || !ReadAt(other, FindField(pm, "m_vecAbsOrigin", kFieldPositionVector), me)
+            || (std::fabs(at.x - me.x) < 1.f && std::fabs(at.y - me.y) < 1.f && (IntField(item, map, "m_spawnflags", 0) & 0x40000000)))
+            return;
+    }
+    const int off = pm ? FindField(pm, "m_hMyWeapons", kFieldEHandle) : -1;
+    if (off <= 0 || !GunHandFree())
+        return;
+    for (int i = 0; i < 48; ++i)
+        if (!ReadAt(other, off + i * 4, t.had[i]))
+            return;
+    t.watch = true;
+}
+
+void VR::EndWeaponTouch(const WeaponTouch& t, void* player)
+{
+    if (!t.watch)
+        return;
+    const void* pm = DataMapOf(player);
+    const int off = pm ? FindField(pm, "m_hMyWeapons", kFieldEHandle) : -1;
+    for (int i = 0; off > 0 && i < 48; ++i)
+    {
+        std::uint32_t h = 0;
+        if (!ReadAt(player, off + i * 4, h) || h == 0 || h == 0xFFFFFFFFu || std::find(std::begin(t.had), std::end(t.had), h) != std::end(t.had))
+            continue;
+        m_NewWeapon = static_cast<int>(h & Offsets::kEHandleEntryMask);
+        m_NewWeaponMs = GetTickCount();
+        return;
+    }
+}
+
+void VR::NewWeaponStep()
+{
+    if (!m_NewWeapon || !m_Game)
+        return;
+    const int weapon = m_NewWeapon;
+    const unsigned long ms = GetTickCount() - m_NewWeaponMs;
+    if (ms > 1000 || !GunHandFree())
+    {
+        Game::logMsg("New weapon %d stays in the inventory: %s", weapon, ms > 1000 ? "the client never had it" : "the hand is no longer free");
+        m_NewWeapon = 0;
+        return;
+    }
+    Game::InventoryWeapon inv[48]{};
+    const int n = m_Game->CollectInventoryWeapons(inv, 48);
+    if (std::none_of(inv, inv + n, [&](const Game::InventoryWeapon& w) { return w.entityIndex == weapon; }))
+        return;
+    m_NewWeapon = 0;
+    m_EmptyHands = false;
+    m_OffTriggerSpent = true;
+    QueueWeaponSelect(weapon);
+    Game::logMsg("New weapon %d picked up with an empty hand: into the hand, %lu ms later", weapon, ms);
+}
+
 void VR::PickupServerTick(void* player)
 {
     StashServerTick(player);
@@ -2404,6 +2480,7 @@ void VR::PickupServerTick(void* player)
     for (int s = 0; s < 2; ++s)
         if (const int index = m_PickupRequest[s].exchange(0, std::memory_order_acq_rel))
             TakePickup(player, index, s);
+    NewWeaponStep();
     if (!bmvr::g_VrWristHud || !m_Game || !player)
         return;
     int type = -1, most = 0;

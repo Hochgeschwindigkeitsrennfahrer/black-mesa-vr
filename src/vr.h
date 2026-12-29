@@ -2764,6 +2764,20 @@ public:
     int AmmoRoomNow(void* player, int type) const;   // -1 = not known
     // Walking over it while the row says grabbing (Hooks::dPickupTouch).
     bool BlockWalkOverPickup(void* item, void* other) const;
+    // A weapon the player did not have, picked up with an empty gun hand: into that hand ("Switch to picked-up weapon").
+    // Both touch hooks compare the inventory before and after; NewWeaponStep draws it once the client has it too.
+    struct WeaponTouch
+    {
+        bool watch = false;
+        std::uint32_t had[48]{};
+    };
+    void BeginWeaponTouch(WeaponTouch& t, void* item, void* other) const;
+    void EndWeaponTouch(const WeaponTouch& t, void* player);
+    bool GunHandFree() const;   // no weapon out, nothing held or gripped
+    void NewWeaponStep();
+    int m_NewWeapon = 0;                      // server entity index, 0 = none
+    unsigned long m_NewWeaponMs = 0;
+    bool m_OffTriggerSpent = false;           // it was down when the weapon came: no satchel throw until let go
     // Has the player left the spot where the map (a load, a teleport) put them? Maps lay the starting guns there.
     void NotePickupWalk(const Vector& body);
     Vector m_PickupStart{}, m_PickupBody{};

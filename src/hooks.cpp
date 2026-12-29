@@ -27493,7 +27493,7 @@ void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float f
         snark ? "placed at the hand" : "not seen (game point and speed)");
 }
 
-// Pickup auto-switch (AutoSwitchPickup, off by default, user 2026-11-23): with it off a picked-up
+// Pickup auto-switch (AutoSwitchPickup, not on Always by default, user 2026-11-23): without it a picked-up
 // weapon only goes to the inventory, also the first time and with nothing in the hand. In single
 // player the game never reads cl_weapon_autoswitch (CMultiplayRules only); setting it made the
 // client skip the switch the server still did (draw sound, no gun).
@@ -27502,9 +27502,9 @@ bool __fastcall Hooks::dShouldSwitchWeapon(void* rules, void* edx, void* player,
     if (!hkShouldSwitchWeapon.fOriginal)
         return false;
     const bool game = hkShouldSwitchWeapon.fOriginal(rules, edx, player, weapon);
-    if (game && !bmvr::g_AutoSwitchPickup)
+    if (game && !bmvr::PickupSwitchesAlways())
     {
-        Game::logMsg("Pickup auto-switch blocked (AutoSwitchPickup off)");
+        Game::logMsg("Pickup auto-switch blocked (AutoSwitchPickup not on Always)");
         return false;
     }
     return game;
@@ -27735,7 +27735,7 @@ void Hooks::ApplyAutoSwitchPatches()
     struct Toggle { unsigned char* p; unsigned char on, off; bool gameDefault; const char* what; };
     const Toggle toggles[] = {
         { s_AutoSwitchEmptyInsn, 0xA8, 0x0C, bmvr::g_AutoSwitchEmpty, "Empty-weapon" },
-        { s_AutoSwitchEquipInsn, 0x74, 0xEB, bmvr::g_AutoSwitchPickup, "Pickup (weapon Equip)" },
+        { s_AutoSwitchEquipInsn, 0x74, 0xEB, bmvr::PickupSwitchesAlways(), "Pickup (weapon Equip)" },
         // Ammo checks before drawing a gun, only lifted with dWeaponCanSwitchTo in place.
         { CanDrawEmptyGuns() || bmvr::g_AutoSwitchEmpty ? s_CanSwitchAmmoInsn : nullptr,
             0x75, 0xEB, bmvr::g_AutoSwitchEmpty, "Empty guns drawable (switch), empty-weapon" },
@@ -27782,12 +27782,19 @@ void __fastcall Hooks::dPickupTouch(void* item, void* edx, void* other)
     if (m_VR && m_VR->BlockWalkOverPickup(item, other))
         return;
     VR::MagTouch mag;
+    VR::WeaponTouch weapon;
     if (m_VR)
+    {
         mag = m_VR->BeginMagTouch(item, other);
+        m_VR->BeginWeaponTouch(weapon, item, other);
+    }
     if (hkPickupTouch.fOriginal)
         hkPickupTouch.fOriginal(item, other);
     if (m_VR)
+    {
         m_VR->EndMagTouch(mag);
+        m_VR->EndWeaponTouch(weapon, other);
+    }
 }
 
 // The same for a weapon entity: the guns and grenades of a killed soldier.
@@ -27796,8 +27803,13 @@ void __fastcall Hooks::dWeaponTouch(void* weapon, void* edx, void* other)
     (void)edx;
     if (m_VR && m_VR->BlockWalkOverPickup(weapon, other))
         return;
+    VR::WeaponTouch touch;
+    if (m_VR)
+        m_VR->BeginWeaponTouch(touch, weapon, other);
     if (hkWeaponTouch.fOriginal)
         hkWeaponTouch.fOriginal(weapon, other);
+    if (m_VR)
+        m_VR->EndWeaponTouch(touch, other);
 }
 
 bool __cdecl Hooks::dSnarkPlace(void* snark, Vector* pos, QAngle* ang, void* owner)

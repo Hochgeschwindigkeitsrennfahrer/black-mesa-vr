@@ -354,7 +354,7 @@ namespace bmvr
     bool g_SprintAimedPose = true;
     float g_QuickDrawSec = 0.12f;
     bool g_SkipDrawAnim = true;
-    bool g_AutoSwitchPickup = false;
+    float g_AutoSwitchPickup = 1.f;
     bool g_AutoSwitchEmpty = false;
     bool g_DeltaSeqIdle = true;
     bool g_ScopeClipIdle = true;
@@ -1863,7 +1863,11 @@ namespace bmvr
             else if (std::strcmp(n, "SkipDrawAnim") == 0)
                 g_SkipDrawAnim = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "AutoSwitchPickup") == 0)
-                g_AutoSwitchPickup = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            {
+                // Was on / off until 2026-12-29: on = always, off was only the default.
+                const int v = std::strcmp(val, "true") == 0 ? 2 : std::strcmp(val, "false") == 0 ? 1 : atoi(val);
+                g_AutoSwitchPickup = static_cast<float>(v < 0 ? 0 : v > 2 ? 2 : v);
+            }
             else if (std::strcmp(n, "AutoSwitchEmpty") == 0)
                 g_AutoSwitchEmpty = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "DeltaSeqIdle") == 0)
