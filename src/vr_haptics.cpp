@@ -90,6 +90,7 @@ namespace bmvr::haptics
             { "tram lever notch", Cat::World, 1.00f, 60.f, 80.f },   // + a 0.4x echo
             { "tram lever stop", Cat::World, 1.00f, 50.f, 120.f },    // + the echo
             { "button press", Cat::World, 0.40f, 140.f, 30.f },
+            { "button slam", Cat::World, 0.90f, 65.f, 80.f },     // a big button hit with the flat hand (user 2026-12-29: felt nothing)
             { "charger palm", Cat::World, 0.25f, 160.f, 25.f },
             { "charger tick", Cat::World, 0.25f, 200.f, 20.f },
             { "two-hand grab", Cat::World, 0.30f, 140.f, 25.f },

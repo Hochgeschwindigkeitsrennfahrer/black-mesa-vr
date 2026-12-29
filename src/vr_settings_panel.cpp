@@ -362,6 +362,10 @@ namespace
     // of what a hand holds or held last, or of the gun. VR::NoteTuneTargets fills it while the panel is closed.
     bool IsTuneRow(const Row& r) { return r.fmt && std::strcmp(r.fmt, "tune_held") == 0; }
     constexpr int kTuneX0 = 1240, kTuneH = 72;
+    // "Run setup again", same bar: at the right edge, left of "Tune: ..." with developer rows on.
+    bool IsSetupRow(const Row& r) { return r.fmt && std::strcmp(r.fmt, "setup_wizard") == 0; }
+    bool IsTitleRow(const Row& r) { return IsTuneRow(r) || IsSetupRow(r); }
+    constexpr int kSetupW = 380;
     struct TuneTarget
     {
         char name[40]{};                 // "" = none
@@ -491,8 +495,6 @@ namespace
             { "Near clip (7 = game)", RowKind::Number, "VrNearZ", nullptr, &bmvr::g_VrNearZ, 0.5f, 1.f, 7.f, "%.1f" },
             // No key/fmt: the button's default action is a recenter (closes the panel).
             { "Recenter", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // The first-start wizard again (VR::OpenSetupWizard).
-            { "Run setup again", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "setup_wizard" },
             // Weapon menu look and feel in one place (user 2026-12-15: its retro look is not part of a HUD
             // placement preset). Tilt moved here from HANDS.
             { "WEAPON MENU", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -541,6 +543,16 @@ namespace
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Player row, on. Not the .357's (user 2026-12-28).
             { "Dropped magazines as items", RowKind::Toggle, "MagDropItems", &bmvr::g_MagDropItems, nullptr, 0, 0, 0, nullptr },
+            // Weapons vs walls (user 2026-12-08: one player row, beta, on by default;
+            // was two: haptics only did nothing for the crowbar). Contact buzzes the hand,
+            // guns lower/stop at walls, the crowbar stops and pivots about the hand
+            // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
+            { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
+            // An empty hand's fingers bend on walls, tables and props (user 2026-12-26; vr_finger_touch.h).
+            { "Fingers react to surfaces", RowKind::Toggle, "FingerTouch", &bmvr::g_FingerTouch, nullptr, 0, 0, 0, nullptr },
+            // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
+            // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
+            { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
             // Gun tweaks under test (user 2026-12-10: one place to find them while testing; whole
             // section shows only with "Show developer rows"). Defaults = the user's tuned values
             // (2026-12-11, so the other dev tests the same; was stock): spread 0/0, fast fire
@@ -578,6 +590,10 @@ namespace
             { "Red edges when hit", RowKind::Toggle, "DamageFlash", &bmvr::g_DamageFlash, nullptr, 0, 0, 0, nullptr },
             { "Hit flash strength", RowKind::Number, "DamageFlashStrength", nullptr, &bmvr::g_DamageFlashStrength, 0.1f, 0.1f, 1.f, "%.1f" },
             { "Low health vibration", RowKind::Toggle, "LowHealthHaptic", &bmvr::g_LowHealthHaptic, nullptr, 0, 0, 0, nullptr },
+            // Left column: gunplay, betas, gun feel, HUD; right: hands, flashlight, grip, aiming, grenades, ammo feedback ...
+            // (user 2026-11-23/24 order; break before HANDS since the betas moved left, 2026-12-29: the tallest
+            // column sets the size of the whole panel).
+            { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Hands and the weapon menu (user 2026-11-19 one group with the HUD; split 2026-12-11).
             // The developer rows (size, gun hand, roll) only show with "Show developer rows";
             // the tab reset covers them.
@@ -590,9 +606,6 @@ namespace
             { "Highlight health, ammo and guns", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
             // Props too, also the two-hand outlines; "items": players do not know "props" (user 2026-12-29).
             { "Highlight items you can grab", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
-            // Left column: gunplay + HUD + hands; right: flashlight, grip, aiming, grenades, ammo feedback ...
-            // (user 2026-11-23/24 order; 2026-12-05: gunplay on top of the tab, break moved for balance).
-            { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "FLASHLIGHT", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Flashlight from", RowKind::Choice, "FlashlightFrom", nullptr, &bmvr::g_FlashlightFrom, 1.f, 0.f, 2.f, "Right hand|Left hand|Head" },
             // Support hand on the gun. Grip area scale sizes the zone where a squeeze takes the gun
@@ -615,17 +628,6 @@ namespace
             { "Motion smoothing", RowKind::Toggle, "MotionSmoothing", &bmvr::g_MotionSmoothing, nullptr, 0, 0, 0, nullptr },
             { "Smoothing strength", RowKind::Number, "MotionSmoothingStrength", nullptr, &bmvr::g_MotionSmoothingStrength, 0.1f, 0.f, 1.f, "%.1f" },
             { "Gun angle", RowKind::Number, "GunPitchOffset", nullptr, &bmvr::g_GunPitchOffset, 1.f, -45.f, 45.f, "%+.0f\xB0" },
-            // Weapons vs walls (user 2026-12-08: one player row, beta, on by default;
-            // was two: haptics only did nothing for the crowbar). Contact buzzes the hand,
-            // guns lower/stop at walls, the crowbar stops and pivots about the hand
-            // (VR::UpdateGunWallBlock / UpdateCrowbarWallBlock).
-            { "WEAPON COLLISION (BETA)", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Weapons collide with world", RowKind::Toggle, "WeaponCollision", &bmvr::g_WeaponCollision, nullptr, 0, 0, 0, nullptr },
-            // An empty hand's fingers bend on walls, tables and props (user 2026-12-26; vr_finger_touch.h).
-            { "Fingers react to surfaces", RowKind::Toggle, "FingerTouch", &bmvr::g_FingerTouch, nullptr, 0, 0, 0, nullptr },
-            // Developer row (off): the off hand / ammo in it stops at the gun and the gun hand
-            // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
-            { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
             { "AMMO FEEDBACK", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Last shot vibration", RowKind::Choice, "LastShotHaptic", nullptr, &bmvr::g_LastShotHaptic, 1.f, 0.f, 2.f, "Off|Double|Long" },
             { "Last shot strength", RowKind::Number, "LastShotHapticStrength", nullptr, &bmvr::g_LastShotHapticStrength, 0.05f, 0.05f, 1.f, "%.2f" },
@@ -1359,6 +1361,8 @@ namespace
             { "Reset tab", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "tab_default" },
             // Title bar, right (developer rows on): the section of what is or was last in the hands.
             { "Tune held item", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "tune_held" },
+            // Title bar, right: the first-start wizard again (VR::OpenSetupWizard), on every tab (user 2026-12-29).
+            { "Run setup again", RowKind::Button, nullptr, nullptr, nullptr, 0, 0, 0, "setup_wizard" },
         };
         return rows;
     }
@@ -2841,6 +2845,13 @@ namespace
         out.bottom = out.closeTop + kRowPx;
         for (int i = 0; i < n; ++i)
         {
+            if (IsSetupRow(rows[i]))
+            {
+                out.top[i] = 12;
+                out.x1[i] = devRows ? kTuneX0 - 24 : kTexW - 40;
+                out.x0[i] = out.x1[i] - kSetupW;
+                continue;
+            }
             if (IsTuneRow(rows[i]))
             {
                 out.top[i] = 12;
@@ -3289,9 +3300,10 @@ namespace
         const Layout& l = GetLayout();
         const bool wiz = g_Wiz >= 0;   // no tab bar, Reset or Close there
         const int c = px < kColW ? 0 : 1;
-        for (int i = static_cast<int>(rows.size()) - 1; i >= 0 && !wiz && py < kHeaderPx && TuneNow(); --i)
-            if (IsTuneRow(rows[i]))
-                return px >= l.x0[i] && px < l.x1[i] && py >= l.top[i] && py < l.top[i] + kTuneH ? i : -1;
+        for (int i = static_cast<int>(rows.size()) - 1; i >= 0 && !wiz && py < kHeaderPx; --i)
+            if (IsTitleRow(rows[i]) && (IsSetupRow(rows[i]) || TuneNow())
+                && px >= l.x0[i] && px < l.x1[i] && py >= l.top[i] && py < l.top[i] + kTuneH)
+                return i;
         // Bottom bar, far left: "Reset tab" (only while something on the tab is changed).
         for (int i = static_cast<int>(rows.size()) - 1; i >= 0 && !wiz; --i)
             if (r_IsTabReset(rows[i]))
@@ -4359,7 +4371,7 @@ namespace
             return RECT{ l.x0[i] - 6, l.top[i] - 2, l.x1[i] + 6, l.top[i] + kTabPx + 6 };
         if (r.kind == RowKind::SubTab)
             return RECT{ l.x0[i], l.top[i], l.x1[i], l.top[i] + kSubTabPx };
-        if (IsTuneRow(r))
+        if (IsTitleRow(r))
             return RECT{ l.x0[i], l.top[i], l.x1[i], l.top[i] + kTuneH };
         if (r_IsTabReset(r))          // with the "+N dev rows changed" note
             return RECT{ l.x0[i], l.top[i], l.x1[i] + 340, l.top[i] + kRowPx };
@@ -4405,7 +4417,7 @@ namespace
             return false;
         const Row& r = rows[hover];
         const bool always = r.kind == RowKind::Tab || r.kind == RowKind::Close || r.kind == RowKind::SubTab
-            || r_IsTabReset(r) || IsTuneRow(r);
+            || r_IsTabReset(r) || IsTitleRow(r);
         if (!always && (GetLayout().tab[hover] != g_Tab || r.kind == RowKind::BindPicture || r.kind == RowKind::GestureFigure
             || IsGestureSlotRow(r)))
             return false;
@@ -4598,7 +4610,7 @@ namespace
             page += PageStart(i) ? 1 : 0;
             const Row& r = rows[i];
             const bool hover = (i == hoverRow);
-            if (wiz >= 0 && (r.kind == RowKind::Tab || r.kind == RowKind::Close || r.kind == RowKind::SubTab || r_IsTabReset(r) || IsTuneRow(r)))
+            if (wiz >= 0 && (r.kind == RowKind::Tab || r.kind == RowKind::Close || r.kind == RowKind::SubTab || r_IsTabReset(r) || IsTitleRow(r)))
                 continue;
             if (r.kind == RowKind::Tab)
             {
@@ -4656,6 +4668,15 @@ namespace
                 c.text(r.label, x0, y0, x1, y1, active ? RGB(0, 0, 0) : kText, px, true, DT_CENTER);
                 if (TabChangedCount(page) > 0)
                     c.fill(x1 - 18, y0 + 8, x1 - 8, y0 + 18, active ? RGB(0, 0, 0) : kAmber);
+                continue;
+            }
+            if (IsSetupRow(r))
+            {
+                const int x0 = l.x0[i], x1 = l.x1[i], y0 = l.top[i], y1 = y0 + kTuneH;
+                if (clip && !ClipHits(clip, x0, y0, x1, y1))
+                    continue;
+                c.fill(x0, y0, x1, y1, hover ? kBtnHover : kBtn);
+                c.text(r.label, x0 + 8, y0, x1 - 8, y1, hover ? RGB(0, 0, 0) : kText, 34, true, DT_CENTER);
                 continue;
             }
             if (IsTuneRow(r))
@@ -5605,7 +5626,7 @@ void VR::ShowSetupWizardPage(int page)
             _snprintf_s(out.button, _TRUNCATE, "%s %s (%s hand)", hold ? "Hold" : "Press", label, side);
         }
         strncpy_s(g_WizReady[n].button, "Run setup again", _TRUNCATE);
-        strncpy_s(g_WizReady[n++].what, "In the VR menu under General, whenever you want to go through this again.", _TRUNCATE);
+        strncpy_s(g_WizReady[n++].what, "At the top right of the VR menu, whenever you want to go through this again.", _TRUNCATE);
         for (; n < static_cast<int>(std::size(g_WizReady)); ++n)
             g_WizReady[n].what[0] = 0;
     }
@@ -6063,7 +6084,7 @@ void VR::UpdateSettingsPanel()
                 if (found < 0 || (t == g_Tab && foundTab != g_Tab))
                 {
                     found = i;
-                    foundTab = IsTuneRow(rr) || r_IsTabReset(rr) || rr.kind == RowKind::SubTab ? g_Tab : t;
+                    foundTab = IsTitleRow(rr) || r_IsTabReset(rr) || rr.kind == RowKind::SubTab ? g_Tab : t;
                 }
             }
             s_tcRow = -1;
@@ -6661,7 +6682,7 @@ void VR::UpdateSettingsPanel()
         if (r.fmt && std::strcmp(r.fmt, "setup_wizard") == 0)
         {
             Buzz(bmvr::haptics::Ev::PanelClick, GunHandRole());
-            OpenSetupWizard("General tab");
+            OpenSetupWizard("title bar");
             return;
         }
         // Recenter (was a right-stick tap, now hands/weapon).
