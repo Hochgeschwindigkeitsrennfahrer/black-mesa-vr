@@ -1,6 +1,6 @@
 #pragma once
 // The magazine of the MP5 lying around (models/weapons/w_mp5.mdl), on its own bone so it can be left out of the picture
-// once it was pulled (row "Put items away by hand", vr_pickup.cpp). The model is one mesh on bone 1; the magazine is 28 of
+// once it was pulled ("Pick up items by: By hand", vr_pickup.cpp). The model is one mesh on bone 1; the magazine is 28 of
 // its 920 vertices, joined to the rest by no triangle. They go to bone 3 (the brass ejection point, no other vertex on
 // it); MagBone() is where that bone must be for the gun to look like stock.
 // No game or Windows dependencies.

@@ -2,7 +2,7 @@
 #include <cstring>
 
 // The guns soldiers and guards drop, and those the maps lay (item_weapon_*), and what comes out of one the player has already
-// (row "Put items away by hand").
+// ("Pick up items by: By hand").
 // The entity's server class (vr_pickup.cpp).
 const char* ServerItemClass(void* server, char (&out)[64]);
 

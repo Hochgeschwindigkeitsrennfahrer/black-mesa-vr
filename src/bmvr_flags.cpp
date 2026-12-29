@@ -272,11 +272,9 @@ namespace bmvr
     bool g_FingerTouch = true;        // user 2026-12-26
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
     std::atomic<float> g_MoveCmd[2]{};
-    float g_PickupMode = 2.f;         // player row and setup page: 0 grab, 1 walk over, 2 both (default: walking over keeps working for existing players)
-    bool g_PickupStash = false;       // developer row (experiment): grabbed items are put away by hand
-    bool g_StashFloorMag = false;     // developer row: pull magazines without lifting the gun
+    float g_PickupMode = 0.f;         // player row and setup page: 0 by hand (default, user 2026-12-29), 1 walk over, 2 both
     bool g_PickupGlow = true;         // player row: the item pointed at lights up
-    bool g_PickupCarryGlow = false;   // player row, off (user 2026-12-13)
+    bool g_PickupCarryGlow = true;    // player row, on (user 2026-12-29)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
     // On by default since the 2026-11-26 defaults review (user: immersive VR play).
@@ -704,9 +702,7 @@ namespace bmvr
     bool g_GripApproach = true;
     bool g_PistolAutoGrip = true;
     bool g_VrMagDiscard = false;     // off in every preset, player opt-in (user 2026-12-15; Simulation had it 2026-12-08)
-    // TODO: off for now, a beta (user 2026-12-28). On again, as a player row and in the Simulation preset only, once it has been
-    // played with every gun in the headset (vr_settings_panel.cpp: IsDevRow, StyleSetsBuiltIn).
-    bool g_MagDropItems = false;
+    bool g_MagDropItems = true;      // player row (beta), on (user 2026-12-29)
     bool g_VrReloadGuides = true;
     bool g_MotionSmoothing = false;
     float g_HeadsetSmoothing = 0.f;   // player opt-in: off keeps the pacing as it was (2026-12-28)
@@ -1676,10 +1672,8 @@ namespace bmvr
                 if (v >= 0 && v <= 2)
                     g_PickupMode = static_cast<float>(v);
             }
-            else if (std::strcmp(n, "PickupStash") == 0)
-                g_PickupStash = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "StashFloorMag") == 0)
-                g_StashFloorMag = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "PickupStash") == 0 || std::strcmp(n, "StashFloorMag") == 0)
+                ;   // retired 2026-12-29: part of PickupMode "By hand"
             else if (std::strcmp(n, "PickupGlow") == 0)
                 g_PickupGlow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PickupCarryGlow") == 0)
