@@ -21,23 +21,17 @@ namespace
     // c.z = mode, c.y = place for the flicker's lines, in kUnit game units, b.w = opacity.
     //  1 digit   a.xy = uv (texture: r = its glow, a = its shape); b = colour, opacity
     //  2 icon    a.xy = uv (its shape in the alpha); b = colour, opacity
-    //  3 arc     a.xy = place, 1 = its oval; a.zw = the oval's half axes, units; b.x = how much of it is lit, from the bottom;
+    //  3 arc     a.xy = place, 1 = its circle; a.z = the circle's radius, units; b.x = how much of it is lit, from the bottom;
     //            b.y > 0: in so many plates, and paler; b.z > 0: red, so bright
     const char kWristPs[] = R"HLSL(
 sampler2D gTex : register(s0);
 struct PS_IN { float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; };
-// Distance to the oval's edge in units (< 0 inside), near it.
-float Oval(float2 n, float2 axes)
-{
-    float r = max(length(n), 1e-3);
-    return (r - 1.0) * r / max(length(n / axes), 1e-3);
-}
 float4 main(PS_IN i) : COLOR0
 {
     float mode = i.c.z;
     float4 o;
-    // Gradients: outside the branches.
-    float edge = Oval(i.a.xy, max(i.a.zw, 0.01)), px = clamp(fwidth(edge), 1e-4, 0.2);
+    // Distance to the circle in units (< 0 inside). Gradients: outside the branches.
+    float edge = (length(i.a.xy) - 1.0) * i.a.z, px = clamp(fwidth(edge), 1e-4, 0.2);
     float4 tx = tex2D(gTex, i.a.xy);
     if (mode < 2.5)
     {
@@ -249,23 +243,23 @@ float4 main(PS_IN i) : COLOR0
     }
 
     constexpr float kMargin = 1.1f;   // round the arm, a little wider than the glove
-    // The oval the brackets lie on: x to the inner one's middle, half axes a, b (units).
-    struct ArcOval { Vector x, y; float a, b; };
-    ArcOval OvalOf(int role, const VrDrawnWrist& at)
+    // The circle the brackets lie on: x to the inner one's middle, its radius (units). It was the wrist's oval (user 2026-12-29:
+    // round only). It goes by the wrist's narrower side, over the glove's edge (the numbers still fit in it): the user's size,
+    // was the row "tighter round arcs", no bigger one to choose. The weapon pack's wide cuff: by its wider side.
+    float CircleHalf(const VrDrawnWrist& at)
     {
-        const float halfPalm = kSize * (at.halfPalm * kMargin + 0.05f * at.hand), halfThumb = kSize * (at.halfThumb * kMargin + 0.05f * at.hand);
-        ArcOval o{ at.palm, at.thumb, halfPalm, halfThumb };
+        return at.pack ? (std::max)(at.halfPalm, at.halfThumb) : (std::min)(at.halfPalm, at.halfThumb);
+    }
+    struct ArcCircle { Vector x, y; float radius; };
+    ArcCircle CircleOf(int role, const VrDrawnWrist& at)
+    {
+        ArcCircle o{ at.palm, at.thumb, kSize * (CircleHalf(at) * kMargin + 0.05f * at.hand) };
         // Row "Wrist HUD arcs stay level" (user 2026-12-28): upright with the numbers, the inner one toward the other hand.
-        // The oval keeps its shape: fitted to the arm at every twist it seemed to morph (user 2026-12-28).
         if (bmvr::g_VrWristHudLevel && bmvr::g_VrWristHudArcsLevel)
         {
             o.y = OnEnd(g_Up[role], at);
             o.x = CrossProduct(o.y, at.out) * ((role == 1) != bmvr::g_LeftHanded ? -1.f : 1.f);
         }
-        // Row "Wrist HUD: round arcs" (user 2026-12-28): a circle that keeps clear of the arm's wider side,
-        // or with the row "Wrist HUD: tighter round arcs" goes by its narrower one, over the glove's edge (the numbers still fit in it).
-        if (bmvr::g_VrWristHudRound)
-            o.a = o.b = bmvr::g_VrWristHudSnug ? (std::min)(halfPalm, halfThumb) : (std::max)(halfPalm, halfThumb);
         return o;
     }
 
@@ -279,14 +273,14 @@ float4 main(PS_IN i) : COLOR0
     void StepSides(const VrDrawnWrist& off, const VrDrawnWrist& gun, bool both, float dt)
     {
         constexpr float kNear = 1.5f, kGone = 0.5f, kFadeSec = 0.08f;   // units between the two where it begins, and where it is gone
-        const ArcOval at[2] = { OvalOf(0, off), OvalOf(1, gun) };
+        const ArcCircle at[2] = { CircleOf(0, off), CircleOf(1, gun) };
         Vector way = both ? gun.centre - off.centre : Vector(0.f, 0.f, 0.f);
         const float apart = VectorNormalize(way);
         float room = apart;
         for (int i = 0; both && i < 2; ++i)
         {
-            const float p = way.Dot(at[i].x) * at[i].a, t = way.Dot(at[i].y) * at[i].b;
-            room -= std::sqrt(p * p + t * t);
+            const float p = way.Dot(at[i].x), t = way.Dot(at[i].y);
+            room -= at[i].radius * std::sqrt(p * p + t * t);
         }
         const float gone = both && apart > 0.01f ? std::clamp((kNear - room) / (kNear - kGone), 0.f, 1.f) : 0.f;
         const float ease = 1.f - std::exp(-std::clamp(dt, 0.f, 0.1f) / kFadeSec);
@@ -311,13 +305,15 @@ float4 main(PS_IN i) : COLOR0
         const Gauge (&gauges)[2], int first)
     {
         const Vector end = at.centre + at.out * (0.045f * at.hand);   // closer, the uneven cut comes through
-        const float scale = Room() * at.halfPalm / std::sqrt(w * w + h * h);
+        // On the weapon pack's wide cuff the numbers and icons are larger (as wide as the circle they ran over the cuff's edge), on Black Mesa's glove they keep their size
+        // (user 2026-12-29).
+        const float scale = Room() * (at.pack ? 0.5f * (at.halfPalm + CircleHalf(at)) : at.halfPalm) / std::sqrt(w * w + h * h);
         Vector face = head - end;
         VectorNormalize(face);
         const Vector up = OnEnd(g_Up[role], at), right = CrossProduct(up, at.out), mid = end + at.out * (0.02f * at.hand);
         Readout r{ ep, mid, right, up, w, h, scale, 1.f, {}, {}, {} };
         const ArcSides& sides = g_Sides[role];
-        const ArcOval oval = OvalOf(role, at);
+        const ArcCircle circle = CircleOf(role, at);
         // The numbers fit between them at any twist.
         for (int side = 0; Arcs() && side < 2; ++side)
         {
@@ -326,9 +322,9 @@ float4 main(PS_IN i) : COLOR0
             for (const int k : { 0, 1, 2, 2, 1, 3 })
             {
                 const float u = (k & 1) ? (side ? kEdge : 0.f) : (side ? 0.f : -kEdge), v = k < 2 ? kEdge : -kEdge;
-                const Vector d = end + oval.x * (u * oval.a) + oval.y * (v * oval.b) - ep.eye;
-                r.plain.push_back({ d.Dot(ep.right), d.Dot(ep.up), d.Dot(ep.fwd), { u, v, oval.a, oval.b },
-                    { g.level, static_cast<float>(g.plates), g.red, sides.seen[side] }, { 0.f, v * oval.b / kUnit, 3.f, 0.f } });
+                const Vector d = end + (circle.x * u + circle.y * v) * circle.radius - ep.eye;
+                r.plain.push_back({ d.Dot(ep.right), d.Dot(ep.up), d.Dot(ep.fwd), { u, v, circle.radius, 0.f },
+                    { g.level, static_cast<float>(g.plates), g.red, sides.seen[side] }, { 0.f, v * circle.radius / kUnit, 3.f, 0.f } });
             }
         }
         // The numbers go as they are seen from the side, before they would be seen from behind.

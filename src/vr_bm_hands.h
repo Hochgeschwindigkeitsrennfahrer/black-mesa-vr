@@ -2,6 +2,7 @@
 
 #include "vr_hand_types.h"
 
+#include <atomic>
 #include <string>
 
 // Black Mesa's own first-person hands as glove meshes, built at startup from
@@ -17,6 +18,9 @@ namespace BmHands
         Bare,  // scientist bare hands (bare_hands_d), before the suit
     };
 
+    // A gun of Juniez's Classic Weapons Pack was loaded (hooks.cpp, OrderClassicPackClips): Build's HEV gloves are then
+    // the pack's, as on its guns. A subscribed pack can be switched off, so its file alone says nothing.
+    inline std::atomic<bool> g_PackGuns{ false };
     // hand: 0 left, 1 right. scale: 1 = Black Mesa's viewmodel size.
     bool Build(Variant variant, int hand, float scale, VrHandMeshAsset& out, std::string& error);
     // Cuff cap for the gun's own hand (viewmodel arms): positions in the

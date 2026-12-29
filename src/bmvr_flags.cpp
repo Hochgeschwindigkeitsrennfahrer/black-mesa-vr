@@ -216,11 +216,9 @@ namespace bmvr
     float g_VrHandsModelScale = 0.85f;
     bool g_VrHandsDebugBoxes = false;
     bool g_HandHud = true;
-    bool g_VrWristHud = false;
+    bool g_VrWristHud = true;   // default since 2026-12-29 (user)
     float g_VrWristHudLook = 0.f;
     bool g_VrWristHudLevel = true;
-    bool g_VrWristHudSnug = false;
-    bool g_VrWristHudRound = false;
     bool g_VrWristHudArcsLevel = false;
     bool g_DamageFlash = true;
     float g_DamageFlashStrength = 0.6f;
@@ -1497,10 +1495,6 @@ namespace bmvr
                 g_VrWristHud = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudLevel") == 0)
                 g_VrWristHudLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "VrWristHudSnug") == 0)
-                g_VrWristHudSnug = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
-            else if (std::strcmp(n, "VrWristHudRound") == 0)
-                g_VrWristHudRound = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudArcsLevel") == 0)
                 g_VrWristHudArcsLevel = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrWristHudLook") == 0)
@@ -2828,6 +2822,14 @@ namespace bmvr
                 g_WorldEyeSizeOptIn = ParseCfgBool(val, true);
                 g_TryOffscreenWorldGrow = g_WorldEyeSizeOptIn;
             }
+        }
+        // The HUD at the wrists is on by default since 2026-12-29. A file from before it (SaveSettingsPanel always writes the
+        // key) with a HUD of the player's own keeps the HUD on the hands.
+        if (const auto file = ReadVrConfigValues(); !file.count("VrWristHud") && (file.count("HandHudSize") || file.count("AmmoHudLayout")
+                || file.count("AmmoHudScale") || file.count("HudLeadingZeros")))
+        {
+            g_VrWristHud = false;
+            Log("VR config: HUD changed before the wrist HUD was the default: stays on the hands");
         }
         if (!sawAimMarker && (oldCrosshair >= 0 || oldLaserBeam >= 0))
         {

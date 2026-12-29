@@ -563,7 +563,7 @@ namespace
             { "Gun feel", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel" },
             { "Recoil", RowKind::Toggle, "VrRecoil", &bmvr::g_VrRecoil, nullptr, 0, 0, 0, nullptr },
             // Wrist HUD (user 2026-12-11: own section, one style on top like Gunplay style).
-            // HUD style (StyleSets "hudstyle"): Standard / Compact / Wrists set health size,
+            // HUD style (StyleSets "hudstyle"): Wrists / Standard / Compact set health size,
             // ammo layout + size, leading zeros and the HUD inside the wrists; a change shows Custom. Config keys kept
             // (HandHudSize = Health HUD size). Placement rows Up..Roll are developer rows.
             { "HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -574,8 +574,6 @@ namespace
             // to be saved and reset with it. Its looks are developer rows (IsDevRow), only there with that style.
             { "HUD inside the wrists", RowKind::Toggle, "VrWristHud", &bmvr::g_VrWristHud, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD look", RowKind::Choice, "VrWristHudLook", nullptr, &bmvr::g_VrWristHudLook, 1.f, 0.f, 1.f, "Arcs|Arcs: armor plates" },
-            { "Wrist HUD: round arcs", RowKind::Toggle, "VrWristHudRound", &bmvr::g_VrWristHudRound, nullptr, 0, 0, 0, nullptr },
-            { "Wrist HUD: tighter round arcs", RowKind::Toggle, "VrWristHudSnug", &bmvr::g_VrWristHudSnug, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD numbers stay level", RowKind::Toggle, "VrWristHudLevel", &bmvr::g_VrWristHudLevel, nullptr, 0, 0, 0, nullptr },
             { "Wrist HUD arcs stay level", RowKind::Toggle, "VrWristHudArcsLevel", &bmvr::g_VrWristHudArcsLevel, nullptr, 0, 0, 0, nullptr },
             // Health HUD placement presets (rows Up..Roll below): On top / Back of hand / Palm.
@@ -1384,7 +1382,7 @@ namespace
             "LadderBodyFollowsArms", "LadderCentreHead", "LadderHandBack", "LadderHandWrap", "VrNearZ", "MenuHeightOffsetMeters", "MenuCursorSmoothSec",
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
-            "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
+            "VrWristHudLook", "VrWristHudLevel", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap", "CrossbowLeftHandle", "PickupGlow",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "SmashWindowGunSpeed", "SmashWindowHandSpeed", "SmashBy", "PropWeight", "HeavyPropsTwoHands", "PropSecondHand", "HeldPropSolid", "PropEachHand", "PropSmash",   // user 2026-12-29: nobody needs these off; shown to a player who changed one
             "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
@@ -2362,9 +2360,10 @@ namespace
               // placement); the tape look is the WEAPON MENU row "Weapon menu animations". A kept
               // Custom copy's WeaponMenuTapeFx is skipped (unknown key).
               //              health  ammo layout  ammo size  leading zeros  wrists
-              { { "Standard", { 2.5f, 0.f, 1.f, 0.f, 0.f } },
-                { "Compact",  { 1.25f, 1.f, 1.f, 2.f, 0.f } },
-                { "Wrists",   { -1.f, 1.f, 1.f, 2.f, 1.f } } },
+              // Wrists first and the default (user 2026-12-29), its leading zeros shown; sizes and layout do nothing there.
+              { { "Wrists",   { -1.f, -1.f, -1.f, 0.f, 1.f } },
+                { "Standard", { 2.5f, 0.f, 1.f, 0.f, 0.f } },
+                { "Compact",  { 1.25f, 1.f, 1.f, 2.f, 0.f } } },
               0, &bmvr::g_HudPresetCustom, "HudPresetCustom" },
         };
         return sets;
@@ -3235,10 +3234,10 @@ namespace
         if (is({ "DamageFlashStrength" }))
             return !g_DamageFlash;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "AmmoHudLayout", "AmmoHudScale", "HudLeadingZeros", "hudspot" }))
-            return !g_HandHud || (g_VrWristHud && is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "hudspot" }));
-        if (is({ "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel" }))
-            return !g_HandHud || !g_VrWristHud || (g_IsBlueShift && is({ "VrWristHudLook", "VrWristHudRound", "VrWristHudArcsLevel" }))   // no arcs there
-                || (!g_VrWristHudLevel && is({ "VrWristHudArcsLevel" })) || (!g_VrWristHudRound && is({ "VrWristHudSnug" }));
+            return !g_HandHud || (g_VrWristHud && !is({ "HudLeadingZeros" }));   // the ammo is at the wrist too
+        if (is({ "VrWristHudLook", "VrWristHudLevel", "VrWristHudArcsLevel" }))
+            return !g_HandHud || !g_VrWristHud || (g_IsBlueShift && !is({ "VrWristHudLevel" }))   // no arcs there
+                || (!g_VrWristHudLevel && is({ "VrWristHudArcsLevel" }));
         if (is({ "VrClipHandPose", "VrClipHandSnap", "VrReloadGuides", "ShotgunTwoShells", "ChamberPlusOne", "MagDropItems", "MagSlideIn", "MagCaptureEasy",
                 "CrossbowLeftHandle", "ActionGrabAnyTime", "FastFireAfterReload", "ShotgunSlamFire" }))
             return !g_PhysicalWeapons;
@@ -5439,11 +5438,13 @@ void VR::SaveSettingsPanel()
         {
             if (!r.key || IsEngineKey(r.key))
                 continue;
-            if (IsDefault(r))
+            if (IsDefault(r) && r.b != &bmvr::g_VrWristHud)   // that one always: a file without it is from before it was the default
                 drop.emplace_back(r.key);
             else
                 kv.emplace_back(r.key, FormatValue(r));
         }
+        drop.emplace_back("VrWristHudRound");   // always round and tight (2026-12-29)
+        drop.emplace_back("VrWristHudSnug");
         // Retired keys (their rows were replaced; migrated on load).
         drop.emplace_back("VrGlockRapidAlt");   // -> VrGlockFastPulls (2026-12-14)
         drop.emplace_back("WalkDirection");     // -> WalkDir, renumbered (2026-12-15)
