@@ -225,7 +225,7 @@ is not enough: it does not delete the mod's extra files. Remove the launch optio
 **Blue Shift:** subscribe to Black Mesa: Blue Shift on the Steam Workshop, start Black Mesa as usual and pick Blue
 Shift in the game's addon list; the game restarts into it in VR. No extra install or launch options. Calhoun keeps
 bare hands for the whole campaign, and the weapon wheel and wrist HUD turn security-guard blue. Other addons
-(Black Mesa: Military, Azure Sheep: Reborn) start the same way but have had very little testing.
+(such as Azure Sheep: Reborn) start the same way but have had very little testing.
 
 ### Optional: the launcher (Windows)
 
@@ -300,12 +300,12 @@ text, one `Key=value` per line).
 - **Very heavy outdoor views can still drop below the headset's refresh rate:** the game draws each eye separately,
   and its render thread is the limit there.
 - **Your hands disappear below the water surface** when you reach into water.
-- **Switching to an addon from the game's new menu (Blue Shift, Military, ...) restarts the game:** the game would
-  restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again with the
-  addon. This takes as long as a normal start.
+- **Switching to an addon from the game's new menu (Blue Shift, Azure Sheep: Reborn, ...) restarts the game:** the
+  game would restart its engine in place, which the mod cannot follow, so the mod closes the game and starts it again
+  with the addon. This takes as long as a normal start.
 - **Subtitle height and size do not apply while other titles are on screen** (e.g. the intro credits on the tram).
-- **Blue Shift support is a first pass.** The tram's windows can show doubled reflections, and some heavy scenes
-  (the tram ride) run slower than Black Mesa: that is the game's own rendering. `RenderScale.bshift` (above) helps.
+- **Blue Shift is a heavier game than Black Mesa** and can run slower on the same PC: that is the game's own
+  rendering. A lower `RenderScale.bshift` (above) helps.
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.
 
 **Reporting a bug:** [open an issue](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues/new/choose)
