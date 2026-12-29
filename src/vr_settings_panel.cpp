@@ -590,6 +590,10 @@ namespace
             { "Red edges when hit", RowKind::Toggle, "DamageFlash", &bmvr::g_DamageFlash, nullptr, 0, 0, 0, nullptr },
             { "Hit flash strength", RowKind::Number, "DamageFlashStrength", nullptr, &bmvr::g_DamageFlashStrength, 0.1f, 0.1f, 1.f, "%.1f" },
             { "Low health vibration", RowKind::Toggle, "LowHealthHaptic", &bmvr::g_LowHealthHaptic, nullptr, 0, 0, 0, nullptr },
+            // Left column: gunplay, betas, gun feel, HUD; right: hands, flashlight, grip, aiming, grenades, ammo feedback ...
+            // (user 2026-11-23/24 order; break before HANDS since the betas moved left, 2026-12-29: the tallest
+            // column sets the size of the whole panel).
+            { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Hands and the weapon menu (user 2026-11-19 one group with the HUD; split 2026-12-11).
             // The developer rows (size, gun hand, roll) only show with "Show developer rows";
             // the tab reset covers them.
@@ -602,9 +606,6 @@ namespace
             { "Highlight health, ammo and guns", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
             // Props too, also the two-hand outlines; "items": players do not know "props" (user 2026-12-29).
             { "Highlight items you can grab", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
-            // Left column: gunplay + HUD + hands; right: flashlight, grip, aiming, grenades, ammo feedback ...
-            // (user 2026-11-23/24 order; 2026-12-05: gunplay on top of the tab, break moved for balance).
-            { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "FLASHLIGHT", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Flashlight from", RowKind::Choice, "FlashlightFrom", nullptr, &bmvr::g_FlashlightFrom, 1.f, 0.f, 2.f, "Right hand|Left hand|Head" },
             // Support hand on the gun. Grip area scale sizes the zone where a squeeze takes the gun
