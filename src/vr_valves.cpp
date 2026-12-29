@@ -8872,6 +8872,25 @@ namespace
         return out;
     }
 
+    // A deep box that is nearly all air (ModelZones) is solid to the player too: the switch at its back was hard to reach in
+    // bm_c1a4a's lift (headset, 2026-12-29). Same group as LeverBlocksBody: movement passes, Use still hits.
+    void ButtonBoxBlocksBody(Game* game, int index, bool blocks)
+    {
+        constexpr int kNone = 0, kInteractiveDebris = 3;   // COLLISION_GROUP_*
+        void* ent = game->ServerEntityByIndex(index);
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        ButtonInfo b;
+        int group = -1;
+        if (!map || !ReadButtonAnySize(game, index, b) || !ReadBytes(ent, FieldOf(map, "m_CollisionGroup", kFieldInteger), &group, 4)
+            || group != (blocks ? kInteractiveDebris : kNone))
+            return;
+        const bool ok = ServerDataMap::SetServerCollisionGroup(ent, blocks ? kNone : kInteractiveDebris);
+        static int s_logs = 0;
+        if (s_logs++ < 40)
+            Game::logMsg("Physical buttons: box of button %d %s the player's body%s", index, blocks ? "blocks" : "no longer blocks",
+                ok ? "" : " (FAILED)");
+    }
+
     // Is the glass in front of a fire box still there?
     bool PaneIntact(Game* game, const ModelZone& z)
     {
@@ -9347,6 +9366,7 @@ void VR::PhysicalButtonServerTick(void* player)
     static std::vector<int> s_buttons;   // push buttons on this map
     static std::vector<ModelZone> s_modelZones;   // big buttons pressed at their drawn buttons (ModelZones)
     static int s_modelButtons = 0;       // ... how many big buttons that is
+    static std::vector<int> s_openBoxes; // buttons whose box lets the body through (ButtonBoxBlocksBody)
     static std::vector<int> s_chargers;  // item_healthcharger / item_suitcharger (palm held)
     static std::vector<int> s_vents;     // breakable vents (flat hand / gun smash, SmashOn)
     static int s_wheelSkipped = 0;       // buttons that are a valve wheel or lever to the player, left to Use / the hands (WheelProps)
@@ -9355,6 +9375,7 @@ void VR::PhysicalButtonServerTick(void* player)
     static ULONGLONG s_logged = ~0ull;
     if (!m_Game || !player)
     {
+        s_openBoxes.clear();
         if (!s_usables.empty())
         {
             s_usables.clear();
@@ -9393,6 +9414,12 @@ void VR::PhysicalButtonServerTick(void* player)
         s_vents.clear();
         s_bigSkipped = 0;
         s_wheelSkipped = 0;
+        if (!bmvr::ButtonsByHand())
+        {
+            for (int index : s_openBoxes)
+                ButtonBoxBlocksBody(m_Game, index, true);
+            s_openBoxes.clear();
+        }
         const std::vector<int> leverButtons = LeverButtons(m_Game);
         const std::vector<Vector> wheels = WheelProps(m_Game);
         const std::vector<Pane> panes = bmvr::ButtonsByHand() ? BreakablePanes(m_Game) : std::vector<Pane>{};
@@ -9439,6 +9466,13 @@ void VR::PhysicalButtonServerTick(void* player)
             const bool smallBox = FitsButton(b) && !IsBigButton(b);
             if (std::vector<ModelZone> mz = ModelZones(modelProps, panes, b, smallBox); !mz.empty())
             {
+                // Small box, no slam model: only the deep, nearly empty ones get here (ModelZones).
+                if (smallBox && !bmvr::buttonmodels::kModels[mz.front().at.model].slam)
+                {
+                    ButtonBoxBlocksBody(m_Game, i, false);
+                    if (std::find(s_openBoxes.begin(), s_openBoxes.end(), i) == s_openBoxes.end())
+                        s_openBoxes.push_back(i);
+                }
                 s_modelZones.insert(s_modelZones.end(), mz.begin(), mz.end());
                 ++s_modelButtons;
             }

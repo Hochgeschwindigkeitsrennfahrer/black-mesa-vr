@@ -671,8 +671,14 @@ bool VR::StartWorldHint(UsageHint id, const char* text, const char* detail, bool
         h.maxSec = 8.f;
         break;
     case UsageHint::BothHands:
-        h.f.target[0] = { true, 0, ctlmodel::kGrip };
-        h.f.target[1] = { true, 1, ctlmodel::kGrip };
+        // With a gun out the text says to put it away first: that button, not the grips (headset, 2026-12-29).
+        if (!test && GunInHand())
+            button(bmvr::BindAction::HandsToggle, ctlmodel::kStick);
+        else
+        {
+            h.f.target[0] = { true, 0, ctlmodel::kGrip };
+            h.f.target[1] = { true, 1, ctlmodel::kGrip };
+        }
         h.maxSec = 5.f;
         break;
     case UsageHint::StashAmmo: case UsageHint::StashHealth:
@@ -718,7 +724,10 @@ bool VR::UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const
     }
     case UsageHint::MountedFire: return !m_OnGun || (fire && age > 1.f);
     case UsageHint::BothHands: return HeavyPropInHand(true) && HeavyPropInHand(false);
-    case UsageHint::StashAmmo: case UsageHint::StashHealth: return HeldItemHand() < 0;
+    // An empty gun's reload has the magazine as its own from the first moment, still in the hand: the hint went after 0.3 s
+    // (headset, 2026-12-29).
+    case UsageHint::StashAmmo: return HeldItemHand() < 0 && state != kInHand;
+    case UsageHint::StashHealth: return HeldItemHand() < 0;
     case UsageHint::PullMagazine:
     {
         bool left = false;
@@ -785,6 +794,12 @@ void VR::UpdateWorldHint()
         return;
     }
     h.f.age += dt;
+    // The gun is away: now both grips.
+    if (h.id == UsageHint::BothHands && !h.done && !h.f.target[1].on && !GunInHand())
+    {
+        h.f.target[0] = { true, 0, ctlmodel::kGrip };
+        h.f.target[1] = { true, 1, ctlmodel::kGrip };
+    }
     if (!h.done && !h.test)
     {
         const bool late = h.f.age > h.maxSec;

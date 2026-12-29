@@ -117,7 +117,7 @@ namespace
         { "game:shadows", "Dynamic shadows", 3.f, 9.f, kEngUnread },      // nr_shadow_quality, 0 = off
         { "game:shadowres", "Shadow detail", 2.f, 9.f, kEngUnread },      // 3 - nr_shadow_res
         { "game:shadowsoft", "Shadow softness", 1.f, 9.f, kEngUnread },   // nr_shadow_filter_quality
-        { "game:godrays", "God rays", 1.f, 9.f, kEngUnread },             // np_gr_quality
+        { "game:godrays", "God rays", 2.f, 9.f, kEngUnread },             // np_gr_quality; High measured the same as Low
         { "game:fxaa", "Anti-aliasing (FXAA)", 1.f, 9.f, kEngUnread },    // mat_fxaa_enabled
     };
     // Light level the game started with: Black Mesa builds its lighting buffers for it once.
