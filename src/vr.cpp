@@ -9377,6 +9377,21 @@ Vector VR::GetRightControllerAbsPos(const Vector& eyePosition) const
     return ControllerTrackingToWorld(eyePosition, GunTrackPos());
 }
 
+Vector VR::GripFromAim(const Vector& body) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const bool left = bmvr::g_LeftHanded, pair = m_StereoFramePoseActive;
+    if (!(left ? (pair ? m_StereoFrameLeftCtrlValid : m_LeftControllerTrackingValid)
+               : (pair ? m_StereoFrameRightCtrlValid : m_PhysicalRightTrackingValid)))
+        return Vector(0.f, 0.f, 0.f);
+    const Vector& grip = left ? (pair ? m_StereoFrameLeftCtrlPos : m_LeftControllerPosAbs)
+                              : (pair ? m_StereoFrameRightCtrlPos : m_PhysicalRightPosAbs);
+    const Vector d = ControllerTrackingToWorld(body, grip) - ControllerTrackingToWorld(body, GunTrackPosRaw());
+    Vector f, r, u;
+    QAngle::AngleVectors(GunTrackAngRaw(), &f, &r, &u);
+    return Vector(d.Dot(f), left ? -d.Dot(r) : d.Dot(r), d.Dot(u));
+}
+
 Vector VR::GunHandPointAbs(const Vector& body) const
 {
     if (WantsRightGloveVisible() || SatchelHandsActive())

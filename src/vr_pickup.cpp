@@ -1298,13 +1298,17 @@ bool VR::PickupOnUsePress(bool left)
     }
     bool carry = m_PickupTargetCarry[s].load(std::memory_order_relaxed);
     if (const int own = off ? 0 : 1, last = g_LastLit[own].load(std::memory_order_relaxed); !index && last
-        && g_LastLitCarry[own].load(std::memory_order_relaxed)
-        && GetTickCount() - g_LastLitMs[own].load(std::memory_order_relaxed) <= kLitGraceMs
-        && HandTakesProp(left ? 0 : 1, last, PropAsk::Lit))
+        && GetTickCount() - g_LastLitMs[own].load(std::memory_order_relaxed) <= kLitGraceMs)
     {
-        s = own;
-        index = last;
-        carry = true;
+        // An item too: missed, the game's Use took it in the hand as a prop (user 2026-12-29, 34-134 ms after it was lit).
+        // By hand it belongs in the hand, so there the game's Use may have it.
+        const bool prop = g_LastLitCarry[own].load(std::memory_order_relaxed);
+        if (prop ? HandTakesProp(left ? 0 : 1, last, PropAsk::Lit) : !bmvr::StashOn() && ItemWanted(last))
+        {
+            s = own;
+            index = last;
+            carry = prop;
+        }
     }
     if (!index)
     {
@@ -1692,10 +1696,9 @@ void VR::StashServerTick(void* player)
             m.index.store(0, std::memory_order_relaxed);
     StandInServerTick(player, now);
     if (!bmvr::StashOn())
-    {
         m_StashPull = m_StashWait = 0;
+    if (!bmvr::HeldItemsOn())
         return;
-    }
     // Lying guns with nothing in them (also after a load).
     for (const PickupCand& c : m_PickupCands)
     {
