@@ -23,4 +23,7 @@ namespace bmvr::soundcuts
     // Sample name for PlayUiSound ("bmvr/..."), or fallback when the clip
     // could not be made. Makes the clips on the first call (game thread).
     const char* Sample(Clip clip, const char* fallback);
+    // Black Mesa's own version of a sound ("common/..."): Blue Shift ships others under the same names, twice as long
+    // (user 2026-12-29: odd noises from the weapon wheel). In Black Mesa itself the name as it is.
+    const char* BlackMesaSample(const char* sample);
 }

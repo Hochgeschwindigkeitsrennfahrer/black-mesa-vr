@@ -1960,12 +1960,15 @@ namespace
     // Blue Shift's freight engine (bs_c3m1b..d, user 2026-12-23): Use on the cab's control box puts the player at
     // the controls (game_ui: the stick runs a timer that adds to the speed counter, and the throttle handle only
     // follows it). By hand: taking the handle does that Use, then the handle is the throttle, as the rail trams'
-    // lever: middle = stop, ahead / back of it = the way and the speed. Let go, the train keeps its speed; leaving
-    // the controls stops it, as in the game.
+    // lever: middle = stop, ahead / back of it = the way and the speed. Let go, the train goes on to the speed the
+    // handle stands at (user 2026-12-29: put in the middle and let go, it kept its speed); leaving the controls stops
+    // it, as in the game.
     struct Throttle
     {
         int handle = 0, box = 0, train = 0;   // the handle, the cab's control box, the func_tracktrain; 0 = none on this map
         bool held = false;
+        bool settling = false;   // let go, not at the handle's speed yet
+        float at = 0.5f;         // where the hand left the handle
         int going = 0;           // timer running for the hand: 1 faster ahead, -1 back, 0 none
         float pos = 0.5f;        // the handle, smoothed: the running engine shakes the view and the hand with it
         float set = 0.f;         // the map's speed counter, as the hand's timers have moved it
@@ -4193,10 +4196,14 @@ void VR::PhysicalValveServerTick(void* player)
                 Game::logMsg("Train throttle: handle grabbed, controls %s", taken ? "taken" : "NOT taken");
             }
             if (!nowHeld && s_throttle.held)
-                ThrottleStep(m_Game, player, s_throttle, ent, 0.5f, false, dt);
+            {
+                s_throttle.settling = true;
+                s_throttle.pos = s_throttle.at;
+            }
             if (nowHeld && !s_throttle.held)
             {
-                s_throttle.pos = WheelPos(w);
+                s_throttle.settling = false;
+                s_throttle.pos = s_throttle.at = WheelPos(w);
                 s_throttle.set = ThrottleSpeed(m_Game, s_throttle);
             }
             s_throttle.held = nowHeld;
@@ -4343,7 +4350,18 @@ void VR::PhysicalValveServerTick(void* player)
                 Game::logMsg("Valve release: entity %d pos %.3f%s", index, d->target, d->returning ? " (spins back)" : "");
         }
         if (throttle && nowHeld && d && d->held && !d->stuck && !w.disabled)
+        {
+            s_throttle.at = d->target;
             ThrottleStep(m_Game, player, s_throttle, ent, d->target, true, dt);
+        }
+        else if (throttle && !nowHeld && s_throttle.settling)
+        {
+            const bool taken = ThrottleTaken(m_Game, s_throttle);
+            ThrottleStep(m_Game, player, s_throttle, ent, s_throttle.at, taken, dt);
+            s_throttle.settling = s_throttle.going != 0;
+            if (s_throttle.settling)
+                SendSetPosition(ent, player, s_throttle.at);   // the map's timers move the handle too
+        }
         if (d && d->returning && !d->held)
         {
             d->target -= w.returnSpeed * dt / w.moveDist;
@@ -6661,6 +6679,29 @@ void VR::PhysicalValveStep()
     // controller point, not the drawn glove: the hand solid stops at the bar).
     static int s_barLogged = 0;
     int barPresser = 0;
+    // A hand that comes through the door from behind is on the bar as well once it is past the slab: that opened the door
+    // toward the player (user 2026-12-29, a fist against the pull handle's side). It pushes the bar once it has been in front.
+    struct Side { int door = 0; bool behind = false; double t = -1e9; };
+    static Side s_side[kPushPoints][4];
+    auto fromBehind = [&](int h, int door, float out, float front) {
+        Side* s = &s_side[h][0];
+        for (Side& x : s_side[h])
+            if (x.door == door)
+            {
+                s = &x;
+                break;
+            }
+            else if (x.t < s->t)
+                s = &x;
+        if (s->door != door || stepT - s->t > 0.5 || stepT < s->t)
+            *s = { door, out < 0.f, stepT };
+        else if (out < -6.f)   // not a hand that only goes in a little deep
+            s->behind = true;
+        else if (out > front)
+            s->behind = false;
+        s->t = stepT;
+        return s->behind;
+    };
     float barUp = 0.f;
     int barIndex = 0;
     float barPress = 0.f;
@@ -6673,7 +6714,8 @@ void VR::PhysicalValveStep()
                 continue;
             const Vector d = pts[h] - v.origin;
             const float a = d.Dot(v.hR * -1.f), out = d.Dot(v.hF) * dm.barSide, up = d.Dot(v.hU);
-            if (a < dm.barA0 - 2.f || a > dm.barA1 + 2.f || up < dm.barZ0 - 8.f || up > dm.barZ1 + 8.f || out < 0.f)
+            const bool behind = d.LengthSqr() < 90.f * 90.f && fromBehind(h, v.index, out, dm.barOut + 1.f);
+            if (behind || a < dm.barA0 - 2.f || a > dm.barA1 + 2.f || up < dm.barZ0 - 8.f || up > dm.barZ1 + 8.f || out < 0.f)
                 continue;
             if (h < 2 && out < dm.barOut + 10.f && fabsf(v.doorRel) < 30.f)
                 barNear[h] = true;

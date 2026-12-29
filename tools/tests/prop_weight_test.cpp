@@ -126,9 +126,37 @@ int main(int argc, char** argv)
         std::snprintf(what, sizeof(what), "%3.0f fps: 9 kg: back on the hand after (s)", 1.f / dt);
         Check(box.settle < 0.6f, what, box.settle);
         std::snprintf(what, sizeof(what), "%3.0f fps: plank held at one end: hangs by (deg)", 1.f / dt);
-        Check(plank.tilt > 8.f && plank.tilt < 46.f, what, plank.tilt);
+        Check(plank.tilt > 3.f && plank.tilt < 9.f, what, plank.tilt);   // more and it falls over the top as the wrist turns (below)
         std::snprintf(what, sizeof(what), "%3.0f fps: barrel in two hands: behind them (u)", 1.f / dt);
         Check(barrel.off > 0.8f && barrel.off < 9.1f && barrel.end < 0.3f, what, barrel.off);
+    }
+    // Turned all round at a steady 60 deg/s by a hand that also goes up and down 5 cm: it comes along steadily, no standing
+    // still and falling over (user 2026-12-29: "cliffs", crate parts more than a battery).
+    for (const Load& l : { ::Of(1.2f, { 8, 0, 0 }, { 7, 7, 13 }), ::Of(2.f, { 14, 0, 0 }, { 4, 20, 36 }), ::Of(5.f, { 14, 0, 0 }, { 8, 20, 30 }) })
+    {
+        const float dt = 1.f / 90.f;
+        Swing s;
+        M34 turn = Place({});
+        s.Reset(turn);
+        float slow = 1e9f, fast = 0.f, off = 0.f;
+        for (int i = 0; i < 1080; ++i)
+        {
+            turn = PropWeight::Turned(turn, { 0.f, dt * 60.f / 57.2958f, 0.f });
+            turn.m[2][3] = 1.97f * std::sin(i * dt * 6.2832f);
+            const M34 was = s.Now(), at = s.Step(turn, l, dt);
+            if (i < 180)
+                continue;
+            slow = std::fmin(slow, Deg(at, was) / dt);
+            fast = std::fmax(fast, Deg(at, was) / dt);
+            off = std::fmax(off, Deg(at, turn));
+        }
+        char what[100];
+        std::snprintf(what, sizeof(what), "%.1f kg turned at 60 deg/s: slowest (deg/s)", l.kg);
+        Check(slow > 45.f, what, slow);
+        std::snprintf(what, sizeof(what), "%.1f kg turned at 60 deg/s: fastest (deg/s)", l.kg);
+        Check(fast < 75.f, what, fast);
+        std::snprintf(what, sizeof(what), "%.1f kg turned at 60 deg/s: off the hand (deg)", l.kg);
+        Check(off < 10.f, what, off);
     }
     {
         const Load l = ::Of(10.f, { 0, 0, 0 }, { 12, 12, 12 });

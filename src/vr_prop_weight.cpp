@@ -240,7 +240,7 @@ namespace PropWeight
     {
         // The arm: a spring of kArm on the load, no more force than a person has. The wrist likewise; two hands turn a
         // thing with the distance between them.
-        constexpr float kArm = 1600.f, kArmN = 150.f * 39.37f, kWrist = 42000.f;
+        constexpr float kArm = 1600.f, kArmN = 150.f * 39.37f, kWrist = 120000.f;
         constexpr float kMaxOff = 9.f, kMaxTilt = 0.78f, kStep = 0.003f;
         constexpr float kMaxBlow = 300.f, kMaxHit = 90.f, kMaxHitSpin = 6.f;   // kg u/s, u/s, rad/s
         constexpr float kSag = 0.5f;   // of what it would hang down on that spring: people hold against it
@@ -259,8 +259,14 @@ namespace PropWeight
         const float w = std::clamp(std::sqrt(kArm * (two ? 3.f : 1.f) / kg), 9.f, 70.f);
         const float most = std::max(kArmN * (two ? 3.2f : 1.f), 1.4f * kg * kGravity) / kg;   // u/s^2
         const float inertia = Inertia(load);
-        const float wr = std::clamp(std::sqrt((two ? kArm * 3.f * load.apart * load.apart * 0.25f : kWrist) / inertia), two ? 8.f : 6.f, 70.f);
+        const float wr = std::clamp(std::sqrt((two ? kArm * 3.f * load.apart * load.apart * 0.25f : kWrist) / inertia), two ? 8.f : 11.f, 70.f);
         const V3 gravity{ 0.f, 0.f, -kGravity };
+        // One hand: its weight tilts it by kMaxHang at most, and a move of the hand turns it only in part. With all of both, a
+        // part held off its middle stayed behind the turning wrist and then fell over its top (user 2026-12-29: "cliffs"; 5 kg,
+        // the hand at a steady 60 deg/s: 28..108 deg/s, 45 deg off the hand in his log). The weight is in the arm above.
+        constexpr float kMaxHang = 0.12f, kSwung = 0.6f;
+        const float hang = kg * kGravity * Len(load.centre);
+        const float weigh = two ? 1.f : std::min(1.f, kMaxHang * wr * wr * inertia / std::max(hang, 1.f)), swung = two ? 1.f : kSwung;
         const V3 vel = (want.Origin() - m_Want.Origin()) * (1.f / dt), spin = TurnBetween(m_Want, want) * (1.f / dt);
         const V3 from = m_Want.Origin();
         const M34 turnFrom = m_Want;
@@ -307,7 +313,7 @@ namespace PropWeight
             }
             // Its own weight, and being swung, turn it about the hand.
             const V3 lever = m_At.Dir(load.centre);
-            const V3 turning = Cross(lever, gravity - Capped(a, 1500.f)) * (kg / inertia);
+            const V3 turning = Cross(lever, gravity * weigh - Capped(a, 1500.f) * swung) * (kg / inertia);
             const V3 b = TurnBetween(m_At, goalTurn) * (wr * wr) + (m_WantSpin - m_Spin) * (2.f * 0.8f * wr) + turning + twist * (1.f / inertia);
             m_Spin = m_Spin + b * h;
             m_At = Turned(m_At, m_Spin * h);
