@@ -463,13 +463,13 @@ namespace
             { "Roomscale", RowKind::Toggle, "Roomscale", &bmvr::g_Roomscale, nullptr, 0, 0, 0, nullptr },
             { "Body follows head past", RowKind::Number, "RoomscaleDeadzoneCm", nullptr, &bmvr::g_RoomscaleDeadzoneCm, 1.f, 5.f, 40.f, "%.0f cm" },
             // Where the body is held (desk, railing), the view leans on while a head trace is clear (VR::RoomscaleFollow;
-            // user 2026-12-21: buttons at the back of desks). Player row, on; the distance is a developer row.
+            // user 2026-12-21: buttons at the back of desks). Developer rows, on (user 2026-12-29).
             { "Lean over tables", RowKind::Toggle, "RoomscaleLean", &bmvr::g_RoomscaleLean, nullptr, 0, 0, 0, nullptr },
             { "Lean distance", RowKind::Number, "RoomscaleLeanCm", nullptr, &bmvr::g_RoomscaleLeanCm, 5.f, 20.f, 100.f, "%.0f cm" },
             // The body's box against loose props (vr_body_radius.cpp).
             { "Slim body against props (restart)", RowKind::Toggle, "PropBodySlim", &bmvr::g_PropBodySlim, nullptr, 0, 0, 0, nullptr },
             // Walking on against anything low (desk, railing, crate) brings the view up to it, closer with a button / lever /
-            // valve ahead (VR::RoomscaleCloserStep). Player row, on; the gaps and the range are developer rows.
+            // valve ahead (VR::RoomscaleCloserStep). Developer rows, on (user 2026-12-29).
             { "Stand closer to low obstacles", RowKind::Toggle, "RoomscaleCloser", &bmvr::g_RoomscaleCloser, nullptr, 0, 0, 0, nullptr },
             { "Distance to low obstacles", RowKind::Number, "RoomscaleCloserPlainGapCm", nullptr, &bmvr::g_RoomscaleCloserPlainGapCm, 1.f, 5.f, 40.f, "%.0f cm" },
             { "Distance near buttons and levers", RowKind::Number, "RoomscaleCloserGapCm", nullptr, &bmvr::g_RoomscaleCloserGapCm, 1.f, 5.f, 40.f, "%.0f cm" },
@@ -1378,6 +1378,7 @@ namespace
             "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "SmashWindowGunSpeed", "SmashWindowHandSpeed", "SmashBy", "PropWeight", "HeavyPropsTwoHands", "PropSecondHand", "HeldPropSolid", "PropEachHand", "PropSmash",   // user 2026-12-29: nobody needs these off; shown to a player who changed one
             "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
+            "RoomscaleDeadzoneCm", "RoomscaleLean", "RoomscaleCloser", "VrSettingsPause",   // user 2026-12-29: players never want these changed
             "RoomscaleCloserGapCm", "RoomscaleCloserPlainGapCm", "RoomscaleCloserUseM",
             "PropBodySlim",   // developer toggle, on (user 2026-12-24)
             "RoomscaleLeanCm",   // lean distance: developer tuning (2026-12-21)

@@ -807,9 +807,9 @@ namespace bmvr
     float g_PhysicalCrouchDropCm = 50.f; // user 2026-11-25 (was 35)
     bool g_Roomscale = true;             // beta, on by default (user 2026-11-27)
     float g_RoomscaleDeadzoneCm = 15.f;
-    bool g_RoomscaleLean = true;         // lean over tables (user 2026-12-21), player row
+    bool g_RoomscaleLean = true;         // lean over tables (user 2026-12-21), developer row
     float g_RoomscaleLeanCm = 90.f;      // developer row: how far the view may go past the body when leaning (60 until RoomscaleCloser used up to ~45 of it)
-    bool g_RoomscaleCloser = true;       // stand closer to desks (user 2026-12-21), player row
+    bool g_RoomscaleCloser = true;       // stand closer to desks (user 2026-12-21), developer row
     float g_RoomscaleCloserGapCm = 12.f; // developer row: distance kept to the desk with a button / lever / valve ahead
     float g_RoomscaleCloserPlainGapCm = 25.f; // developer row: ... without one (user 2026-12-22, headset-tuned: 12 was too close at metal railings)
     float g_RoomscaleCloserUseM = 1.f;   // developer row: how near that control has to be; 0 = always the plain gap
