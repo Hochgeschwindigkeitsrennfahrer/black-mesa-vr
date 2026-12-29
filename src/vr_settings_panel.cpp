@@ -532,7 +532,7 @@ namespace
             // player row since 2026-12-08).
             { "Grab bolt/magazine any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
             { "+1 round when chambered", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
-            // Developer row for now (g_MagDropItems). Not the .357's (user 2026-12-28).
+            // Player row, on, a beta (user 2026-12-29). Not the .357's (user 2026-12-28).
             { "Dropped magazines as items (beta)", RowKind::Toggle, "MagDropItems", &bmvr::g_MagDropItems, nullptr, 0, 0, 0, nullptr },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
             { "Hand pose from reload clips", RowKind::Toggle, "VrClipHandPose", &bmvr::g_VrClipHandPose, nullptr, 0, 0, 0, nullptr },
@@ -579,16 +579,13 @@ namespace
             // The developer rows (size, gun hand, roll) only show with "Show developer rows";
             // the tab reset covers them.
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            // Grab: point at an item in reach, it glows, Use makes it fly to the hand (vr_pickup.cpp, user 2026-12-23).
-            { "Pick up items by", RowKind::Choice, "PickupMode", nullptr, &bmvr::g_PickupMode, 1.f, 0.f, 2.f, "Grabbing|Walking over|Both" },
-            // Experiment (user 2026-12-26), developer row: the item stays in the hand until put away (vr_pickup.cpp).
-            { "Put items away by hand", RowKind::Toggle, "PickupStash", &bmvr::g_PickupStash, nullptr, 0, 0, 0, nullptr },
-            // A/B (user 2026-12-26): the magazine straight off the gun on the floor, or the gun picked up first.
-            { "Take ammo out of dropped guns", RowKind::Toggle, "StashFloorMag", &bmvr::g_StashFloorMag, nullptr, 0, 0, 0, nullptr },
+            // By hand: point at an item in reach, it glows, Use makes it fly to the hand, then it is put away by hand; no plain
+            // "used at once" beside Both (user 2026-12-29).
+            { "Pick up items by", RowKind::Choice, "PickupMode", nullptr, &bmvr::g_PickupMode, 1.f, 0.f, 2.f, "By hand|Walking over|Both" },
             // Off: pointing + Use takes an item just the same, it only does not light up (user 2026-12-24).
-            { "Items glow when pointed at", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
-            // Props you can carry glow too when pointed at (off; user 2026-12-13).
-            { "Highlight props you can carry", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
+            { "Highlight health, ammo and guns", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
+            // Props too, also the two-hand outlines; "items": players do not know "props" (user 2026-12-29).
+            { "Highlight items you can grab", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
             // Left column: gunplay + HUD + hands; right: flashlight, grip, aiming, grenades, ammo feedback ...
             // (user 2026-11-23/24 order; 2026-12-05: gunplay on top of the tab, break moved for balance).
             { "", RowKind::ColumnBreak, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -1370,9 +1367,6 @@ namespace
             return false;
         static const char* kDev[] = {
             "LadderBodyFollowsArms", "LadderCentreHead", "LadderHandBack", "LadderHandWrap", "VrNearZ", "MenuHeightOffsetMeters", "MenuCursorSmoothSec",
-            "PickupCarryGlow",   // user 2026-12-15: not for players
-            "PickupStash", "StashFloorMag",   // experiment (user 2026-12-26)
-            "MagDropItems",   // beta (user 2026-12-28)
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
@@ -2896,8 +2890,9 @@ namespace
         { kWizComfort, "MenuRoomFront", "On: the main and pause menu open at the front of\nyour play area. Off: they open where you are looking." },
         { kWizGuns, "AimMarker", "Shows where your gun points. Each style above sets its own;\nchange it here if you like." },
         { kWizGuns, "PistolAutoGrip", "On: your free hand takes a pistol's grip from the side or\nbehind by itself. Off: squeeze the grip button to hold it.", "pistolgrip" },
+        { kWizGuns, "MagDropItems", "On: a magazine you drop keeps its rounds, pick it up to get\nthem back. Off: they go back to your ammo by themselves.", "dropmags" },
         { kWizGuns, "HUD style", "Where health and ammo are shown. Wrists: health and ammo\nare on the inside of your wrists.", "hudstyle" },
-        { kWizHands, "PickupMode", "Grabbing: point a free hand at an item until it glows, press\nUse and it flies to you. Both: walking over it works too.", "pickup" },
+        { kWizHands, "PickupMode", "By hand: point at an item, press Use and it flies to your hand.\nPush health and batteries into your chest to use them. Store ammo\nin your ammo pouch, or push a magazine straight into your gun.\nYou can also pull ammo out of guns that lie around.\nBoth: items are used at once when you grab or walk over them,\nand you can't pull ammo out of guns that lie around.", "pickup2" },
         { kWizHands, "DoorsBy", "By hand: grip a door handle, push it down and\nswing the door.", "doors" },
         { kWizHands, "LeversBy", "By hand: grip a lever and pull it.", "levers" },
         { kWizHands, "ValvesBy", "By hand: grip a valve wheel and turn it.", "valves" },
@@ -2921,7 +2916,7 @@ namespace
     constexpr int kWizElem = 2000, kWizBack = 2100, kWizSkip = 2101, kWizNext = 2102;
     constexpr int kWizIntroY = kHeaderPx + 4;
     constexpr int kWizCardY = kContentTop + 32, kWizCardH = 384;
-    constexpr int kWizRowPitch = 112;
+    constexpr int kWizRowPitch = 112, kWizHelpLineH = 38;
     constexpr int kWizNavH = 88;
     // READY page: "<button>" + what it does; filled on the game thread when the page opens.
     struct WizReadyLine { char button[64]; char what[160]; };
@@ -3020,8 +3015,11 @@ namespace
                 if (i < 0)
                     continue;
                 l.tab[i] = 0;
-                l.top[i] = y;
-                y += kWizRowPitch;
+                // Longer help: the row in the middle of it.
+                const int textH = (1 + static_cast<int>(std::count(w->help, w->help + std::strlen(w->help), '\n'))) * kWizHelpLineH + 24;
+                const int pitch = (std::max)(kWizRowPitch, textH);
+                l.top[i] = y + (pitch - kWizRowPitch) / 2;
+                y += pitch;
             }
             if (p == kWizControls)
             {
@@ -3173,12 +3171,8 @@ namespace
             return GameVideoCount(2) == 0;
         if (is({ "AimMarker" }))
             return WizNeedsGunPick();   // the style picked sets it
-        if (is({ "PickupGlow" }))
+        if (is({ "PickupGlow", "PickupCarryGlow" }))
             return !PickupGrabOn();
-        if (is({ "PickupStash" }))
-            return g_PickupMode >= 0.5f;   // with Grabbing only
-        if (is({ "StashFloorMag" }))
-            return !StashOn();
         if (is({ "SnapTurnAngle" }))
             return !g_SnapTurning;
         if (is({ "TurnSpeed" }))
@@ -4484,7 +4478,7 @@ namespace
         {
             const int i = WizFindRow(w->id);
             if (i >= 0)
-                lines(w->help, kColW + 20, c.w - 40, RowTop(i) + RowHeight(rows[i]) / 2, 38, 30, false,
+                lines(w->help, kColW + 20, c.w - 40, RowTop(i) + RowHeight(rows[i]) / 2, kWizHelpLineH, 30, false,
                     RowDisabled(rows[i]) ? kDim : kText, DT_LEFT);
         }
         WizElemFind(page, [&](int e, const RECT& r) {

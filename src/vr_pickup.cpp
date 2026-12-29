@@ -5,7 +5,7 @@
 // the item's own touch, the one walking over it runs (CBasePickup::PickupTouch, offsets.h; for a gun or grenade a soldier
 // drops CBaseCombatWeapon::DefaultTouch; the health kit an NPC
 // drops: its ragdoll's touch), so the game decides as always. What it would leave lying (full health, full ammo)
-// does not glow. With "Grabbing" walking over an item does not take it (BlockWalkOverPickup).
+// does not glow. With "By hand" walking over an item does not take it (BlockWalkOverPickup).
 // Which entities are items: vr_prop_push.cpp's nearby scan (FindPickupTaker;
 // the suit is left to the game's own pickup scene).
 #include "vr_ammo_item.h"
@@ -1377,7 +1377,7 @@ bool VR::PickupOnUsePress(bool left)
     return true;
 }
 
-// ---- "Put items away by hand" (experiment, user 2026-12-26) ----
+// ---- Items put away by hand ("Pick up items by: By hand") ----
 
 VR::StashPlace VR::ItemStashPlace(int index) const
 {
@@ -1637,23 +1637,12 @@ bool VR::StashOnUsePress(int h)
     const DroppedGun::Def* dropped = DroppedGun::Of(cls);
     if (dropped && !(OwnsWeapon(player, dropped->weapon, m_Game) && AmmoZoneName()))
         dropped = nullptr;
-    // The map's own goes when its rounds are put away: never out of the other hand.
-    if (dropped && (bmvr::g_StashFloorMag || DroppedGun::Placed(cls)))
+    // Its magazine or shells come straight out of the lying gun.
+    if (dropped)
     {
         m_StashPull = index;
         m_StashPullHand = h;
         m_StashPullT = NowMs();
-    }
-    else if (dropped)
-    {
-        bool left = false;
-        if (HeldGun(left) || !CarryTake(h == 0, index, false, true))
-            return false;
-        Buzz(bmvr::haptics::Ev::Pickup, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
-        const bool otherFree = (h == 1) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon;
-        ShowUsageHint(UsageHint::PullMagazine, otherFree ? dropped->hint : "EMPTY YOUR OTHER HAND", 2,
-            otherFree ? nullptr : "TO UNLOAD THE GUN");
-        Game::logMsg("Put away: gun %d (%s) into the %s hand, the other one can take its magazine", index, cls, h == 0 ? "left" : "right");
     }
     else if (place == StashPlace::None || !TakeItemInHand(h, index))
     {

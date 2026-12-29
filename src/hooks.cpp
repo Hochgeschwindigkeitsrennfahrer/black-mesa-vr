@@ -3971,8 +3971,6 @@ namespace
         if (!SehIsMp5(studioHdr))
             return false;
         g_Mp5Split.store(false, std::memory_order_release);
-        if (!bmvr::g_PickupStash)
-            return false;
         std::vector<uint8_t> mesh;
         if (!SehSplitMp5(studioHdr, vtx, &mesh) || !SehMarkMp5(studioHdr))
         {
@@ -27534,7 +27532,7 @@ void Hooks::ApplyAutoSwitchPatches()
     }
 }
 
-// An item touched. With "Pick up items by: Grabbing" the player walking over it is no touch (vr_pickup.cpp).
+// An item touched. With "Pick up items by: By hand" the player walking over it is no touch (vr_pickup.cpp).
 void __fastcall Hooks::dPickupTouch(void* item, void* edx, void* other)
 {
     (void)edx;

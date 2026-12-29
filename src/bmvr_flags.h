@@ -516,22 +516,20 @@ namespace bmvr
     // the crowbar stops and pivots about the hand instead of swinging through.
     extern bool g_FingerTouch;   // a free hand's fingers bend on what they touch (vr_finger_touch.h)
     extern bool g_WeaponCollision;
-    // How items are picked up (vr_pickup.cpp; user 2026-12-23): 0 grab (the item a Use hand points at in reach glows,
-    // Use makes it fly to the hand; walking over items does not take them), 1 walk over (the game's own), 2 both.
+    // How items are picked up (vr_pickup.cpp; user 2026-12-23): 0 by hand (the item a Use hand points at in reach glows,
+    // Use makes it fly to the hand and it stays there until it is put away, ammo at the ammo pouch, health kits and
+    // batteries at the chest; ammo comes out of lying guns; walking over items does not take them), 1 walk over (the
+    // game's own), 2 both (Use takes it at once).
     // Player row and setup page.
     extern std::atomic<float> g_MoveCmd[2];   // forward, side of the last user command (for log lines)
     extern float g_PickupMode;
     inline bool PickupGrabOn() { return g_PickupMode < 0.5f || g_PickupMode > 1.5f; }
-    // Experiment (developer row, off; user 2026-12-26): a grabbed item stays in the hand until it is put away, ammo at the
-    // ammo pouch, health kits and batteries at the chest; the magazine comes out of a dropped MP5.
-    extern bool g_PickupStash;
-    extern bool g_StashFloorMag;   // A/B: that magazine comes straight off the lying gun; off = the gun is picked up first
-    inline bool StashOn() { return g_PickupStash && g_PickupMode < 0.5f; }   // "Grabbing" only: walking over items would take them (user 2026-12-26)
+    inline bool StashOn() { return g_PickupMode < 0.5f; }   // items put away by hand: not with Both, walking over them would take them (user 2026-12-26)
     // Off: the item pointed at does not light up; Use takes it all the same.
     extern bool g_PickupGlow;
     // With it: physics props the game lets you carry glow the same way when
     // pointed at, and Use carries the lit one (the game's own carry). Player
-    // row, off (user 2026-12-13).
+    // row, on (user 2026-12-29).
     extern bool g_PickupCarryGlow;
     // Off hand (and the ammo it holds) stops at the held gun and the gun
     // hand instead of passing through; never near a grab spot, the magazine

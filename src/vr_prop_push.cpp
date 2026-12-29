@@ -519,8 +519,8 @@ void VR::RefreshNearbyEntities(const Vector& body)
                     m_PickupCands.push_back(c);
                 }
             }
-            // A prop the game carries on Use (row "Highlight props you can
-            // carry"): Use on it does something on a press (ObjectCaps, as
+            // A prop the game carries on Use (row "Highlight items you can
+            // grab"): Use on it does something on a press (ObjectCaps, as
             // PlayerUse checks) and it moves; not an item already (weapons).
             if (pickupNear && bmvr::g_PickupCarryGlow && moveType == kMoveTypeVPhysics && f.phys > 0 && !f.grenade
                 && e != m_PushGroundIndex && (m_PickupCands.empty() || m_PickupCands.back().index != e))

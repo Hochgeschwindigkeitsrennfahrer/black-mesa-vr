@@ -2649,7 +2649,7 @@ public:
     bool PickupFlightMove(int entityIndex, float out[12]) const;
     PickupFlight m_PickupFlight[2];           // written by the game thread under m_PickupMutex
     std::atomic<int> m_PickupFlightEnt[2]{};  // 0 = none
-    // "Put items away by hand" (experiment, bmvr::StashOn; vr_pickup.cpp). An item is held as the second prop is
+    // Items put away by hand (bmvr::StashOn; vr_pickup.cpp). An item is held as the second prop is
     // (vr_second_prop.cpp); brought to its place on the body its own touch runs, let go anywhere else it drops.
     enum class StashPlace { None, Pouch, Chest };
     StashPlace ItemStashPlace(int index) const;               // None = taken at once as before
@@ -2702,7 +2702,7 @@ public:
     void NotePulledItemDrawn(int index, const float bone[12]);  // drawn as the item itself: its one bone (render thread)
     bool PulledItemDrawn(int index, float bone[12]) const;
     float PulledMagLying(int index);                          // 0 in the hand .. 1 let go for a moment (render thread)
-    // What the player let go of, as an ammo item with its rounds (developer row "Dropped magazines as items (beta)"; vr_pickup.cpp).
+    // What the player let go of, as an ammo item with its rounds (player row "Dropped magazines as items (beta)"; vr_pickup.cpp).
     bool DropsAmmoItems(int weapon) const;                    // for this gun (vr_ammo_item.h)
     // It left the gun or the hand at g_DropTick. `rounds` are out of the gun already, `fromReserve` are taken here, as many
     // as there are. False: nothing in it; with orEmpty it lies there all the same (an empty magazine).
