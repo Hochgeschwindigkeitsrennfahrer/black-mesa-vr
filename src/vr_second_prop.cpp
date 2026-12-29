@@ -196,7 +196,7 @@ bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
     AmmoItem::Def def;
     if (!AmmoItem::Of(weapon, def))
         return false;
-    if (!bmvr::MagDropItems() && (weapon == MagReload::kWeaponShotgun || weapon == MagReload::kWeaponRpg))   // a box of shells, a canister: to the pouch
+    if (!bmvr::MagDropItems() && weapon == MagReload::kWeaponRpg)   // a canister: to the pouch
         return false;
     // The one just ejected first: taken at once this one ended its drawing, so it came up at the player instead of falling off
     // the gun (user 2026-12-28: from the right shoulder).
@@ -239,6 +239,10 @@ bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
         *rounds = empty ? 0 : own ? own : -1;
     if (room)
         StashPutAway(h, index);
+    // One shell (or two) stays in the hand: heard, or the others seem lost (user 2026-12-30). With `room` the game's pickup
+    // plays it.
+    else if (weapon == MagReload::kWeaponShotgun && own > (bmvr::g_ShotgunTwoShells ? 2 : 1))
+        m_Game->PlayUiSound("items/ammo_pickup.wav");
     S.had[h] = false;
     S.mute[h] = true;
     // This squeeze is the reload's: it read the grip as open while the hand held a prop.
