@@ -339,8 +339,6 @@ namespace bmvr
     // ... at the ends of the wrists instead: health at the off hand's, the ammo at the gun hand's with both hands on the gun.
     extern bool g_VrWristHud;
     extern float g_VrWristHudLook;   // 0 both arcs alike, 1 armor / the reserve in plates (vr_wrist_hud.cpp)
-    extern bool g_VrWristHudRound;   // the arcs on a circle, not on the wrist's oval
-    extern bool g_VrWristHudSnug;    // ... a closer one, by the wrist's narrow side
     extern bool g_VrWristHudArcsLevel;   // the arcs stay level with the numbers (only while those do)
     extern bool g_VrWristHudLevel;   // its numbers stay level when the hand turns; off: fixed to the wrist, the thumb's side up
     // Red flash on the eye edges when health or armor drops; strength = peak alpha.

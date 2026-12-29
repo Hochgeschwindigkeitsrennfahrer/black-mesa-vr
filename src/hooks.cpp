@@ -3856,6 +3856,7 @@ namespace
         uint32_t checksum = 0;
         if (!SehViewmodelName(studioHdr, name, checksum) || !IsClassicPackModel(name))
             return false;
+        BmHands::g_PackGuns.store(true, std::memory_order_relaxed);   // the mod's gloves look like the pack's too
         const int moved = SehOrderPackSequences(studioHdr);
         if (moved)
             Game::logMsg(moved > 0 ? "Weapon pack: %s clips numbered as Black Mesa's (%d moved)"

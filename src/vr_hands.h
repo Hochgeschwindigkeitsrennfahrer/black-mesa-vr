@@ -62,6 +62,7 @@ struct VrDrawnWrist
     Vector palm{}, thumb{};         // out of the palm, to the thumb's side (unit)
     float hand = 0.f;               // wrist to the middle knuckle, units
     float halfThumb = 0.f, halfPalm = 0.f;   // half the arm's width there along `thumb` and `palm`, units
+    bool pack = false;   // the weapon pack's glove, with its wide cuff
 };
 extern VrDrawnWrist g_VrDrawnWrist[2];
 

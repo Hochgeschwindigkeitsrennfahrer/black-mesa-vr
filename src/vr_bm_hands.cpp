@@ -544,6 +544,8 @@ namespace
         bool hasClipped[2] = {};
         std::filesystem::path modMaterials;   // the mod's materials VPK, empty = Black Mesa's
         Bytes bmp[2];
+        bool wantedPack = false;   // BmHands::g_PackGuns at the load
+        bool pack = false;         // clipped[0] and bmp[0] are the weapon pack's (LoadPackGloves), model[0] stays Black Mesa's
     };
     std::mutex g_Mutex;
     // Cuff caps for the gun's own hands (BmHands::GunCuffCap), wrist-bone
@@ -568,14 +570,100 @@ namespace
     bool FindDarkTexel(const std::string& material, float uv[2]);
     bool FindDarkTexelLocked(const char* material, float uv[2]) { return FindDarkTexel(material, uv); }
 
+    // `m`'s mesh onto the skeleton of `rig`, bones by name: the pose the game gives it when it draws `m` with `rig`'s bones.
+    // The arm goes with its wrist, a fingertip nub with its finger.
+    bool OntoSkeleton(Model& m, const Model& rig, std::string& err)
+    {
+        auto find = [](const Model& in, const std::string& n) {
+            for (size_t b = 0; b < in.bones.size(); ++b)
+                if (_stricmp(in.bones[b].name.c_str(), n.c_str()) == 0)
+                    return static_cast<int>(b);
+            return -1;
+        };
+        auto turn = [&](int b, int to) { return Mul(rig.bones[to].world, Inv(m.bones[b].world)); };
+        M4 wrist[2];
+        for (int s = 0; s < 2; ++s)
+        {
+            const char* n = s == 0 ? "L_Wrist" : "R_Wrist";
+            const int a = find(m, n), b = find(rig, n);
+            if (a < 0 || b < 0)
+            {
+                err = std::string("no ") + n;
+                return false;
+            }
+            wrist[s] = turn(a, b);
+        }
+        std::vector<M4> by(m.bones.size());
+        for (size_t b = 0; b < m.bones.size(); ++b)
+        {
+            const std::string& n = m.bones[b].name;
+            const int p = m.bones[b].parent, side = _strnicmp(n.c_str(), "R_", 2) == 0 || _stricmp(n.c_str(), "HEV_Forearm_R") == 0 ? 1 : 0;
+            const bool nub = n.size() > 3 && _stricmp(n.c_str() + n.size() - 3, "nub") == 0;
+            const bool hand = !nub && (_strnicmp(n.c_str(), "L_", 2) == 0 || _strnicmp(n.c_str(), "R_", 2) == 0)
+                && !std::strstr(n.c_str(), "Forearm") && !std::strstr(n.c_str(), "_Arm") && !std::strstr(n.c_str(), "Clavicle");
+            const int to = hand ? find(rig, n) : -1;
+            by[b] = to >= 0 ? turn(static_cast<int>(b), to) : nub && p >= 0 && p < static_cast<int>(b) ? by[p] : wrist[side];
+        }
+        for (SrcVert& v : m.verts)
+        {
+            V3 pos{}, nrm{};
+            float sum = 0.f;
+            for (int k = 0; k < std::min<int>(3, v.nb); ++k)
+                if (v.b[k] < by.size())
+                {
+                    pos = pos + XformP(by[v.b[k]], v.pos) * v.w[k];
+                    nrm = nrm + XformN(by[v.b[k]], v.nrm) * v.w[k];
+                    sum += v.w[k];
+                }
+            if (sum > 1e-4f)
+            {
+                v.pos = pos * (1.f / sum);
+                v.nrm = Norm(nrm);
+            }
+        }
+        for (size_t b = 0; b < m.bones.size(); ++b)
+            m.bones[b].world = Mul(by[b], m.bones[b].world);
+        return true;
+    }
+
+    Vpk* PackVpk();   // below
+
+    // The HEV gloves of Juniez's Classic Weapons Pack, cut behind the cuff as on its guns, for the hands the mod draws
+    // (left-handed mode: every hand off the gun; user 2026-12-29: that one was Black Mesa's). Any failure keeps Black Mesa's.
+    void LoadPackGloves()
+    {
+        Bytes mdl, vvd, vtx, vtf, bmp;
+        Model m;
+        std::string err;
+        bmvr::ArmClipUndo undo;
+        Vpk* pack = PackVpk();
+        if (!pack || !pack->Get("models/weapons/v_glock_classic.mdl", mdl) || !pack->Get("models/weapons/v_glock_classic.vvd", vvd)
+            || !pack->Get("models/weapons/v_glock_classic.dx90.vtx", vtx)
+            || !pack->Get("materials/models/weapons/ld_hands/ld_hands_diffuse.vtf", vtf))
+            err = "files missing";
+        else if (!bmvr::g_ArmClip || bmvr::ClipViewmodelArms(mdl.data(), vvd.data(), vtx.data(), bmvr::g_ArmClipCuff, undo, &FindDarkTexelLocked).arms <= 0)
+            err = "arms not cut";
+        else if (ParseModel(mdl, vvd, vtx, "v_hands_hev_newrig", "ld_hands_mat", m, err, "arms", "ld_hands_metal")
+            && OntoSkeleton(m, g_Src.model[0], err) && VtfToBmp(vtf, bmp, err))
+        {
+            g_Src.clipped[0] = std::move(m);
+            g_Src.hasClipped[0] = g_Src.pack = true;
+            g_Src.bmp[0] = std::move(bmp);
+        }
+        Game::logMsg("BM hands: weapon pack's gloves %s%s", g_Src.pack ? "loaded" : "NOT loaded, Black Mesa's: ", err.c_str());
+    }
+
     bool LoadSource(std::string& err)
     {
-        if (g_Src.tried)
+        const bool packGuns = BmHands::g_PackGuns.load(std::memory_order_relaxed);
+        if (g_Src.tried && g_Src.wantedPack == packGuns)
         {
             err = g_Src.error;
             return g_Src.ok;
         }
+        g_Src = Source{};
         g_Src.tried = true;
+        g_Src.wantedPack = packGuns;
         const auto dir = GameDir();
         Vpk models, textures;
         if (!models.Open(dir / "bms_models_dir.vpk") || !textures.Open(dir / "bms_textures_dir.vpk"))
@@ -720,6 +808,8 @@ namespace
             Game::logMsg("BM hands: %s player hands %s%s", mod->name, mErr.empty() ? "loaded" : "NOT loaded, scientist hands: ",
                 mErr.c_str());
         }
+        else if (packGuns)
+            LoadPackGloves();
         return true;
     }
 
@@ -963,6 +1053,7 @@ namespace
         }
         return false;
     }
+    Vpk* PackVpk() { return OpenPackVpk() ? &g_PackVpk : nullptr; }
 }
 
 bool BmHands::GhostPart(int part, VrHandMeshAsset& out, std::string& error)
@@ -1886,7 +1977,7 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
     if (clipped)
         for (size_t b = 0; b < mdl.bones.size(); ++b)
             for (const std::string& n : { std::string(1, side) + "_Forearm", std::string("SCI_Hand_Forearm_") + side,
-                     std::string("gman_arms_") + side })
+                     std::string("gman_arms_") + side, std::string("HEV_Forearm_") + side })
                 if (_stricmp(mdl.bones[b].name.c_str(), n.c_str()) == 0)
                 {
                     srcToJoint[static_cast<int>(b)] = 0;
@@ -1970,6 +2061,17 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
         remap[vi2] = static_cast<std::uint16_t>(out.vertices.size());
         out.vertices.push_back(o);
     }
+    // The fingertips go to the controller. The pack's glove by Black Mesa's own: every pose was set with that one.
+    const bool packGlove = vi == 0 && g_Src.pack;
+    if (packGlove)
+    {
+        const Model& own = g_Src.model[0];
+        maxZ = -1e9f;
+        for (const auto& t : own.tris)
+            for (const int v : t)
+                if (_strnicmp(own.bones[DominantBone(own.verts[v])].name.c_str(), src[0].c_str(), 2) == 0)
+                    maxZ = std::max(maxZ, XformP(toModel, own.verts[v].pos).z / kUnitsPerMeter);
+    }
     for (const auto& t : mdl.tris)
     {
         const auto a = remap.find(t[0]), b = remap.find(t[1]), c = remap.find(t[2]);
@@ -2027,7 +2129,7 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
             else
                 ++openElsewhere;
         }
-        if (ring.size() >= 3 && out.vertices.size() < 65535)
+        if (!packGlove && ring.size() >= 3 && out.vertices.size() < 65535)
         {
             VrHandVertex c = out.vertices[ring[0].first];
             float sum[3] = {};
@@ -2093,7 +2195,7 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
             }
         }
         Game::logMsg("BM hands %s %c: cuff %s (%zu open edges at the wrist, %d elsewhere)",
-            variant == Variant::Hev ? "hev" : "bare", side, ring.size() >= 3 ? "capped" : "closed already",
+            variant == Variant::Hev ? "hev" : "bare", side, packGlove ? "closed by the cut" : ring.size() >= 3 ? "capped" : "closed already",
             ring.size(), openElsewhere);
     }
 
@@ -2509,7 +2611,7 @@ bool BmHands::Build(Variant variant, int hand, float scale, VrHandMeshAsset& out
             vi == 0 ? "hev" : "bare", side, sleeveMat.c_str(), reach, cuff.indices.size() / 3, cap.indices.size() / 3);
     } while (false);
     // "hev_glove" / "bare_hand" in the path selects the ValveBiped curl sign.
-    out.sourcePath = std::string("bm:") + (vi == 0 ? "hev_glove_" : "bare_hand_") + (hand == 0 ? "left" : "right");
+    out.sourcePath = std::string("bm:") + (packGlove ? "hev_glove_pack_" : vi == 0 ? "hev_glove_" : "bare_hand_") + (hand == 0 ? "left" : "right");
     if (!out.IsValid())
     {
         error = "built asset invalid";

@@ -626,7 +626,7 @@ float4 main(PS_INPUT i) : COLOR0
         }
         IDirect3DTexture9* gpu = nullptr;
         if (FAILED(device->CreateTexture(
-                desc.Width, desc.Height, 1, 0, desc.Format, D3DPOOL_DEFAULT, &gpu, nullptr))
+                desc.Width, desc.Height, sysMem->GetLevelCount(), 0, desc.Format, D3DPOOL_DEFAULT, &gpu, nullptr))
             || !gpu)
         {
             outError = "CreateTexture D3DPOOL_DEFAULT failed for VR hands";
@@ -666,6 +666,38 @@ float4 main(PS_INPUT i) : COLOR0
         const bool ok = CreateDefaultTextureFromSysMem(device, sys, outTexture, outError);
         SafeRelease(sys);
         return ok;
+    }
+
+    // Every level from the one above, each texel the mean of its four.
+    void FillSmallerLevels(IDirect3DTexture9* tex)
+    {
+        for (DWORD level = 1; level < tex->GetLevelCount(); ++level)
+        {
+            D3DSURFACE_DESC from{}, to{};
+            D3DLOCKED_RECT a{}, b{};
+            if (FAILED(tex->GetLevelDesc(level - 1, &from)) || FAILED(tex->GetLevelDesc(level, &to))
+                || FAILED(tex->LockRect(level - 1, &a, nullptr, D3DLOCK_READONLY)))
+                return;
+            if (FAILED(tex->LockRect(level, &b, nullptr, 0)))
+            {
+                tex->UnlockRect(level - 1);
+                return;
+            }
+            for (UINT y = 0; y < to.Height; ++y)
+            {
+                const BYTE* r0 = static_cast<const BYTE*>(a.pBits) + static_cast<size_t>((std::min)(y * 2, from.Height - 1)) * a.Pitch;
+                const BYTE* r1 = static_cast<const BYTE*>(a.pBits) + static_cast<size_t>((std::min)(y * 2 + 1, from.Height - 1)) * a.Pitch;
+                BYTE* o = static_cast<BYTE*>(b.pBits) + static_cast<size_t>(y) * b.Pitch;
+                for (UINT x = 0; x < to.Width; ++x)
+                {
+                    const UINT x0 = (std::min)(x * 2, from.Width - 1) * 4, x1 = (std::min)(x * 2 + 1, from.Width - 1) * 4;
+                    for (UINT c = 0; c < 4; ++c)
+                        o[x * 4 + c] = static_cast<BYTE>((r0[x0 + c] + r0[x1 + c] + r1[x0 + c] + r1[x1 + c] + 2) / 4);
+                }
+            }
+            tex->UnlockRect(level);
+            tex->UnlockRect(level - 1);
+        }
     }
 
     bool CreateTextureFromMemoryWic(
@@ -716,7 +748,9 @@ float4 main(PS_INPUT i) : COLOR0
                     0.0,
                     WICBitmapPaletteTypeCustom)) &&
                 SUCCEEDED(device->CreateTexture(
-                    width, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)) &&
+                    // Smaller levels too: a hand at arm's length has far fewer pixels than its texture, without them its
+                    // fine parts turned to grain (seen on the weapon pack's glove, 2026-12-29). Not for a strip of colours.
+                    width, height, width >= 64 && height >= 64 ? 0 : 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)) &&
                 sys)
             {
                 D3DLOCKED_RECT lock{};
@@ -743,6 +777,7 @@ float4 main(PS_INPUT i) : COLOR0
                     sys->UnlockRect(0);
                     if (SUCCEEDED(hr))
                     {
+                        FillSmallerLevels(sys);
                         std::string promoteError;
                         ok = CreateDefaultTextureFromSysMem(device, sys, outTexture, promoteError);
                     }

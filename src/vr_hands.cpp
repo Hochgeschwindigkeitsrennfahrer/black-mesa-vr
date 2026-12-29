@@ -1037,6 +1037,7 @@ struct BmVrGloves::Impl
     std::string failure;
     // The hand size the loaded assets were built at, so the panel can switch live.
     float builtBlackMesaScale = 0.f;
+    bool builtPack = false;   // ... and BmHands::g_PackGuns then
 
     void Fail(const std::string& reason)
     {
@@ -1127,9 +1128,10 @@ struct BmVrGloves::Impl
     bool EnsureAssets()
     {
         const float wantScale = std::clamp(bmvr::g_VrHandsBlackMesaScale, 0.4f, 1.5f);
-        if (assetAttempted && std::fabs(wantScale - builtBlackMesaScale) > 1e-4f)
+        const bool wantPack = BmHands::g_PackGuns.load(std::memory_order_relaxed);
+        if (assetAttempted && (std::fabs(wantScale - builtBlackMesaScale) > 1e-4f || wantPack != builtPack))
         {
-            Game::logMsg("VR gloves: hand size changed to %.2f, rebuilding", wantScale);
+            Game::logMsg("VR gloves: rebuilding (hand size %.2f%s)", wantScale, wantPack ? ", weapon pack" : "");
             ResetAssets();
         }
         if (unavailable)
@@ -1140,6 +1142,7 @@ struct BmVrGloves::Impl
             return false;
         assetAttempted = true;
         builtBlackMesaScale = wantScale;
+        builtPack = wantPack;
         // The only source since 2026-12-07 (user: no hand models of our own or
         // from third parties): the game's own arms, built from the installed
         // VPKs. The ripped HEV / bare-hand GLBs (VR/hands) and SteamVR's
@@ -2366,10 +2369,10 @@ namespace
             out.palm = out.palm * -1.f;
         // Where the arm stops, in hand lengths from the wrist joint (once per glove): how far back it goes, and the middle of
         // its last bit across.
-        struct End { const VrHandMeshAsset* asset = nullptr; float back = 0.f, thumb = 0.f, palm = 0.f, halfThumb = 0.f, halfPalm = 0.f; };
+        struct End { const VrHandMeshAsset* asset = nullptr; size_t verts = 0; float back = 0.f, thumb = 0.f, palm = 0.f, halfThumb = 0.f, halfPalm = 0.f; };
         static End s_end[2];
         End& e = s_end[role];
-        if (e.asset != &asset)
+        if (e.asset != &asset || e.verts != asset.vertices.size())   // rebuilt in place
         {
             std::vector<Vector> at;   // along the arm, to the thumb's side, out of the palm
             float back = 1e9f;
@@ -2421,7 +2424,7 @@ namespace
                         (&lo.x)[a] = (std::min)((&lo.x)[a], (&p.x)[a]);
                         (&hi.x)[a] = (std::max)((&hi.x)[a], (&p.x)[a]);
                     }
-            e = { &asset, back, 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z) };
+            e = { &asset, asset.vertices.size(), back, 0.5f * (lo.y + hi.y), 0.5f * (lo.z + hi.z), 0.5f * (hi.y - lo.y), 0.5f * (hi.z - lo.z) };
             // A wrist is wider than thick; a slanted cut hides that (the right glove's is nearly round).
             constexpr float kWiderBy = 1.3f;
             if (e.halfThumb < e.halfPalm * kWiderBy)
@@ -2437,6 +2440,7 @@ namespace
         out.hand = hand;
         out.halfThumb = e.halfThumb * hand;
         out.halfPalm = e.halfPalm * hand;
+        out.pack = PathContainsI(asset.sourcePath, "glove_pack");
         out.centre = wrist + (along * e.back + out.thumb * e.thumb + out.palm * e.palm) * hand;
         return true;
     }
@@ -2495,7 +2499,8 @@ namespace
             // The game's own drawing of the off hand folds Black Mesa's forearm into the wrist (CollapseViewmodelArmBones), so
             // that arm stops this much sooner than the glove's (seen from the side in the test game, 2026-12-25).
             constexpr float kFoldedShorter = 0.08f;
-            if (!world && role == 0 && !(bmvr::g_GunHandStump && bmvr::ModArmRig()))
+            // The weapon pack's arms are cut, not folded, like its glove's.
+            if (!world && role == 0 && !(bmvr::g_GunHandStump && bmvr::ModArmRig()) && !end.pack)
                 end.centre = end.centre - end.out * (kFoldedShorter * end.hand);
             end.centre = x.Point(end.centre);
             for (Vector* v : { &end.out, &end.palm, &end.thumb })
