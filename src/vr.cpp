@@ -22153,8 +22153,8 @@ bool VR::UpdateShoulderGestures(bool paused)
     static Swap s_swap;
     auto leftAction = [](int z) { return static_cast<int>(std::lround(bmvr::g_GestureLeft[z])); };
     auto rightSetting = [](int z) { return static_cast<int>(std::lround(bmvr::g_GestureRight[z])); };
-    // Ammo counts only while manual reload is on: the left hip defaults to
-    // Ammo, and must not buzz or swallow the grip for everyone else.
+    // Ammo counts only while manual reload is on: the left shoulder and hip default
+    // to Ammo, and must not buzz or swallow the grip for everyone else.
     const bool ammoOn = bmvr::PhysicalWeapon(bmvr::g_VrMagReload);
     auto leftOn = [&](int z) {
         const int a = leftAction(z);
@@ -31429,7 +31429,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             return false;
         if (!m_BodyFrameValid)
             return false;
-        // Every left-hand slot set to Ammo (default: the left hip).
+        // Every left-hand slot set to Ammo (default: the left shoulder and hip).
         const bool in = LeftHandInAmmoZone();
         float along, lateral, height;
         ZoneCoords(OffHandPosAbs(), along, lateral, height);

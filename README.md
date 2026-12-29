@@ -35,10 +35,10 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   second hand steadies it. Shots go where the gun points instead of being scattered at random. **Light**, **Standard**
   (default), **Heavy**, or **Legacy** (no weight, a fixed kick and the flat game's random spread). Recoil can be off.
 - **Vibration tuned per action:** each gun, reload step, crowbar hit and menu tick has its own strength, length and pitch.
-- **Manual reloads:** pull the magazine, take a new one from your hip and seat it, rack the slide or bolt, load
+- **Manual reloads:** pull the magazine, take a new one from your hip or behind your shoulder and seat it, rack the slide or bolt, load
   shotgun shells one by one. On by default; Hands & Weapons > Gun interaction > Physical weapons off = reload with a button.
 - **Left-handed mode** (Controls > Layout > **Gun hand: Left**): the gun in the left hand, with the weapon model,
-  gloves, grab zones (ammo at the right hip, pistol at the left hip) and manual reloads mirrored. With the buttons
+  gloves, grab zones (ammo at the right hip and shoulder, pistol at the left hip) and manual reloads mirrored. With the buttons
   still at their defaults it also switches to the **Left-handed** button preset: the controllers swapped, so fire is
   on the left trigger and the right stick walks. If you changed buttons yourself, they are kept: pick the
   Left-handed preset in the same section if you want it.
@@ -50,7 +50,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Grab gestures:** a hand behind a shoulder, at a hip or (left hand) at the forehead + grip. Each zone has a setting
   per hand: the right hand draws a weapon (default: right shoulder crowbar, right hip pistol, left shoulder and above
   the left hip "Dynamic", the hip starting with the MP5), the left hand does an action (quick save, flashlight, ammo, quick
-  load, screenshot into the Steam library, recenter; default: left shoulder quick save, left hip ammo, forehead flashlight).
+  load, screenshot into the Steam library, recenter; default: left shoulder and left hip ammo, forehead flashlight).
   **Dynamic holsters** keep the weapon you put there: a short grip draws it, holding grip puts the one in your hand there
   instead (an empty zone takes it at once). A weapon with its own fixed zone is never stored in a Dynamic one.
 - **Crowbar swinging** that hits where you swing (HL2VR style); the claw can pull props.
