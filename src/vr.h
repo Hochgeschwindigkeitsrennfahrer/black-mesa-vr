@@ -2660,7 +2660,6 @@ public:
     bool ItemInOtherHand(int h) const;                        // the item the other hand holds is at this one, which may take it
     // The off hand has a magazine of its kind: it is the reload's now. rounds: its own, 0 = empty, -1 = a full one.
     bool TakeHeldMagazineForGun(int weapon, int* rounds = nullptr);
-    bool GunWantsAmmoItem(const char* cls) const;
     unsigned HeldMagTaken(unsigned seen, float bone[12]) const;   // 0 = none since `seen`; where it was last drawn
     int CreditDroppedMagazine(void* player, void* item);      // its rounds to the reserve, once; 0: not one that was dropped
     bool MagazineWentInGun(int entityIndex) const;            // ... and its item is not drawn any more (any thread)

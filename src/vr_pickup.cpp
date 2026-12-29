@@ -1669,7 +1669,7 @@ bool VR::StashOnUsePress(int h)
     EndPickupGlowNow(s);
     if (place == StashPlace::Chest)
         ShowUsageHint(UsageHint::StashHealth, "PUT AWAY AT YOUR CHEST");
-    else if (place == StashPlace::Pouch && !IsEmptyMagazine(index) && !GunWantsAmmoItem(cls))
+    else if (place == StashPlace::Pouch && !IsEmptyMagazine(index))
         ShowAmmoZoneHint(UsageHint::StashAmmo, "PUT AWAY");
     return true;
 }
@@ -1804,10 +1804,8 @@ void VR::StashServerTick(void* player)
         // There on the client too, and moved by the physics once.
         if (m_Game->GetClientEntity(m_StashWait) && TakeItemInHand(m_StashPullHand, m_StashWait))
         {
-            char cls[64];
-            if (!GunWantsAmmoItem(ServerItemClass(m_Game->ServerEntityByIndex(m_StashWait), cls)))
-                ShowAmmoZoneHint(UsageHint::StashAmmo, "PUT AWAY");
             m_StashWait = 0;
+            ShowAmmoZoneHint(UsageHint::StashAmmo, "PUT AWAY");
         }
         else if (now - m_StashPullT > 500.0)
         {

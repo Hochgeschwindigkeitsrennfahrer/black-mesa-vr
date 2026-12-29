@@ -724,7 +724,10 @@ bool VR::UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const
     }
     case UsageHint::MountedFire: return !m_OnGun || (fire && age > 1.f);
     case UsageHint::BothHands: return HeavyPropInHand(true) && HeavyPropInHand(false);
-    case UsageHint::StashAmmo: case UsageHint::StashHealth: return HeldItemHand() < 0;
+    // An empty gun's reload has the magazine as its own from the first moment, still in the hand: the hint went after 0.3 s
+    // (headset, 2026-12-29).
+    case UsageHint::StashAmmo: return HeldItemHand() < 0 && state != kInHand;
+    case UsageHint::StashHealth: return HeldItemHand() < 0;
     case UsageHint::PullMagazine:
     {
         bool left = false;
