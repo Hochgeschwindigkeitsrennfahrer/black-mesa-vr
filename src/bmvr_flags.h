@@ -364,7 +364,7 @@ namespace bmvr
     // Player row in HUD since 2026-12-11 (HUD style covers it).
     extern float g_HudLeadingZeros;
     // Ammo HUD layout (AmmoHudLayout, user 2026-12-11): which built-in per-weapon
-    // table places the ammo panel: 0 = Standard, 1 = Compact (smaller, the user's
+    // table places the ammo panel: 0 = Large, 1 = Compact (smaller, the user's
     // headset tuning). Each layout has its own tuning file (ammo_hud::Path).
     extern float g_AmmoHudLayout;
     // Ammo HUD size (AmmoHudScale): multiplier on the per-weapon panel size.
