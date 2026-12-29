@@ -3653,6 +3653,13 @@ void VR::UpdateCrowbarWallBlock(float dt)
         shape.palm = PalmRel(cf, cr, cu);
         AddHandPart(cf, cr, cu, shape, false);
     }
+    {
+        // For what is left in a broken window (vr_glass_smash.cpp), as the guns.
+        std::lock_guard<std::mutex> lock(m_GunSmashLock);
+        m_GunSmashParts.ms = GetTickCount64();
+        m_GunSmashParts.pivot = pivot;
+        m_GunSmashParts.shape = shape;
+    }
     LARGE_INTEGER qpc0{}, qpcF{};
     QueryPerformanceCounter(&qpc0);
     m_WallTraceCount = 0;

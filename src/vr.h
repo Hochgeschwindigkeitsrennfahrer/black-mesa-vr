@@ -3004,8 +3004,8 @@ public:
         // here, not on the controller's tracking point.
         Vector palm{};
     };
-    // The held gun's parts as the wall check built them (UpdateGunWallBlock;
-    // relative to pivot = the raw gun controller, world) and when: vent
+    // The held gun's or crowbar's parts as the wall check built them (UpdateGunWallBlock,
+    // UpdateCrowbarWallBlock; relative to pivot = the raw gun controller, world) and when: vent
     // smashing (vr_valves.cpp, PhysicalButtonStep) tests them against vents.
     struct GunSmashParts
     {
