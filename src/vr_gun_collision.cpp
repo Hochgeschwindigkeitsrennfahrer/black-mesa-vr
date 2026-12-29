@@ -14,6 +14,7 @@
 #include "sdk.h"
 #include "trace.h"
 #include "bmvr_flags.h"
+#include "vr_charger_front.h"
 #include "vr_engine_offhand.h"
 #include "vr_ladder_rungs.h"
 #include "vr_mag_reload.h"
@@ -2246,12 +2247,15 @@ void VR::UpdateFreeHandsSolid()
     bool ok[2]{}, gunHeld = false, twoHand = false, pinned[2]{};
     FingerRecess recess[2];
     ButtonStop button[2];
+    ChargerStop charger[2];
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         recess[0] = m_FingerRecess[0];
         recess[1] = m_FingerRecess[1];
         button[0] = m_ButtonStop[0];
         button[1] = m_ButtonStop[1];
+        charger[0] = m_ChargerStop[0];
+        charger[1] = m_ChargerStop[1];
         body = BodyOrigin();
         ok[0] = m_LeftControllerTrackingValid;
         ok[1] = m_PhysicalRightTrackingValid;
@@ -2450,6 +2454,33 @@ void VR::UpdateFreeHandsSolid()
                 Game::logMsg("Physical button: drawn %s hand stays on the button's surface at (%.1f,%.1f,%.1f), facing (%.2f,%.2f,%.2f), the real one %.1f u further",
                     left ? "left" : "right", button[hnd].face.x, button[hnd].face.y, button[hnd].face.z, button[hnd].normal.x,
                     button[hnd].normal.y, button[hnd].normal.z, in);
+            }
+        }
+        // A health / HEV charger's collision lies well behind its panel: the hand's parts and the palm's skin stay in front of
+        // what is seen (m_ChargerStop).
+        if (charger[hnd].ms && GetTickCount64() - charger[hnd].ms < 250)
+        {
+            const ChargerStop& c = charger[hnd];
+            const ChargerFront::Frame panel{ c.origin, c.f, c.r, c.u, c.hev };
+            constexpr float kBack = -2.f, kFront = 4.f, kSide = 1.5f;   // u: the palm's skin, as at a big button (above)
+            float in = 0.f;
+            for (int i = 0; i < hand.n; ++i)
+                in = std::max(in, ChargerFront::Behind(panel, drawn + hand.at[i], hand.half[i]));
+            auto world = [&](const Vector& l) { return f * l.x + r * l.y + u * l.z; };
+            const Vector mid = drawn + world(c.skin), along = world(c.along), across = world(c.across);
+            for (float a = kBack; a <= kFront; a += 1.f)
+                for (float b = -kSide; b <= kSide; b += kSide)
+                    in = std::max(in, ChargerFront::Behind(panel, mid + along * a + across * b, 0.f));
+            if (in > 0.f && in < 14.f)
+                drawn += c.r * -in;
+            static DWORD s_restMs[2];
+            static int s_restLogs = 0;
+            if (in > 0.25f && s_restLogs < 40 && GetTickCount() - s_restMs[hnd] > 2000)
+            {
+                ++s_restLogs;
+                s_restMs[hnd] = GetTickCount();
+                Game::logMsg("Physical button: drawn %s hand stays on the %s charger's panel, %.1f u out of it", left ? "left" : "right",
+                    c.hev ? "HEV" : "health", in);
             }
         }
         {

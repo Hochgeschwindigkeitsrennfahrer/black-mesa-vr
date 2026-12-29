@@ -1600,6 +1600,15 @@ public:
         Vector along{}, across{}, centre{};
         float radius = 0.f;                // 0 = the one point only
     } m_ButtonStop[2];
+    // The flat hand at a health / HEV charger (PhysicalButtonStep, m_ControllerMutex): the drawn hand stays in front of the
+    // panel as it is seen (vr_charger_front.h). Only those two; buttons have m_ButtonStop.
+    struct ChargerStop
+    {
+        ULONGLONG ms = 0;                  // written then; 0 = not at one
+        Vector origin{}, f{}, r{}, u{};    // the charger's place and axes (world)
+        bool hev = false;
+        Vector skin{}, along{}, across{};  // the palm's skin, its directions to the knuckles and sideways (controller frame)
+    } m_ChargerStop[2];
     // Charger (server = client entity index) this physical hand's palm rests on, 0 = none (charger haptics).
     std::atomic<int> m_ChargerPalm[2]{};
     // What the hands hold (vr_carry.cpp): one hold per hand, `which` 0 left, 1 right, 2 a lying gun held to pull its magazine.

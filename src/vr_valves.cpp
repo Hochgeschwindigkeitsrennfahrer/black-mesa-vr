@@ -8259,6 +8259,7 @@ namespace
         bool locked = false;
         bool big = false;   // flat hand + palm, quick move (kBigButtonHu)
         bool hold = false;  // health/HEV charger: flat hand, palm resting on it = Use held (no speed)
+        int panel = 0;      // ... with a front of its own (vr_charger_front.h): 1 health, 2 HEV; 0 = none (a retro charger)
         bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
         bool glass = false; // ... a fire box's pane: as hard to break as a window (vr_glass_smash.cpp)
         bool passBox = false; // a zone at a drawn button: the hands pass the button's own (larger) Use box (VR::IsButtonBox)
@@ -9953,6 +9954,7 @@ void VR::PhysicalButtonServerTick(void* player)
             continue;
         b.index = index;
         b.big = b.hold = true;
+        b.panel = ClassIs(map, "CItem_HealthCharger") ? 1 : ClassIs(map, "CItem_SuitCharger") ? 2 : 0;
         infos.push_back(b);
     }
     if (bmvr::SmashOn() && TakeDamageFn())
@@ -10437,6 +10439,26 @@ void VR::PhysicalButtonStep()
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         for (int h = 0; h < 2; ++h)
             m_ButtonStop[h] = stop[h];
+    }
+    // A health / HEV charger: the drawn hand stays in front of its panel. From where the hand goes flat on.
+    {
+        VR::ChargerStop at[2];
+        for (int h = 0; h < 2; ++h)
+            if (const ButtonInfo* b = nearB[h]; b && b->hold && b->panel && nearD[h] < kPointHu)
+            {
+                at[h].ms = now;
+                at[h].origin = b->origin;
+                at[h].f = b->f;
+                at[h].r = b->r;
+                at[h].u = b->u;
+                at[h].hev = b->panel == 2;
+                at[h].skin = palmSkin[h];
+                at[h].along = palmAlong[h];
+                at[h].across = palmAcross[h];
+            }
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        for (int h = 0; h < 2; ++h)
+            m_ChargerStop[h] = at[h];
     }
     for (int h = 0; h < 2; ++h)
     {
