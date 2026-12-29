@@ -100,6 +100,10 @@ int main(int argc, char** argv)
     Check(!CanCarry("models/props_x/unknown_thing.mdl", 50.f, 35.f), "not in the table, 50 kg: the game's limit counts", 50.f);
     Check(CanCarry("models/props_x/unknown_thing.mdl", 30.f, 35.f), "not in the table, 30 kg: carried", 30.f);
     Check(!CanCarry("models/props_c17/chair_office01a.mdl", 5000.f, 35.f), "in the table, but the map made it a wall", 5000.f);
+    Check(CanCarry("models/NPCs/sentry_ground.mdl", 50.f, 35.f) && kg("models/NPCs/sentry_ground.mdl", 50.f, { 37, 40, 59 }).hands == 2,
+        "ground turret, 50 kg in the game: carried, both hands", 50.f);
+    Check(!CanCarry("models/props_marines/sentry_undeployed.mdl", 40.f, 35.f), "folded turret, a prop of 40 kg: the game's limit counts", 40.f);
+    Check(!CanCarry("models/props_canteen/soda_machine.mdl", 600.f, 35.f), "soda machine: stays where it is", 600.f);
     Check(kg("models/props_junk/cardboardbox04.mdl", 3.f, { 25, 19, 12 }).hands == 2, "large cardboard box: both hands", 2.f);
     Check(kg("models/props_junk/cardboardbox01b.mdl", 1.f, { 14, 10, 11 }).hands == 1, "small cardboard box: one hand", 1.f);
     for (const float d : { 11.95f, 15.f })   // its first body, all of it

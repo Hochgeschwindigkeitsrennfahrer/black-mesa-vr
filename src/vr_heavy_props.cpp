@@ -20,6 +20,7 @@
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include "vr_heavy_props.h"
+#include "vr_game_lift.h"
 #include "vr_carry_weapon.h"
 #include "vr_phys.h"
 #include "vr_prop_grip_game.h"
@@ -28,6 +29,7 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <vector>
 
 namespace
 {
@@ -207,6 +209,48 @@ namespace
     }
 }
 
+namespace
+{
+    const void* const* VtableOf(const void* ent)
+    {
+        const void* const* vt = nullptr;
+        BMVR_TRY { vt = ent ? *static_cast<const void* const* const*>(ent) : nullptr; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { vt = nullptr; }
+        return vt;
+    }
+
+    GameLift::Limit LimitOfClass(const void* const* vt)
+    {
+        constexpr int kUseSlot = 0x1A8 / 4;
+        constexpr size_t kMost = 512;
+        GameLift::Limit limit = GameLift::Limit::None;
+        BMVR_TRY { limit = GameLift::InCode(static_cast<const unsigned char*>(vt[kUseSlot]), kMost); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { limit = GameLift::Limit::None; }
+        return limit;
+    }
+}
+
+// The game's own answer for this thing's class (vr_game_lift.h), read once per class.
+bool GameLift::AnyWeight(const void* ent)
+{
+    static std::mutex s_mutex;
+    static std::vector<std::pair<const void*, Limit>> s_known;   // by vtable
+    const void* const* vt = VtableOf(ent);
+    if (!vt)
+        return false;
+    std::lock_guard<std::mutex> lock(s_mutex);
+    for (const auto& k : s_known)
+        if (k.first == vt)
+            return k.second == Limit::Any;
+    const Limit limit = LimitOfClass(vt);
+    s_known.emplace_back(vt, limit);
+    const void* map = DataMapOf(const_cast<void*>(ent));
+    const char* cls = map ? DataMapClass(map) : nullptr;
+    Game::logMsg("Game pickup: %s is lifted %s", cls ? cls : "?", limit == Limit::Any ? "at any weight" : limit == Limit::Limited ? "up to 35 kg"
+        : "in no way we know (taken as up to 35 kg)");
+    return limit == Limit::Any;
+}
+
 float HeavyProps::Gap(const V3& p, const VR::PropBox& b)
 {
     const V3 l = PropWeight::Inverse(Pose(b.origin, b.angles)).Point(p);
@@ -291,7 +335,8 @@ bool VR::IsHeavyProp(int index, PropBox& box, PropWeight::What& what) const
     // The game's pickup limits (CBasePlayer::CanPickupObject): a tram has a use and moves too.
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
-    if (!PropWeight::CanCarry(m_Game->GetEntityModelName(client), mass, kMaxCarryKg) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize)
+    if (!GameLift::AnyWeight(server)
+        && (!PropWeight::CanCarry(m_Game->GetEntityModelName(client), mass, kMaxCarryKg) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize))
         return false;
     what = PropWeight::Of(m_Game->GetEntityModelName(client), mass, Of(size));
     return what.hands == 2;
@@ -309,7 +354,10 @@ VR::PropHands VR::PropHandsFor(int index, PropBox& box) const
     const float mass = VrPhys::GetMass(box.phys);
     const Vector size = box.maxs - box.mins;
     C_BaseEntity* client = m_Game->GetClientEntity(index);
-    if ((mass > 0.f && !PropWeight::CanCarry(client ? m_Game->GetEntityModelName(client) : nullptr, mass, kMaxCarryKg)) || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize || !MovesForHand(server, box.phys))
+    if (!MovesForHand(server, box.phys))
+        return PropHands::None;
+    if (!GameLift::AnyWeight(server) && ((mass > 0.f && !PropWeight::CanCarry(client ? m_Game->GetEntityModelName(client) : nullptr, mass, kMaxCarryKg))
+        || (std::max)({ size.x, size.y, size.z }) > kMaxCarrySize))
         return PropHands::None;
     if (!(mass > 0.f))
         return PropHands::Unread;
@@ -910,10 +958,11 @@ bool VR::HeavyPropMayBeCarried(int index, int& h)
 
 // The game's pickup refuses what weighs over kMaxCarryKg in the map, its Use does nothing then. One the hands take by the
 // weight table goes to them without it. False: the game's Use as ever.
+// Not what the game lifts at any weight: that goes by its own Use, which does more (it switches the ground turret on).
 bool VR::CarryPastGameLimit(void* prop)
 {
     PropBox box;
-    if (!CarryWeapon::On() || !ServerPropBox(prop, box) || !(VrPhys::GetMass(box.phys) > kMaxCarryKg))
+    if (!CarryWeapon::On() || GameLift::AnyWeight(prop) || !ServerPropBox(prop, box) || !(VrPhys::GetMass(box.phys) > kMaxCarryKg))
         return false;
     int index = 0;
     for (int e = 1; e <= static_cast<int>(Offsets::kEHandleEntryMask) && !index; ++e)
