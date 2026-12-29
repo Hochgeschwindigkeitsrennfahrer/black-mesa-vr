@@ -9155,7 +9155,7 @@ bool VR::UpdateScopeRaise(bool allowed)
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
         const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
         if (m_RightControllerTrackingValid)
-            dist = (m_RightControllerPosAbs - m_HmdPosAbs).Length() / scale;
+            dist = (m_RightControllerPosAbs - m_GunPivotShift - m_HmdPosAbs).Length() / scale;
         twoHand = m_TwoHandActive && !m_VmClass.offhandPistol;
         head = m_HmdAngAbs;
     }
@@ -9391,6 +9391,73 @@ Vector VR::GripFromAim(const Vector& body) const
     Vector f, r, u;
     QAngle::AngleVectors(GunTrackAngRaw(), &f, &r, &u);
     return Vector(d.Dot(f), left ? -d.Dot(r) : d.Dot(r), d.Dot(u));
+}
+
+namespace
+{
+    struct PivotStat
+    {
+        Vector lo, hi, last;
+        float step = 0.f;
+        int n = 0;
+        DWORD startMs = 0;
+        int lines = 0;
+        void Add(const Vector& v, const char* what, const char* gun)
+        {
+            const DWORD now = GetTickCount();
+            if (n && now - startMs > 2000)
+            {
+                if (n > 20 && lines < 60)
+                {
+                    ++lines;
+                    Game::logMsg("Gun pivot: %s (%s) fwd %.1f..%.1f right %.1f..%.1f up %.1f..%.1f cm, biggest step %.2f cm, %d draws",
+                        what, gun, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, step, n);
+                }
+                n = 0;
+            }
+            if (!n)
+            {
+                lo = hi = last = v;
+                step = 0.f;
+                startMs = now;
+            }
+            lo = Vector((std::min)(lo.x, v.x), (std::min)(lo.y, v.y), (std::min)(lo.z, v.z));
+            hi = Vector((std::max)(hi.x, v.x), (std::max)(hi.y, v.y), (std::max)(hi.z, v.z));
+            step = (std::max)(step, (v - last).Length());
+            last = v;
+            ++n;
+        }
+        void Stop() { n = 0; }
+    };
+}
+
+void VR::NoteGunPivotFist(const Vector& fistWorld)
+{
+    static PivotStat s;
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const Vector body = BodyOrigin();
+    if (!m_TwoHandActive || m_VmClass.offhandPistol || body.LengthSqr() <= 1.f)
+        return s.Stop();
+    const bool left = bmvr::g_LeftHanded, pair = m_StereoFramePoseActive;
+    const Vector& grip = left ? (pair ? m_StereoFrameLeftCtrlPos : m_LeftControllerPosAbs)
+                              : (pair ? m_StereoFrameRightCtrlPos : m_PhysicalRightPosAbs);
+    const Vector d = (fistWorld - ControllerTrackingToWorld(body, grip)) * (100.f / (m_VRScale > 1.f ? m_VRScale : 39.37f));
+    Vector f, r, u;
+    GunBasis(f, r, u);
+    s.Add(Vector(d.Dot(f), d.Dot(r), d.Dot(u)), "fist from the grip", m_VmClass.numpadKey.c_str());
+}
+
+void VR::NoteGunPivotPanel(const Vector& panelWorld)
+{
+    static PivotStat s;
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    const Vector body = BodyOrigin();
+    if (!m_TwoHandActive || m_VmClass.offhandPistol || body.LengthSqr() <= 1.f)
+        return s.Stop();
+    const Vector d = (panelWorld - GetRightControllerAbsPos(body)) * (100.f / (m_VRScale > 1.f ? m_VRScale : 39.37f));
+    Vector f, r, u;
+    GunBasis(f, r, u);
+    s.Add(Vector(d.Dot(f), d.Dot(r), d.Dot(u)), "ammo panel on the gun", m_VmClass.numpadKey.c_str());
 }
 
 Vector VR::GunHandPointAbs(const Vector& body) const
@@ -19214,6 +19281,7 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
         gunHudAng = gripAng;
         gunHudPos = gripPos;
     }
+    NoteGunPivotPanel(gunHudPos);
 
     auto drawValueIcon = [&](const HudPanel& p, float x0, float yTop, float valueCell,
         float fieldWidth, float rowH, float iconSize, int value, D3DCOLOR color, D3DCOLOR backing,
@@ -20225,8 +20293,19 @@ void VR::ApplyViewmodelBasisOffsets()
             m_ViewmodelUp = turn(m_ViewmodelUp);
         }
     }
+    // The gun turns about the hand's grip (vr_gun_pivot.h): both steps below count their positions from the controller's own
+    // aim point, then the gun's point moves once, here, and everything that places something on the gun reads that.
+    m_GunPivotFrom[0] = m_ViewmodelForward;
+    m_GunPivotFrom[1] = m_ViewmodelRight;
+    m_GunPivotFrom[2] = m_ViewmodelUp;
+    m_GunPivotGrip = bmvr::g_GunPivotGrip
+        ? (bmvr::g_LeftHanded ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs) - m_RightControllerPosAbs : Vector(0.f, 0.f, 0.f);
+    PivotYaw(m_GunPivotGrip, m_CtrlYawUsed);
     ApplyTwoHandWeaponAim();
     ApplyGunWeight();
+    m_GunPivotShift = GunPivotShiftWorld(m_ViewmodelForward, m_ViewmodelRight, m_ViewmodelUp);
+    PivotYaw(m_GunPivotShift, -m_CtrlYawUsed);
+    m_RightControllerPosAbs += m_GunPivotShift;
     StepPropWeight();
     // VR recoil: muzzle up around the gun hand (after the two-hand aim, so it
     // shows with both hands too; GetAimAngles' two-hand path reads this basis).
@@ -20265,7 +20344,8 @@ void VR::SetGunHudTurn(const Vector from[3], const Vector to[3], const Vector& g
     Vector lever = gunTracking - gunGrip;
     PivotYaw(lever, m_RotationOffsetY.load(std::memory_order_acquire));
     const Vector turned = t[0] * lever.Dot(f[0]) + t[1] * lever.Dot(f[1]) + t[2] * lever.Dot(f[2]);
-    m_TwoHandHudShift = lever - turned;
+    // The gun's own move (vr_gun_pivot.h) on top: with the turn about the grip the two cancel out.
+    m_TwoHandHudShift = lever - turned + GunPivotShiftWorld(t[0], t[1], t[2]);
     m_TwoHandHudValid = true;
 }
 
@@ -20628,10 +20708,12 @@ void VR::ApplyGunWeight()
     m_ViewmodelUp = Sw[2];
 
     const Vector gunTracking = m_RightControllerPosAbs;
+    Vector pivotShift = GunPivotShiftWorld(Sw[0], Sw[1], Sw[2]);
+    PivotYaw(pivotShift, -m_CtrlYawUsed);
     // The support glove stays on the drawn gun's grip (tracking space, as finishDraw).
     if (m_TwoHandDrawValid && m_TwoHandDrawLatched)
         m_TwoHandDrawPos = gunTracking + S[0] * m_TwoHandDrawLocal.x + S[1] * m_TwoHandDrawLocal.y
-            + S[2] * m_TwoHandDrawLocal.z;
+            + S[2] * m_TwoHandDrawLocal.z + pivotShift;
     // The ammo panel turns with the drawn gun: two hands from the one-hand
     // basis the two-hand aim started from, one hand from the hands' basis.
     if (m_TwoHandHudValid)
@@ -20761,6 +20843,7 @@ void VR::ApplyTwoHandWeaponAim()
     // undrooped gun would be (user 2026-12-11: left-hand grabs felt off with
     // droop). The two-hand aim below keeps the hands' basis (F0 R0 U0).
     Vector ZF = F0, ZR = R0, ZU = U0;
+    Vector zoneShift(0.f, 0.f, 0.f);   // the drawn gun's move that goes with that turn
     if (!TwoHandGripSqueezed() && m_GunWeightSim && m_GunWeightKey == m_VmClass.numpadKey
         && m_GunWeightLive.load(std::memory_order_relaxed))
     {
@@ -20771,12 +20854,14 @@ void VR::ApplyTwoHandWeaponAim()
         ZF = Z[0];
         ZR = Z[1];
         ZU = Z[2];
+        zoneShift = GunPivotShiftWorld(ZF, ZR, ZU);
     }
+    const Vector dz = d - zoneShift;   // the support hand from the drawn gun
     const Vector grip = ZF * gx + ZR * gy + ZU * gz;
-    const float distToGrip = (d - grip).Length();
-    const float along = d.Dot(ZF);
-    const float latR = d.Dot(ZR) - gy;
-    const float latU = d.Dot(ZU) - gz;
+    const float distToGrip = (dz - grip).Length();
+    const float along = dz.Dot(ZF);
+    const float latR = dz.Dot(ZR) - gy;
+    const float latU = dz.Dot(ZU) - gz;
     const float lat = std::sqrt(latR * latR + latU * latU);
     const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
     const bool pistol = m_VmClass.offhandPistol;
@@ -20822,7 +20907,7 @@ void VR::ApplyTwoHandWeaponAim()
     // issue and not switched on again before the release; the cupping hand
     // under the grip is sorely missed).
     const float distUnder = (pistol && !xenHandle)
-        ? (d - (ZF * underX + ZR * underY + ZU * underZ)).Length() : 1e9f;
+        ? (dz - (ZF * underX + ZR * underY + ZU * underZ)).Length() : 1e9f;
     const float underR = 0.08f * scale * zoneTune2.size * zoneScale;
     const float underR1 = 0.08f * scale * zoneTune2.size * refScale;
     // The grip zone as a box in the gun's frame, each side tuned
@@ -20847,7 +20932,7 @@ void VR::ApplyTwoHandWeaponAim()
         }
     }
     const float supC1[3] = { pistol ? gx : (alongMin + alongMax1) * 0.5f, gy, gz };
-    const float supHand[3] = { along, d.Dot(ZR), d.Dot(ZU) };
+    const float supHand[3] = { along, dz.Dot(ZR), dz.Dot(ZU) };
     const float supScore = bmvr::grabzones::EditScore(supHand, supC, supH);
     const bool inSupport = supScore < 1.f;
     // Pistols: the under-grip spot (cupping hand) counts as a grip zone for
@@ -20925,7 +21010,7 @@ void VR::ApplyTwoHandWeaponAim()
             auto addBox = [&](float f0, float f1, float r0, float r1, float u0, float u1) {
                 for (int i = 0; i < 8; ++i)
                 {
-                    Vector v = ZF * ((i & 1) ? f1 : f0) + ZR * ((i & 2) ? r1 : r0) + ZU * ((i & 4) ? u1 : u0);
+                    Vector v = ZF * ((i & 1) ? f1 : f0) + ZR * ((i & 2) ? r1 : r0) + ZU * ((i & 4) ? u1 : u0) + zoneShift;
                     PivotYaw(v, -rotYaw);
                     z.corners[z.count][i] = gunTracking + v;
                 }
@@ -21055,7 +21140,7 @@ void VR::ApplyTwoHandWeaponAim()
             if (s_missLog < 200)
             {
                 Game::logMsg("Two-hand miss (%s) local=%.1f,%.1f,%.1f dist=%.1f lat=%.1f (enter %.1f) along=%.1f (%.1f..%.1f) d=%.1f,%.1f,%.1f grip=%.1f,%.1f,%.1f",
-                    m_VmClass.numpadKey.c_str(), d.Dot(ZF), d.Dot(ZR), d.Dot(ZU),
+                    m_VmClass.numpadKey.c_str(), dz.Dot(ZF), dz.Dot(ZR), dz.Dot(ZU),
                     distToGrip, lat, enterR, along, alongMin, alongMax, d.x, d.y, d.z, grip.x, grip.y, grip.z);
                 ++s_missLog;
             }
@@ -21140,7 +21225,7 @@ void VR::ApplyTwoHandWeaponAim()
     auto finishDraw = [&](const Vector& f, const Vector& r, const Vector& u, float gxSlide) {
         const float rotYaw = m_RotationOffsetY.load(std::memory_order_acquire);
         Vector local(gxSlide, gy, gz);
-        Vector gripYawed = f * local.x + r * local.y + u * local.z;
+        Vector gripYawed = f * local.x + r * local.y + u * local.z + GunPivotShiftWorld(f, r, u);
         PivotYaw(gripYawed, -rotYaw);
         m_TwoHandDrawPos = gunTracking + gripYawed;
         m_TwoHandDrawLocal = local;
@@ -21203,6 +21288,15 @@ void VR::ApplyTwoHandWeaponAim()
         return true;
     };
 
+    // Long guns aim from the gun hand's grip to the support hand (vr_gun_pivot.h); the side-handle guns keep their turn
+    // from the aim point. pivotW = where that line starts, from the aim point; pivotG = the same along the gun's axes.
+    const Vector pivotW = xenHandle ? Vector(0.f, 0.f, 0.f) : m_GunPivotGrip;
+    const Vector pivotG(pivotW.Dot(F0), pivotW.Dot(R0), pivotW.Dot(U0));
+    const Vector dg = d - pivotW;
+    Vector pivotTracking = pivotW;
+    PivotYaw(pivotTracking, -m_CtrlYawUsed);
+    pivotTracking = gunTracking + pivotTracking;
+
     // Virtual stock (vr_virtual_stock.h). hands = the forward the hands ask for. Gives the
     // stock point relative to the gun hand, turned like d; false = off. weight 0..1 = how
     // much of it to use (the gun at the shoulder; the tau / gluon at any height).
@@ -21227,11 +21321,11 @@ void VR::ApplyTwoHandWeaponAim()
         const Vector neck = m_HmdPosAbs - m_HmdForward * (0.09f * scale) - m_HmdUp * (0.10f * scale);
         Vector butt = hands * -stockLen;
         PivotYaw(butt, -rotYaw);
-        butt = gunTracking + butt - neck;
+        butt = pivotTracking + butt - neck;
         const float dist = (butt + Vector(0.f, 0.f, 0.08f * scale)).Length() / scale;
         const float want = xenHandle ? 1.f : bmvr::stock::ShoulderWeight(dist);
         const float before = m_Stock.weight;
-        out = m_Stock.Step(butt, dt, scale, bmvr::stock::ForLevel(level), want) + neck - gunTracking;
+        out = m_Stock.Step(butt, dt, scale, bmvr::stock::ForLevel(level), want) + neck - pivotTracking;
         PivotYaw(out, rotYaw);
         weight = m_Stock.weight;
         static int s_lines = 0;
@@ -21354,7 +21448,7 @@ void VR::ApplyTwoHandWeaponAim()
     if (xenHandle && turnGun(F0 * s_latchRel.x + R0 * s_latchRel.y + U0 * s_latchRel.z, d, latchW * supportShare))
         return;
 
-    Vector F = d;
+    Vector F = dg;
     if (VectorNormalize(F) <= 0.01f)
         return;
     auto rebuild = [&](Vector& f, Vector& r, Vector& u) -> bool {
@@ -21371,7 +21465,7 @@ void VR::ApplyTwoHandWeaponAim()
     if (!rebuild(F, R, U))
         return;
 
-    float gxSlide = d.Dot(F);
+    float gxSlide = dg.Dot(F) + pivotG.x;
     // A support spot tuned forward of the model's own (RPG front section,
     // vr_grab_zones.cpp) keeps its grab box where it was, so the hand
     // usually takes hold behind the spot: the glove then slid back to the
@@ -21384,7 +21478,14 @@ void VR::ApplyTwoHandWeaponAim()
     if (gxSlide > gxMax)
         gxSlide = gxMax;
 
-    Vector corrected = d - (R * gy + U * gz);
+    if (pivotW.LengthSqr() > 0.01f)
+    {
+        if (!bmvr::gunpivot::Aim(dg, gy - pivotG.y, gz - pivotG.z, U0, F))
+            return;
+        if (!rebuild(F, R, U))
+            return;
+    }
+    Vector corrected = dg - (R * (gy - pivotG.y) + U * (gz - pivotG.z));
     const float corrected0 = VectorNormalize(corrected);   // gun hand to the front point
     if (corrected0 > 0.01f)
         F = corrected;

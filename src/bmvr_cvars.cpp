@@ -277,6 +277,8 @@ namespace bmvr
               Kind::Bool, 0.f, 1.f, &g_GunWeightCrisp, nullptr },
             { "bmvr_gun_weight_droop", "VR: A/B: gun weight: a long gun held in one hand sags this many degrees",
               Kind::Float, 0.f, 12.f, nullptr, &g_GunWeightDroop },
+            { "bmvr_gun_pivot_grip", "VR: A/B: with two hands (and with gun weight) the gun turns about the trigger hand's grip, 0 = about the controller's aim point as before",
+              Kind::Bool, 0.f, 1.f, &g_GunPivotGrip, nullptr },
             { "bmvr_gun_weight_lift", "VR: A/B: gun weight: one hand lifts the muzzle slower than it falls, a long gun dips when the support hand lets go",
               Kind::Bool, 0.f, 1.f, &g_GunWeightLift, nullptr },
             { "bmvr_gun_weight_release_hold", "VR: A/B: gun weight: letting go of the support hand, the gun stays where two hands held it and eases onto the gun hand's aim",
