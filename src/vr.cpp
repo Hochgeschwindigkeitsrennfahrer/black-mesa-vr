@@ -23066,7 +23066,7 @@ namespace ammo_hud
     std::string g_HeldKey;   // weapon the panel rows show (render thread)
     bool g_Loaded = false;
 
-    // Ammo HUD layout (AmmoHudLayout, HUD style): 0 Standard, 1 Compact.
+    // Ammo HUD layout (AmmoHudLayout, HUD style): 0 Large, 1 Compact.
     bool Compact() { return bmvr::g_AmmoHudLayout >= 0.5f; }
 
     // Per game: Blue Shift's guns sit differently in the hand, so its tuning
@@ -23100,7 +23100,7 @@ namespace ammo_hud
             { "tripmine", { 1.f, -0.75f, 2.25f, 0.f, 65.f, -10.f, 2.f, 0.f, 0.f } },
         };
         // Compact layout (HUD style Compact, user 2026-12-11): the user's headset
-        // tuning, smaller panels close to the gun (size 1 = half the Standard 2).
+        // tuning, smaller panels close to the gun (size 1 = half of Large's 2).
         static const Row kRowsCompact[] = {
             { "357", { 0.5f, -0.75f, 1.5f, 0.f, 0.f, 0.f, 1.f, 3.f, -0.15f } },
             { "crossbow", { 3.25f, 0.75f, 2.25f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f } },
@@ -23130,7 +23130,7 @@ namespace ammo_hud
             { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 2.f, 0.f, 0.f } },
         };
         // Blue Shift Compact: starting point for the headset tuning (2026-12-22) = the
-        // Standard spots above at the Compact sizes; glock and shotgun are headset-tuned (2026-12-24).
+        // Large spots above at the Compact sizes; glock and shotgun are headset-tuned (2026-12-24).
         static const Row kRowsBlueShiftCompact[] = {
             { "357", { 2.f, -0.25f, 1.75f, -5.f, 0.f, 0.f, 0.75f, 3.f, 0.f } },
             { "crossbow", { 2.25f, 2.f, 2.5f, 0.f, 0.f, 0.f, 0.75f, 3.f, 0.f } },
@@ -23190,7 +23190,7 @@ namespace ammo_hud
             return;
         }
         out << "# Ammo HUD placement per weapon (VR panel DEBUG rows \"AMMO HUD\"), on top of the built-in spot,\n";
-        out << "# for the " << (Compact() ? "Compact" : "Standard") << " ammo HUD layout.\n";
+        out << "# for the " << (Compact() ? "Compact" : "Large") << " ammo HUD layout.\n";
         out << "# key forward side(+ = away from the gun) up tilt turn roll size health gap   (units; degrees; size 2 = default;\n";
         out << "# health = health panel beside the ammo panel with both hands on the gun: 0 above, 1 left, 2 right, 3 below;\n";
         out << "# gap = extra space between those two panels, in panel widths)\n";

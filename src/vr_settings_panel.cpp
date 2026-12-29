@@ -563,7 +563,7 @@ namespace
             { "Gun feel", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "gunfeel" },
             { "Recoil", RowKind::Toggle, "VrRecoil", &bmvr::g_VrRecoil, nullptr, 0, 0, 0, nullptr },
             // Wrist HUD (user 2026-12-11: own section, one style on top like Gunplay style).
-            // HUD style (StyleSets "hudstyle"): Wrists / Standard / Compact set health size,
+            // HUD style (StyleSets "hudstyle"): Wrists / Large / Compact set health size,
             // ammo layout + size, leading zeros and the HUD inside the wrists; a change shows Custom. Config keys kept
             // (HandHudSize = Health HUD size). Placement rows Up..Roll are developer rows.
             { "HUD", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -580,7 +580,7 @@ namespace
             { "Health HUD placement", RowKind::Preset, nullptr, nullptr, nullptr, 0, 0, 0, "hudspot" },
             { "Health HUD size", RowKind::Number, "HandHudSize", nullptr, &bmvr::g_HandHudSize, 0.25f, 1.f, 6.f, "%.2f" },
             // Built-in per-weapon table (ammo_hud::Builtin); the DEBUG "AMMO HUD" rows tune the one in use.
-            { "Ammo HUD layout", RowKind::Choice, "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout, 1.f, 0.f, 1.f, "Standard|Compact" },
+            { "Ammo HUD layout", RowKind::Choice, "AmmoHudLayout", nullptr, &bmvr::g_AmmoHudLayout, 1.f, 0.f, 1.f, "Large|Compact" },
             { "Ammo HUD size", RowKind::Number, "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale, 0.05f, 0.5f, 2.f, "%.2fx" },
             // Dim "0" digits in front of the numbers (user 2026-11-27: "006" rockets).
             { "Leading zeros", RowKind::Choice, "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros, 1.f, 0.f, 2.f, "Shown|Off on ammo|Off on ammo + health" },
@@ -2228,7 +2228,7 @@ namespace
     // Gunplay style (docs plan bmvr-gunplay-presets, user 2026-12-05): Arcade =
     // button reloads; Casual = manual reloads as in 26768221.5 plus the newer
     // help; Simulation = every manual step (default, user 2026-12-08).
-    // HUD style (user 2026-12-11): Standard = the built-in HUD, Compact = the
+    // HUD style (user 2026-12-11): Large ("Standard" until 2026-12-29) = the HUD beside gun and hand, Compact = the
     // user's headset tuning (smaller ammo panels close to the gun, health 1.25,
     // no leading zeros), Wrists = the HUD inside the wrists (user 2026-12-26; its ammo rows
     // are for weapons without a hand, its look is not covered). Health placement stays its own preset row.
@@ -2356,13 +2356,13 @@ namespace
                 { "AmmoHudScale", nullptr, &bmvr::g_AmmoHudScale },
                 { "HudLeadingZeros", nullptr, &bmvr::g_HudLeadingZeros },
                 { "VrWristHud", &bmvr::g_VrWristHud, nullptr } },
-              // Retro (= Standard + weapon menu tape) removed 2026-12-15 (user: a look is not a HUD
+              // Retro (= Large + weapon menu tape) removed 2026-12-15 (user: a look is not a HUD
               // placement); the tape look is the WEAPON MENU row "Weapon menu animations". A kept
               // Custom copy's WeaponMenuTapeFx is skipped (unknown key).
               //              health  ammo layout  ammo size  leading zeros  wrists
               // Wrists first and the default (user 2026-12-29), its leading zeros shown; sizes and layout do nothing there.
               { { "Wrists",   { -1.f, -1.f, -1.f, 0.f, 1.f } },
-                { "Standard", { 2.5f, 0.f, 1.f, 0.f, 0.f } },
+                { "Large",    { 2.5f, 0.f, 1.f, 0.f, 0.f } },
                 { "Compact",  { 1.25f, 1.f, 1.f, 2.f, 0.f } } },
               0, &bmvr::g_HudPresetCustom, "HudPresetCustom" },
         };
