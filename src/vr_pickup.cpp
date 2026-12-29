@@ -1450,8 +1450,13 @@ bool VR::HandAtStashPlace(int h, StashPlace place, bool well) const
     const Vector& at = h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs;
     if (place == StashPlace::Pouch)
     {
+        // The gun hand reaches across for it: also the box it draws a weapon from at that hip, higher and further in than the
+        // off hand's (user 2026-12-29: let go there, ammo dropped). Left-handed: the zones are mirrored (ZoneCoords).
+        const bool gunHand = (h == 0) == bmvr::g_LeftHanded;
+        const float grow = well ? 0.f : 0.04f;
         for (int z = 0; z < bmvr::kGestureZoneCount; ++z)
-            if (std::lround(bmvr::g_GestureLeft[z]) == bmvr::kGestureAmmo && PointInSlotZone(at, z, true, well ? 0.f : 0.04f))
+            if (std::lround(bmvr::g_GestureLeft[z]) == bmvr::kGestureAmmo
+                && (PointInSlotZone(at, z, true, grow) || (gunHand && z == bmvr::kGestureHipLeft && PointInSlotZone(at, z, false, grow))))
                 return true;
         return false;
     }
