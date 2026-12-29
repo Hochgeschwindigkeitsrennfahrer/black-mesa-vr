@@ -1643,8 +1643,8 @@ namespace
         { "c3a2e_containment_console.mdl", CtlKind::Twist, { { 0.f, -4.4f, 58.44f }, { 0.f, -4.4f, 58.44f } }, { 1.f, 0.f, 0.f }, nullptr, {}, {} },
         { "door_handle.mdl", CtlKind::Latch, { { -3.6f, -4.5f, 0.f }, { -3.6f, -4.5f, 0.f } }, { 0.f, 1.f, 0.f }, "door01_left.mdl",
             { -1.f, 0.f, 0.f }, { 0.f, 0.f, -2.5f }, { FingerFit::kRoundLever } },
-        { "insecurity_lockers_001_door.mdl", CtlKind::Latch, { { 0.9f, -32.8f, 0.5f }, { 0.9f, -32.8f, 0.5f } }, { 0.f, 0.f, 1.f },
-            "insecurity_lockers_001_door.mdl", { 1.f, 0.f, 0.f }, { 3.f, 0.f, 0.f }, { FingerFit::kLockerKnob, -0.06f, 0.f, -0.53f } },
+        { "insecurity_lockers_001_door.mdl", CtlKind::Latch, { { 0.92f, -35.7f, -0.6f }, { 0.92f, -35.7f, -0.6f } }, { 0.f, 0.f, 1.f },
+            "insecurity_lockers_001_door.mdl", { 1.f, 0.f, 0.f }, { 3.f, 0.f, 0.f }, { FingerFit::kLockerHandle } },
         // Azure Sheep Reborn's own model of that name, turned a quarter: the entry whose latch is at the button counts.
         { "insecurity_lockers_001_door.mdl", CtlKind::Latch, { { -35.f, -0.6f, -1.f }, { -35.f, -0.6f, -1.f } }, { 0.f, 0.f, 1.f },
             "insecurity_lockers_001_door.mdl", { 0.f, -1.f, 0.f }, { 0.f, -3.f, 0.f } },
@@ -4689,9 +4689,9 @@ void VR::PhysicalValveServerTick(void* player)
                 {
                     const Vector g0 = r.Point(m.grip[0]), g1 = r.Point(m.grip[1]);
                     const bool far1 = (g1 - playerPos).LengthSqr() < (g0 - playerPos).LengthSqr();
-                    // The locker's dial does not come along: the hand stays on it, the pull still counts (user 2026-12-27:
+                    // The locker's handle does not come along: the hand stays on it, the pull still counts (user 2026-12-27:
                     // a gap between hand and locker).
-                    const bool stays = m.hold.section == FingerFit::kLockerKnob;
+                    const bool stays = m.hold.section == FingerFit::kLockerHandle;
                     vi.grip = (far1 ? g1 : g0) + (stays ? Vector(0.f, 0.f, 0.f) : way * c.f);
                     if (!far1 && (g1 - g0).LengthSqr() > 1.f)
                         out = out * -1.f;
@@ -8201,6 +8201,7 @@ namespace
         bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
         bool glass = false; // ... a fire box's pane: as hard to break as a window (vr_glass_smash.cpp)
         bool passBox = false; // a zone at a drawn button: the hands pass the button's own (larger) Use box (VR::IsButtonBox)
+        bool item = false;    // something to take (Calhoun's uniform, bs_c1m0a): the open hand reaches for it, no pointing finger
         bool recess = false;  // drawn button in a recess, front = +y (buttonmodels::Model::recess)
         Vector top{};         // the drawn button's own top: outward normal (world), a point on it; 0 = the box's faces
         Vector topAt{};
@@ -9602,6 +9603,8 @@ void VR::PhysicalButtonServerTick(void* player)
         if (ReadButton(m_Game, index, b) && ButtonDistance(b, playerPos) < kButtonNearHu)
         {
             b.big = IsBigButton(b);
+            void* ent = m_Game->ServerEntityByIndex(index);
+            b.item = ent && NameHas(ent, DataMapOf(ent), "uniform_btn");
             infos.push_back(b);
         }
     }
@@ -10162,7 +10165,7 @@ void VR::PhysicalButtonStep()
         // Into the pose in ~0.1 s, out in ~0.2 s, from where the hand points on. Not faded in over the distance: from further
         // out the change was too slow to notice at the button (headset, user 2026-12-28).
         float amt = m_ButtonPoint[h].load(std::memory_order_relaxed);
-        amt = point ? std::min(1.f, amt + dt * 10.f) : std::max(0.f, amt - dt * 5.f);
+        amt = point && !b->item ? std::min(1.f, amt + dt * 10.f) : std::max(0.f, amt - dt * 5.f);
         m_ButtonPoint[h].store(amt, std::memory_order_relaxed);
         if (point && b->hold)
         {
@@ -10208,7 +10211,7 @@ void VR::PhysicalButtonStep()
             }
             continue;
         }
-        if (!point || amt < 0.6f || b->spent)
+        if (!point || (amt < 0.6f && !b->item) || b->spent)   // (an item is taken without the pose)
             continue;
         if (b->big)
         {
