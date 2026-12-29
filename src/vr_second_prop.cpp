@@ -485,6 +485,15 @@ void VR::UpdateHeldProp(int h, bool pressed)
     bool swung = false;
     if (open && !put)
     {
+        // Ammo let go of next to the pouch: where the hand was, to tell a near miss from a drop.
+        if (static int s_logs = 0; place == StashPlace::Pouch && s_logs < 40)
+        {
+            ++s_logs;
+            float along = 0.f, lateral = 0.f, height = 0.f;
+            ZoneCoords(h == 0 ? m_LeftControllerPosAbs : m_PhysicalRightPosAbs, along, lateral, height);
+            Game::logMsg("Put away: entity %d let go outside the pouch, %s hand %.0f cm ahead, %.0f to the gun side, %.0f up from the eyes", index,
+                h == 0 ? "left" : "right", along * 100.f, lateral * 100.f, height * 100.f);
+        }
         swung = flare ? TryGetThrowVelocity(v, false) : HandVelocity(h, v);
         if (!flare)
             v = v * ThrowSpeedScale();
