@@ -1822,7 +1822,7 @@ void VR::CarryTick(void* player, int which)
         w = w * (mostTurn / s);
     T.err = T.target.LengthSqr() > 0.f ? (o - T.target).Length() : (o - pos).Length();
     T.target = pos;
-    T.at = GripPose(o, T.limp ? cur : body);
+    T.at = GripPose(o, cur);   // its own axes, as `hold`; a kit's body lies a quarter turn off them
     T.arrived = T.arrived || T.err < 6.f;
     if (T.err < kDrawMaxErr || T.nearT <= 0.0)
         T.nearT = now;
