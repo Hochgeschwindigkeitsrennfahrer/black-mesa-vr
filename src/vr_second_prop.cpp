@@ -150,7 +150,7 @@ void VR::HeldFromGame(int h, int index)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     S.slot[h] = Hands::Slot{};
-    S.slot[h].item = bmvr::StashOn() && ItemStashPlace(index) != StashPlace::None;
+    S.slot[h].item = bmvr::HeldItemsOn() && ItemStashPlace(index) != StashPlace::None;
     ClearUseGrab();   // the press was for this
     if (HeavyPropGripped() != index)   // both hands: vr_heavy_props.cpp
         Buzz(bmvr::haptics::Ev::Pickup, Role(h));
@@ -182,7 +182,7 @@ bool VR::ItemInOtherHand(int h) const
     M34 room;
     PropBox box;
     const InHands hands = HandsNow();
-    return m_Game && bmvr::StashOn() && S.slot[1 - h].item && !m_OnGun && hands.by[1 - h] == InHands::By::Held && !hands.Full(h)
+    return m_Game && bmvr::HeldItemsOn() && S.slot[1 - h].item && !m_OnGun && hands.by[1 - h] == InHands::By::Held && !hands.Full(h)
         && ((h == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon)
         && HeavyHandRoom(h, room) && ServerPropBox(m_Game->ServerEntityByIndex(hands.index[1 - h]), box)
         && Gap(HeavyToWorld(room).Origin(), box) <= kGripReach;
@@ -204,7 +204,7 @@ bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
         return false;
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     const int h = bmvr::g_LeftHanded ? 1 : 0;
-    if (!m_Game || !m_Game->m_EngineClient || !bmvr::StashOn() || !HeldIn(h).index || !S.slot[h].item || S.slot[h].openT > 0.0
+    if (!m_Game || !m_Game->m_EngineClient || !bmvr::HeldItemsOn() || !HeldIn(h).index || !S.slot[h].item || S.slot[h].openT > 0.0
         || !OffHandTrackingValid())
         return false;
     const int index = HeldIn(h).index;
@@ -464,7 +464,7 @@ void VR::UpdateHeldProp(int h, bool pressed)
     const bool open = s.openT > 0.0;
     if (open && now - s.openT < kFitAfterSec)
         return;
-    const StashPlace place = s.item && bmvr::StashOn() ? ItemStashPlace(index) : StashPlace::None;
+    const StashPlace place = s.item && bmvr::HeldItemsOn() ? ItemStashPlace(index) : StashPlace::None;
     bool put = false, itself = false;
     if (open)
         put = place != StashPlace::None && HandAtStashPlace(h, place) && !IsEmptyMagazine(index);
@@ -479,7 +479,7 @@ void VR::UpdateHeldProp(int h, bool pressed)
         // one the player has no room for: those stay in the hand.
         put = itself = s.away && HandAtStashPlace(h, place, true) && ItemWanted(index);
     }
-    if (!open && !put && !m_OnGun && !(s.item && !bmvr::StashOn()))
+    if (!open && !put && !m_OnGun && !(s.item && !bmvr::HeldItemsOn()))
         return;
     Vector v{};
     bool swung = false;

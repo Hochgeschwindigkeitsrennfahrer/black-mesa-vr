@@ -7110,7 +7110,9 @@ namespace
         const bool placed = emptyHand && VrEmptyGunHandWrist(ref, at);
         if (placed)
         {
-            at = *emptyHand + f * at.x + r * at.y + u * at.z;
+            // Its place counts from the grip; the gun's pivot (emptyHand) is the aim point.
+            const Vector grip = vr->GripFromAim(vr->BodyOrigin());
+            at = *emptyHand + f * (at.x + grip.x) + r * (at.y + grip.y) + u * (at.z + grip.z);
             const float* wm = bones + FindStudioBoneIndex(hdr, "R_Wrist") * 12;
             c = Vector(wm[3], wm[7], wm[11]);
         }

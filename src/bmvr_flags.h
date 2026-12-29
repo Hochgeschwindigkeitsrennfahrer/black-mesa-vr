@@ -524,6 +524,8 @@ namespace bmvr
     extern std::atomic<float> g_MoveCmd[2];   // forward, side of the last user command (for log lines)
     extern float g_PickupMode;
     inline bool PickupGrabOn() { return g_PickupMode < 0.5f || g_PickupMode > 1.5f; }
+    // An item that is in the hand can be put away or go into the gun, also with Both (user 2026-12-29: neither taken nor put away).
+    inline bool HeldItemsOn() { return PickupGrabOn(); }
     inline bool StashOn() { return g_PickupMode < 0.5f; }   // items put away by hand: not with Both, walking over them would take them (user 2026-12-26)
     // Off: the item pointed at does not light up; Use takes it all the same.
     extern bool g_PickupGlow;

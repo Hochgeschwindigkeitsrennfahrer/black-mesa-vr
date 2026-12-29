@@ -1300,6 +1300,9 @@ public:
     Vector GunTrackPos() const { return GunTrackPosRaw() + GunLowerShift(); }
     const QAngle& GunTrackAngRaw() const { return m_StereoFramePoseActive ? m_StereoFrameGunAng : m_RightControllerAngAbs; }
     QAngle GunTrackAng() const;
+    // The gun hand's grip point (where the empty hand is drawn from) from its aim point (where a gun is), along the gun's
+    // own axes forward / right / up, right mirrored in the left-handed mode. The two are 10 cm apart on a PSVR2 controller.
+    Vector GripFromAim(const Vector& body) const;
     void GunBasisRaw(Vector& f, Vector& r, Vector& u) const
     {
         f = m_StereoFramePoseActive ? m_StereoFrameVmF : m_ViewmodelForward;
