@@ -90,14 +90,14 @@ grip and trigger both take it. From a distance only the trigger takes
 items and props. The hand with a gun fires with its trigger.
 
 Items: push health and batteries into your chest to use them. Store ammo in
-your ammo pouch (left hip by default), or push a magazine straight into your
+your ammo pouch (left hip or left shoulder by default), or push a magazine straight into your
 gun. You can also pull ammo out of guns that lie around. Prefer to have items
 used at once? VR menu, Hands & Weapons: Pick up items by = Both.
 
 Grab gestures: reach behind a shoulder, to a hip or (left hand) to your
 forehead and squeeze grip. By default the right hand draws the crowbar
 (right shoulder), pistol (right hip) and MP5 (left hip); the left hand
-quick saves (left shoulder), takes ammo (left hip) and toggles the
+takes ammo (left shoulder or left hip) and toggles the
 flashlight (forehead). The left hip and left shoulder are Dynamic: a short
 grip draws the weapon there, holding grip puts the one in your hand there.
 
