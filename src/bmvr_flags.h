@@ -1397,6 +1397,8 @@ namespace bmvr
     extern float g_GunWeightTwoHand;
     extern bool g_GunWeightCrisp;
     extern float g_GunWeightDroop;
+    // GunPivotGrip (tester 2026-12-29): a gun turned off the controller turns about the hand's grip (vr_gun_pivot.h).
+    extern bool g_GunPivotGrip;
     // GunWeightLift (user 2026-12-11: letting go of the support hand snapped the gun up,
     // weightless): one hand, the spring lifts the muzzle slower than it lets it fall
     // (stronger with weight and droop), and a long gun dips as the support hand lets go.

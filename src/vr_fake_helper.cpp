@@ -31,6 +31,8 @@
 //                                0 unknown, 1 Touch (default), 2 HP G2, 3 Index, 4 Vive,
 //                                5 Steam Frame)
 //   move <x> <y> / turn <x> <y>  sticks
+//   gripback <back> <down>      the gun (right) hand's grip pose this far (metres) behind / below its aim pose, along the
+//                                controller's axes; default 0 0 = one point. PSVR2: about 0.10 0
 //   poserate <hz>                pose updates per second (default 120; ~45 = game at half rate)
 //   throw <id> <dx> <dy> <dz> <seconds> <release>  right hand moves from its pose by
 //                                (dx dy dz) metres over <seconds> (smooth start/stop,
@@ -103,6 +105,7 @@ namespace
         float tanOut = 1.826f, tanIn = 0.947f, tanUp = 1.330f, tanDown = 1.330f;
         float tanUpR = 0.f, tanDownR = 0.f;   // right eye, 0 = like the left
         float ipd = 0.063f;
+        float gripBack = 0.f, gripDown = 0.f;
         FakePose hmd{ 0, 0, 1.70f, 0, 0, 0 };
         FakePose left{ 0.30f, 0.20f, 1.25f, 20, 0, 0 };
         FakePose right{ 0.35f, -0.18f, 1.30f, 10, 0, 0 };
@@ -242,6 +245,7 @@ namespace
             else if (key == "size") ss >> fresh.width >> fresh.height;
             else if (key == "fov") ss >> fresh.tanOut >> fresh.tanIn >> fresh.tanUp >> fresh.tanDown >> fresh.tanUpR >> fresh.tanDownR;
             else if (key == "ipd") ss >> fresh.ipd;
+            else if (key == "gripback") ss >> fresh.gripBack >> fresh.gripDown;
             else if (key == "perflog")
             {
                 // Same as the VR panel's Debug -> DIAGNOSTICS "Performance log" row.
@@ -584,6 +588,16 @@ namespace
                 p.displayTime = t;
                 ToOpenXr(*hands[h], p.position, p.orientation);
                 L4D2VROpenXrControllerPoseDesc grip = p, aim = p;
+                if (h == 1 && (script.gripBack != 0.f || script.gripDown != 0.f))
+                {
+                    // q * (0, -down, back): OpenXR axes, -z ahead.
+                    const float* q = p.orientation;
+                    const float v[3] = { 0.f, -script.gripDown, script.gripBack };
+                    const float c[3] = { 2.f * (q[1] * v[2] - q[2] * v[1]), 2.f * (q[2] * v[0] - q[0] * v[2]), 2.f * (q[0] * v[1] - q[1] * v[0]) };
+                    grip.position[0] += v[0] + q[3] * c[0] + q[1] * c[2] - q[2] * c[1];
+                    grip.position[1] += v[1] + q[3] * c[1] + q[2] * c[0] - q[0] * c[2];
+                    grip.position[2] += v[2] + q[3] * c[2] + q[0] * c[1] - q[1] * c[0];
+                }
                 const RawPose& rg = script.raw[h == 0 ? kRawGripL : kRawGripR];
                 const RawPose& ra = script.raw[h == 0 ? kRawAimL : kRawAimR];
                 if (rg.set && !(throwActive && h == 1))

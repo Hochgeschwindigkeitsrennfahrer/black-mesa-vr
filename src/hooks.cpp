@@ -7920,7 +7920,12 @@ namespace
         static int s_n = 0;
         static unsigned char* s_cur = nullptr;
         static int s_draws = 0;
-        if (!vr || !hdr || !bones || s_n >= 16)
+        if (!vr || !hdr || !bones)
+            return;
+        // The wrist alone: the fingers move with the trigger.
+        if (const int w = FindStudioBoneIndex(hdr, "R_Wrist"); w >= 0 && w < nBones)
+            vr->NoteGunPivotFist(Vector(bones[w * 12 + 3], bones[w * 12 + 7], bones[w * 12 + 11]));
+        if (s_n >= 16)
             return;
         for (int i = 0; i < s_n; ++i)
             if (s_hdrs[i] == hdr)

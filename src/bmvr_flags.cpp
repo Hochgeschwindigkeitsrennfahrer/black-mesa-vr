@@ -728,6 +728,7 @@ namespace bmvr
     float g_GunWeightTwoHand = 2.5f;
     bool g_GunWeightCrisp = true;
     float g_GunWeightDroop = 6.f;        // user's tuned value 2026-12-11
+    bool g_GunPivotGrip = true;
     bool g_GunWeightLift = true;
     bool g_GunWeightReleaseHold = true;    // user asked for it 2026-12-17, row to compare
     float g_GunWeightReleaseSec = 1.0f;    // user tuned in game (2026-12-18)
@@ -2657,6 +2658,8 @@ namespace bmvr
                 if (v >= 0.1f && v <= 1.f)
                     g_RecoilReturn = v;
             }
+            else if (std::strcmp(n, "GunPivotGrip") == 0)
+                g_GunPivotGrip = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWeightLift") == 0)
                 g_GunWeightLift = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWeightReleaseHold") == 0)

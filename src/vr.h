@@ -5,6 +5,7 @@
 #endif
 #include <Windows.h>
 #include "vr_virtual_stock.h"
+#include "vr_gun_pivot.h"
 #include "openvr.h"
 #include "vector.h"
 #include "openxr_bridge_protocol.h"
@@ -1303,6 +1304,10 @@ public:
     // The gun hand's grip point (where the empty hand is drawn from) from its aim point (where a gun is), along the gun's
     // own axes forward / right / up, right mirrored in the left-handed mode. The two are 10 cm apart on a PSVR2 controller.
     Vector GripFromAim(const Vector& body) const;
+    // Self-check of the turn about the grip (vr_gun_pivot.h), long guns in two hands: the drawn fist from the real grip and
+    // the ammo panel on the gun, each as the range over 2 s and the biggest step between two draws. Both should hold still.
+    void NoteGunPivotFist(const Vector& fistWorld);
+    void NoteGunPivotPanel(const Vector& panelWorld);
     void GunBasisRaw(Vector& f, Vector& r, Vector& u) const
     {
         f = m_StereoFramePoseActive ? m_StereoFrameVmF : m_ViewmodelForward;
@@ -3795,6 +3800,17 @@ private:
     // can put it back on the drawn gun; false while it still travels onto it.
     Vector m_TwoHandDrawLocal{};
     bool m_TwoHandDrawLatched = false;
+    // The gun hand's grip as the point the gun turns about (vr_gun_pivot.h). World axes, set by ApplyViewmodelBasisOffsets:
+    // the grip from the aim point (zero = row off, or a controller whose grip is the aim point), the gun's basis as the
+    // controller alone gives it, and the move that is in m_RightControllerPosAbs already (tracking space).
+    Vector m_GunPivotGrip{};
+    Vector m_GunPivotFrom[3]{};
+    Vector m_GunPivotShift{};
+    Vector GunPivotShiftWorld(const Vector& f, const Vector& r, const Vector& u) const
+    {
+        const Vector to[3] = { f, r, u };
+        return bmvr::gunpivot::Shift(m_GunPivotGrip, m_GunPivotFrom, to);
+    }
     bmvr::stock::Filter<Vector> m_Stock;      // virtual stock, tracking space (vr_virtual_stock.h)
     long long m_StockLastUs = 0;
     Vector m_TwoHandSmoothF{};

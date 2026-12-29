@@ -1010,6 +1010,7 @@ namespace
             // a spring (VR::ApplyGunWeight). 0 = off; the rows under it need it on. Recoil goes
             // through the spring while it is on (fixed kick only with weight off).
             { "Gun weight", RowKind::Number, "GunWeight", nullptr, &bmvr::g_GunWeight, 0.1f, 0.f, 2.f, "%.1f" },
+            { "Two-hand pivot at the grip", RowKind::Toggle, "GunPivotGrip", &bmvr::g_GunPivotGrip, nullptr, 0, 0, 0, nullptr },
             { "Gun weight: two hands steadier", RowKind::Number, "GunWeightTwoHand", nullptr, &bmvr::g_GunWeightTwoHand, 0.25f, 1.f, 4.f, "%.2fx" },
             { "Gun weight: fine aim stays crisp", RowKind::Toggle, "GunWeightCrisp", &bmvr::g_GunWeightCrisp, nullptr, 0, 0, 0, nullptr },
             { "Gun weight: one-hand droop", RowKind::Number, "GunWeightDroop", nullptr, &bmvr::g_GunWeightDroop, 0.5f, 0.f, 12.f, "%.1f\xB0" },
@@ -1404,7 +1405,7 @@ namespace
             "gunfeel_save0", "gunfeel_save1", "gunfeel_save2",
             "FastFireAfterReload", "CrowbarFastRefire", "ShotgunSlamFire",
             "RideYawSmoothSec", "WeaponMenuOldLook",
-            "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn",
+            "GunPivotGrip", "GunWeight", "GunWeightTwoHand", "GunWeightCrisp", "GunWeightDroop", "GunWeightLift", "RecoilReturn",
             "GunWeightReleaseHold", "GunWeightReleaseSec",
         };
         for (const char* d : kDev)
