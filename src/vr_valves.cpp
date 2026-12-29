@@ -9469,7 +9469,7 @@ void VR::JammedCrowbarStep(void* player)
 {
     constexpr float kGrabHu = 8.f;      // the controller this close to the shaft (as a door handle)
     constexpr float kNearHu = 12.f;     // ... this close: no Use on the box
-    constexpr float kPullCm = 8.f;      // pulled this far: it comes out
+    constexpr float kPullCm = 11.f;     // pulled this far: it comes out (8 gave too easily, user 2026-12-29)
     constexpr ULONGLONG kGiveMs = 3000; // the map gives it 0.2 s after the press
     static ULONGLONG s_scanMs = 0, s_waitMs = 0;
     static bool s_was[2]{}, s_held[2]{};
