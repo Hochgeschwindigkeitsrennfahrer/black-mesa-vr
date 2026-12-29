@@ -1309,9 +1309,10 @@ namespace
     // All are cleared before and after every guide draw.
     constexpr DWORD kGhostInsideBit = 0x40u;
     constexpr DWORD kGhostOutlineBit = 0x20u;
-    // A prop for both hands, too far away: a thin red line against it, then nothing, then the orange outline (user
-    // 2026-12-28: red 0.6 cm wide right against the orange looked like one fat red line).
-    constexpr float kTooFarRedCm = 0.25f, kTooFarGapCm = 0.7f, kTooFarOrangeCm = 0.22f;
+    // A prop for both hands, too far away: its orange outline dim and without the glow, a little brighter with every bit
+    // closer, and at once at full where it can be gripped (user + other dev 2026-12-29; red is only for what cannot be taken).
+    // Then also thicker: at 0.12 cm (a pixel, with gaps) the step to full did not show.
+    constexpr float kTooFarDim = 0.3f, kTooFarNearDim = 0.5f, kTooFarOutlineCm = 0.2f, kBothHandsOutlineCm = 0.36f;
     constexpr DWORD kGhostGlowBit = 0x10u;
     constexpr DWORD kGhostBits = kGhostInsideBit | kGhostOutlineBit | kGhostGlowBit;
 
@@ -1427,7 +1428,6 @@ bool VrHandRendererD3D9::DrawGhost(
         device->SetVertexShaderConstantF(0, wvpRows.data(), 4);
         device->SetVertexShaderConstantF(kBoneConstantStart, palette.front().v.data(), static_cast<UINT>(palette.size() * 3u));
     };
-    bool red = false;   // this pass: the line that says too far away
     auto pass = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
         const float inflate[4] = { inflateCm * params.worldUnitsPerCm, 0.f, 0.f, 0.f };
         device->SetVertexShaderConstantF(4, inflate, 1);
@@ -1447,9 +1447,7 @@ bool VrHandRendererD3D9::DrawGhost(
         static constexpr Tint kBlue{ { 0.18f, 0.60f, 1.0f }, { 0.72f, 0.92f, 1.0f } };
         static constexpr Tint kRed{ { 1.0f, 0.06f, 0.04f }, { 1.0f, 0.35f, 0.28f } };
         static constexpr Tint kOrange{ { 1.0f, 0.29f, 0.0f }, { 1.0f, 0.38f, 0.0f } };
-        const Tint& own = params.refused ? kRed : params.bothHands ? kOrange : blue ? kBlue : kAmber;
-        static constexpr Tint kTooFar{ { 1.0f, 0.03f, 0.02f }, { 1.0f, 0.05f, 0.03f } };   // no pale core: a thin line of it looked pink
-        const Tint& tint = red ? kTooFar : own;
+        const Tint& tint = params.refused ? kRed : params.bothHands ? kOrange : blue ? kBlue : kAmber;
         const float color[4] = { tint.base[0], tint.base[1], tint.base[2], a };
         const float hot[4] = { tint.hot[0], tint.hot[1], tint.hot[2], std::clamp(params.scanlines, 0.f, 1.f) };
         const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
@@ -1517,28 +1515,15 @@ bool VrHandRendererD3D9::DrawGhost(
         // 2. Outline: the part pushed out, only outside the silhouette, each
         //    pixel once (its bit set as it is drawn).
         stencilState(D3DCMP_EQUAL, 0u, kGhostBits, kGhostOutlineBit, D3DSTENCILOP_INVERT);
-        //    A prop for both hands that is too far away: the red line, the gap, and the orange outside that. Over the last
-        //    quarter of the way they close up, so only the orange, against the prop, is left where it can be gripped.
-        const float apart = std::clamp(params.tooFar * 4.f, 0.f, 1.f);
-        const float redCm = kTooFarRedCm * apart, insetCm = redCm + kTooFarGapCm * apart;
-        if (apart > 0.f)
-        {
-            red = true;
-            layer(redCm, 1.f, apart);
-            red = false;
-            device->SetRenderState(D3DRS_COLORWRITEENABLE, 0u);   // the gap: only marked as drawn
-            depth(false);
-            pass(insetCm, 1.f, 1.f);
-            device->SetRenderState(D3DRS_COLORWRITEENABLE, rgb);
-        }
-        const float outlineCm = insetCm + params.outlineCm + (kTooFarOrangeCm - params.outlineCm) * apart;
-        layer(outlineCm, 1.f, 1.f);
+        const bool tooFar = params.tooFar > 0.f;
+        const float outlineCm = tooFar ? kTooFarOutlineCm : params.bothHands && !params.refused ? kBothHandsOutlineCm : params.outlineCm;
+        layer(outlineCm, 1.f, tooFar ? kTooFarNearDim + (kTooFarDim - kTooFarNearDim) * std::min(params.tooFar, 1.f) : 1.f);
         // 3. Colour bleed (the weapon wheel's): the outline shifted to either
         //    side, only the sliver past the real outline shows (red one side,
         //    blue the other). None at rest (no shift: all of it is behind the
         //    outline), faint with the hand / magazine near, more in a glitch.
         stencilState(D3DCMP_EQUAL, 0u, kGhostBits, kGhostGlowBit, D3DSTENCILOP_INVERT);
-        //    Not on a prop for both hands: its red side grew with the hand coming nearer, where red means too far away.
+        //    Not on a prop for both hands: its red side grew with the hand coming nearer.
         if (!params.bothHands)
         {
             layer(outlineCm, 3.f, 1.f);
@@ -1550,11 +1535,10 @@ bool VrHandRendererD3D9::DrawGhost(
         //    steps each a little down an exp falloff that swells with the
         //    pulse, so the steps are too small to read as rings.
         constexpr int kGlowRings = 8;
-        //    Not round the two lines: it made them one.
-        for (int ring = 0; ring < kGlowRings && apart < 1.f; ++ring)
+        for (int ring = 0; ring < kGlowRings && !tooFar; ++ring)
         {
             const float place = (ring + 0.5f) / kGlowRings;
-            layer(outlineCm + params.glowCm * 1.6f * (ring + 1) / kGlowRings, 2.f, 0.26f * (1.f - apart), place);
+            layer(outlineCm + params.glowCm * 1.6f * (ring + 1) / kGlowRings, 2.f, 0.26f, place);
         }
         // 5. Fill: inside the silhouette, each pixel once (its bit cleared as
         //    it is drawn), so the insides never add up.
