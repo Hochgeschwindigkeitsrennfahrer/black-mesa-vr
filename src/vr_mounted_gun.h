@@ -34,4 +34,9 @@ namespace MountedGun
 
     // Server half, each tick: while the hands hold the gun it may turn as fast as they do.
     void ServerTick(Game* game, void* player, bool held);
+
+    // Where the hands point the barrel (each command while they hold the gun), and what the game's gun aims at instead of
+    // the point the player looks at. ServerAim false: not the gun the hands hold, the game's own point stays.
+    void SetAim(const Vector* point);   // nullptr: none
+    bool ServerAim(const void* gun, Vector& point);
 }

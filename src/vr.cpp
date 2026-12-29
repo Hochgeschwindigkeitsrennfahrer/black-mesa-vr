@@ -11986,7 +11986,10 @@ void VR::UpdateMountedGun()
         }
     }
     if (!m_OnGun)
+    {
         m_GunAimBaseValid = false;
+        MountedGun::SetAim(nullptr);
+    }
 }
 
 void VR::MountedGunFrame()
@@ -12093,6 +12096,7 @@ bool VR::MountedGunAim(QAngle& out)
     Vector dir{};
     QAngle::AngleVectors(wanted, &dir, nullptr, nullptr);
     Vector target = pivot + dir * 8192.f;
+    MountedGun::SetAim(&target);   // far along the barrel: it stays parallel to the hands
     if (m_Game->m_EngineTrace)
     {
         C_BaseEntity* player = m_Game->GetLocalPlayerEntity();
