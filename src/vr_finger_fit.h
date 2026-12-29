@@ -55,7 +55,7 @@ namespace FingerFit
     struct Outline { int n; float p[12][2]; float lo, hi; };
     enum Section { kPowerBar, kXenStick, kBreakerPlate, kThrowPaddle, kFreezerBar, kCrankBall, kTramBar, kWheelRim, kDial,
         kYellowTramBar, kPlungerBar, kDoorLever, kTwistBar,
-        kThrottleGrip, kSmallKnob, kPanelBar, kLockerKnob, kRoundLever,
+        kThrottleGrip, kSmallKnob, kPanelBar, kLockerHandle, kRoundLever,
         kFridgeBar, kLockerLatch, kLockerPlate, kLockerDial, kFlatKnob, kDoorEdge, kDoorEdgeFar,
         kRungRound, kRungFlat, kRungStep, kRungChannel, kRungTread, kSectionCount };
     inline const Outline& OutlineOf(int s)
@@ -94,8 +94,8 @@ namespace FingerFit
             { 8, { { -0.8f, 0.f }, { -0.57f, -0.57f }, { 0.f, -0.8f }, { 0.57f, -0.57f }, { 0.8f, 0.f }, { 0.57f, 0.57f }, { 0.f, 0.8f }, { -0.57f, 0.57f } }, -0.75f, 0.75f },
             // bs_xen_survey_mountconsole: the lever's bar, close above the panel (AddStand).
             { 8, { { -0.48f, 0.f }, { -0.34f, -0.34f }, { 0.f, -0.48f }, { 0.34f, -0.34f }, { 0.48f, 0.f }, { 0.34f, 0.34f }, { 0.f, 0.48f }, { -0.34f, 0.34f } }, -2.9f, 2.9f },
-            // insecurity_lockers_001_door (Blue Shift): the lock's round dial on its plate, cut through its middle (ex 0 = its face).
-            { 8, { { -3.f, -5.f }, { -0.63f, -5.f }, { -0.63f, -0.64f }, { 0.f, -0.62f }, { 0.f, 0.62f }, { -0.63f, 0.64f }, { -0.63f, 5.f }, { -3.f, 5.f } }, -0.62f, 0.62f },
+            // insecurity_lockers_001_door (Blue Shift): the handle beside its lock's dial, a blade 0.84 wide that stands 0.9 out of its plate (ex 0 = its front).
+            { 10, { { -3.f, -5.f }, { -0.74f, -5.f }, { -0.74f, -1.24f }, { -0.88f, -0.56f }, { 0.f, -0.42f }, { 0.f, 0.42f }, { -0.88f, 0.56f }, { -0.74f, 1.24f }, { -0.74f, 5.f }, { -3.f, 5.f } }, -3.8f, 2.9f },
             // props_office/door_handle: a round lever, its leg to the door at one end (ex = out of the door).
             { 8, { { -0.43f, 0.f }, { -0.3f, -0.3f }, { 0.f, -0.44f }, { 0.3f, -0.3f }, { 0.43f, 0.f }, { 0.3f, 0.3f }, { 0.f, 0.44f }, { -0.3f, 0.3f } }, -3.f, 4.5f },
             // Hinged leaves of On A Rail and Gordon's locker (ex = out of the door, ez = up), from their meshes.
@@ -619,7 +619,7 @@ namespace FingerFit
         case kLockerLatch: return { kLatchGrips, static_cast<int>(std::size(kLatchGrips)) };
         case kLockerPlate: return { kPlateGrips, static_cast<int>(std::size(kPlateGrips)) };
         case kLockerDial: return { kDialGrips, static_cast<int>(std::size(kDialGrips)) };
-        case kLockerKnob: return { kLockerKnobGrips, static_cast<int>(std::size(kLockerKnobGrips)) };
+        case kLockerHandle: return { kLockerHandleGrips, static_cast<int>(std::size(kLockerHandleGrips)) };
         case kDoorEdge: return { kDoorEdgeGrips, static_cast<int>(std::size(kDoorEdgeGrips)) };
         case kDoorEdgeFar: return { kDoorEdgeFarGrips, static_cast<int>(std::size(kDoorEdgeFarGrips)) };
         case kFlatKnob: return { kFlatKnobGrips, static_cast<int>(std::size(kFlatKnobGrips)) };

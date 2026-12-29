@@ -57,10 +57,10 @@ namespace FingerFit
     constexpr TurnGrip kFlatKnobGrips[] = {
         { -51.65f, 1.068f, 2.629f, 1.546f, 0.666f, 1.989f, { { -0.163f, -0.099f, 0.735f }, { 0.131f, 0.229f, 0.149f }, { -0.003f, 0.152f, 0.125f }, { 0.020f, 0.180f, 0.117f }, { 0.083f, 0.202f, 0.129f } }, -2.3f },
     };
-    // Calhoun's locker (insecurity_lockers_001_door): its small round dial, r 0.62, 0.63 out of its plate, between thumb
-    // (below), index and middle fingertip. Found the same way, the locker's handle beside it on either side (both hands):
-    // the tips within 0.01 u of the dial, nothing more than 1 mm in it.
-    constexpr TurnGrip kLockerKnobGrips[] = {
-        { -11.26f, 0.589f, 1.570f, 1.586f, -1.133f, 1.901f, { { 0.525f, -0.055f, -0.054f }, { 0.147f, 0.330f, 0.216f }, { 0.172f, 0.311f, 0.206f }, { 0.202f, 0.315f, 0.206f }, { 0.227f, 0.321f, 0.208f } }, 30.1f },
+    // Calhoun's locker (insecurity_lockers_001_door): the handle, a blade in its recess, between the thumb and all four
+    // fingertips (user 2026-12-28: not the lock's dial). Found the same way, the dial beside it on either side (both hands):
+    // the tips within 0.04 u of its sides, nothing more than 1 mm in it.
+    constexpr TurnGrip kLockerHandleGrips[] = {
+        { 26.00f, 0.217f, 0.006f, 1.504f, -1.807f, 0.309f, { { 0.648f, 0.150f, 0.295f }, { 0.257f, 0.575f, 0.304f }, { 0.207f, 0.441f, 0.256f }, { 0.215f, 0.356f, 0.210f }, { 0.150f, 0.273f, 0.163f } }, 10.2f },
     };
 }

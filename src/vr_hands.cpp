@@ -2441,6 +2441,9 @@ namespace
         return true;
     }
 
+    // VrEmptyGunHandWrist's, written where the gloves are drawn.
+    struct EmptyWrist { std::mutex lock; bool valid = false; float R[3][3]; Vector t; } g_EmptyGunWrist;
+
     // g_VrHandOnController (and g_VrDrawnWrist) of a glove drawn at `world`, or (null) of the gun model's own wrist as drawn.
     void NoteHandOnController(int role, const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         const VrHandMatrix4* world, const Vector& controller, const QAngle& controllerAng, float unitsPerMeter, float scale)
@@ -2461,11 +2464,24 @@ namespace
         }
         GloveOffsets(role == 1, false, pos, rot);
         VrHandMatrix4 free = VrHandMath::BuildControllerWorld(controller, GloveAngles(role == 1, controllerAng), unitsPerMeter, scale, pos, rot);
-        if (bmvr::g_LeftHanded)
-            free = VrHandMath::Multiply(ControllerMirror(controller, controllerAng), free);
         static std::vector<VrHandMatrixRows3x4> s_bind[2];
         if (s_bind[role].empty())
             BuildBindPosePalette(asset, s_bind[role]);
+        if (role == 1 && GloveWristFrame(asset, s_bind[role], free, Rf, tf))
+        {
+            Vector ax[3];
+            QAngle::AngleVectors(controllerAng, &ax[0], &ax[1], &ax[2]);
+            std::lock_guard<std::mutex> lock(g_EmptyGunWrist.lock);
+            for (int k = 0; k < 3; ++k)
+            {
+                for (int c = 0; c < 3; ++c)
+                    g_EmptyGunWrist.R[k][c] = ax[k].x * Rf[0][c] + ax[k].y * Rf[1][c] + ax[k].z * Rf[2][c];
+                (&g_EmptyGunWrist.t.x)[k] = (tf - controller).Dot(ax[k]);
+            }
+            g_EmptyGunWrist.valid = true;
+        }
+        if (bmvr::g_LeftHanded)
+            free = VrHandMath::Multiply(ControllerMirror(controller, controllerAng), free);
         if (!GloveWristFrame(asset, s_bind[role], free, Rf, tf))
             return;
         VrGloveRungXform& x = g_VrHandOnController[role];
@@ -2535,6 +2551,16 @@ static VrHandMatrix4 EyeProjectionMatrix(int stereoEye, float horizontalFovDegre
         }
     }
     return projection;
+}
+
+bool VrEmptyGunHandWrist(float R[3][3], Vector& t)
+{
+    std::lock_guard<std::mutex> lock(g_EmptyGunWrist.lock);
+    if (!g_EmptyGunWrist.valid)
+        return false;
+    std::memcpy(R, g_EmptyGunWrist.R, sizeof(g_EmptyGunWrist.R));
+    t = g_EmptyGunWrist.t;
+    return true;
 }
 
 void VrHands_EyeMatrixRows(int stereoEye, const Vector& eyeOrigin, const Vector& viewAngles, float horizontalFovDegrees,
