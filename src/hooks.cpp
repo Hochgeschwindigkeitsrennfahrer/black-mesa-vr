@@ -24559,6 +24559,18 @@ void Hooks::EnsureWeaponShootOriginHooks()
     InstallCheckedHook(hkGetShootAngles, server, Offsets::kBlackMesaPlayer_GetShootAngles_Server,
         "558BEC568BF18B06FF90340200008B5508",
         &dGetShootAngles, "server GetShootAngles");
+    // CFuncTank: the point the player on the gun looks at (server.dll 26768221 rva 0x4AA5B0, called by its Think 0x4B3610
+    // through 0x4A9A60). m_hController +0x3D0, its eye (vt+0x230) and aim (vt+0x40C), a trace of 8192 from 24 u ahead of the
+    // eye, mask 0x2004041, that skips the gun brush only. Found by its bytes, which hold all of that (one match).
+    // TODO: an offsets.h constant once the newest build's server.dll is at hand for gen_offset_checks.py.
+    InstallCheckedHook(hkMountedGunTarget, server, 0x4AA5B0,
+        "558BEC83EC7CA1????????33C58945FC538B5D0856578BF98B97D003000083FAFF741E8B35????????8BC225FF1F0000C1EA"
+        "0D03C03954C60875068B74C604EB0233F68B068D4D90518BCEFF90300200008D4D90518BCEF30F1000F30F1145A0F30F1040"
+        "04F30F11459CF30F1040088B06F30F1145A4FF900C040000F30F1005????????F30F1020F30F1068040F28CCF30F1070080F"
+        "28D50F28DEF30F59C88D45A8F30F59D050F30F584DA0F30F59D88D45846A00F30F1005????????F30F58559CF30F585DA4F3"
+        "0F59E057F30F59E86841400002F30F5865A0F30F59F050F30F586D9C8D4590F30F114D84F30F5875A450F30F115588F30F11"
+        "5D8CF30F116590F30F116D94F30F117598",
+        &dMountedGunTarget, "mounted gun target", IfMoved::FindUnique, "a mounted gun can stop turning when the eyes are level with it");
     auto hookServerFn = [&](auto& hook, int rva, const char* bytes, auto detour, const char* what)
     {
         InstallCheckedHook(hook, server, rva, bytes, detour, what);
@@ -24725,6 +24737,17 @@ Vector* __fastcall Hooks::dServerWeaponShootPosition(void* ecx, void* edx, Vecto
 {
     (void)edx;
     return RewriteShootOrigin(ecx, out, hkServerWeaponShootPosition.fOriginal, false, true);
+}
+
+// The point the player on a mounted gun looks at. With the eyes level with the gun that look hits the gun's own model, and
+// the game leaves the barrel as it is for a point nearer than the barrel is long (0x4A9820: 54 u): held by its handles, the
+// gun stood still until it was tilted (bm_c2a5a, user 2026-12-29). The hands' own direction instead.
+void __fastcall Hooks::dMountedGunTarget(void* ecx, void* edx, Vector* out)
+{
+    hkMountedGunTarget.fOriginal(ecx, out);
+    Vector p{};
+    if (out && MountedGun::ServerAim(ecx, p))
+        *out = p;
 }
 
 Vector* __fastcall Hooks::dServerGrabHoldOrigin(void* ecx, void* edx, Vector* out)

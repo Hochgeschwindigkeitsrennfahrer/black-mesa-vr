@@ -44,6 +44,9 @@ namespace
     std::mutex g_Lock;
     MountedGun::Pose g_Pose;
     bool g_Ok = false;
+    Vector g_Aim{};                          // under g_Lock
+    bool g_AimOk = false;
+    void* g_HeldGun = nullptr;               // server thread: ServerTick's gun
 
     // m = 3x4 bone to world, rows.
     Vector Turn(const float* m, const Vector& v)
@@ -190,6 +193,24 @@ bool MountedGun::Now(Pose& p)
     return g_Ok;
 }
 
+void MountedGun::SetAim(const Vector* point)
+{
+    std::lock_guard<std::mutex> lock(g_Lock);
+    g_AimOk = point != nullptr;
+    if (point)
+        g_Aim = *point;
+}
+
+bool MountedGun::ServerAim(const void* gun, Vector& point)
+{
+    if (!gun || gun != g_HeldGun)
+        return false;
+    std::lock_guard<std::mutex> lock(g_Lock);
+    if (g_AimOk)
+        point = g_Aim;
+    return g_AimOk;
+}
+
 // The game turns the gun toward the aim at 10 x the angle left per second, but at most the map's yawrate / pitchrate
 // (func_tank; 60 / 45 deg/s on bm_c2a5g). A hand is faster: the gun went along, stayed behind and caught up again
 // (user 2026-12-24). Held by hand the limit is raised; the map's own values come back on letting go.
@@ -197,7 +218,7 @@ void MountedGun::ServerTick(Game* game, void* player, bool held)
 {
     using namespace ServerDataMap;
     constexpr float kHandRate = 720.f;
-    static void* s_gun = nullptr;
+    void*& s_gun = g_HeldGun;
     static int s_index = 0, s_yawOff = -1, s_pitchOff = -1;
     static float s_yaw = 0.f, s_pitch = 0.f;
     void* gun = nullptr;

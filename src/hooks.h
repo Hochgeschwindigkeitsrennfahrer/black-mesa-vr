@@ -211,6 +211,7 @@ public:
     static inline Hook<tWeaponShootPosition> hkClientWeaponShootPosition;
     static inline Hook<tWeaponShootPosition> hkServerWeaponShootPosition;
     static inline Hook<tWeaponShootPosition> hkServerGrabHoldOrigin;
+    static inline Hook<void(__thiscall*)(void*, Vector*)> hkMountedGunTarget;
     static inline Hook<tWeaponShootPosition> hkServerBmShootSource;
     static inline Hook<tGrabSetTarget> hkGrabSetTarget;
     static inline Hook<tPlayerUse> hkPlayerUse;
@@ -323,6 +324,7 @@ public:
     static void __fastcall dUpdateFlashlightState(void* ecx, void* edx, void* flashlightState);
     static Vector* __fastcall dClientWeaponShootPosition(void* ecx, void* edx, Vector* out);
     static Vector* __fastcall dServerWeaponShootPosition(void* ecx, void* edx, Vector* out);
+    static void __fastcall dMountedGunTarget(void* ecx, void* edx, Vector* out);
     static Vector* __fastcall dServerGrabHoldOrigin(void* ecx, void* edx, Vector* out);
     static Vector* __fastcall dServerBmShootSource(void* ecx, void* edx, Vector* out);
     static void __fastcall dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle* ang);
