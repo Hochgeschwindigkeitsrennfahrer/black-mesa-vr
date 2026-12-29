@@ -33,6 +33,7 @@
 #include "vr_arm_clip.h"
 #include "vr_pack_sequences.h"
 #include "vr.h"
+#include "vr_hands.h"
 #include "offsets.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
@@ -7051,7 +7052,9 @@ namespace
                 local[0][2], local[1][2], local[2][2]);
     }
 
-    void AlignWristToReference(VR* vr, unsigned char* hdr, float* bones, int nBones)
+    // emptyHand (the grenade): turned and placed as the empty hand at that controller instead, so the hand stays where it is
+    // when the grenade comes or goes (user 2026-12-29: it sat higher and more to the left; measured 9 deg and 8 cm).
+    void AlignWristToReference(VR* vr, unsigned char* hdr, float* bones, int nBones, const Vector* emptyHand = nullptr)
     {
         if (!vr || !g_WristRef.valid || !bmvr::g_VrGrenadeWristAlign)
             return;
@@ -7060,12 +7063,23 @@ namespace
         if (!WristAxesInController(vr, hdr, bones, nBones, local, world, &c))
             return;
         // Wanted wrist axes in the world = controller axes * reference.
-        Vector f, r, u;
+        Vector f, r, u, at;
         QAngle::AngleVectors(vr->GetRightControllerAbsAngle(), &f, &r, &u);
-        float want[3][3];
+        float want[3][3], ref[3][3];
+        std::memcpy(ref, g_WristRef.m, sizeof(ref));
+        // The empty hand's wrist, and the turn is about the wrist then.
+        const bool placed = emptyHand && VrEmptyGunHandWrist(ref, at);
+        if (placed)
+        {
+            at = *emptyHand + f * at.x + r * at.y + u * at.z;
+            const float* wm = bones + FindStudioBoneIndex(hdr, "R_Wrist") * 12;
+            c = Vector(wm[3], wm[7], wm[11]);
+        }
+        else
+            at = c;
         for (int c2 = 0; c2 < 3; ++c2)
         {
-            const Vector v = f * g_WristRef.m[0][c2] + r * g_WristRef.m[1][c2] + u * g_WristRef.m[2][c2];
+            const Vector v = f * ref[0][c2] + r * ref[1][c2] + u * ref[2][c2];
             want[0][c2] = v.x;
             want[1][c2] = v.y;
             want[2][c2] = v.z;
@@ -7088,7 +7102,7 @@ namespace
                     for (int col = 0; col < 3; ++col)
                         out[rr * 4 + col] = Q[rr][0] * m[col] + Q[rr][1] * m[4 + col] + Q[rr][2] * m[8 + col];
                 const float p[3] = { m[3] - c.x, m[7] - c.y, m[11] - c.z };
-                const float t[3] = { c.x, c.y, c.z };
+                const float t[3] = { at.x, at.y, at.z };
                 for (int rr = 0; rr < 3; ++rr)
                     out[rr * 4 + 3] = t[rr] + Q[rr][0] * p[0] + Q[rr][1] * p[1] + Q[rr][2] * p[2];
                 std::memcpy(m, out, sizeof(out));
@@ -22156,7 +22170,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         NoteGunWristReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, modelName);
                     else if (std::strstr(modelName, "v_grenade") || std::strstr(modelName, "v_squeak")
                         || std::strstr(modelName, "v_tripmine"))
-                        AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
+                        AlignWristToReference(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones,
+                            std::strstr(modelName, "v_grenade") ? &pivot : nullptr);
                     if (std::strstr(modelName, "v_satchel_radio") && m_VR->SatchelHandsActive())
                     {
                         SeatDetonatorInHand(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);

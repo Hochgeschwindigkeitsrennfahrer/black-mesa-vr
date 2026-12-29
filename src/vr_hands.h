@@ -50,6 +50,9 @@ extern VrGloveRungXform g_VrOffHandHudXform;
 // Each hand as drawn this eye (0 = the off hand, 1 = the gun hand; the gun's own hand, the game's or the glove) against
 // the empty hand at its controller: what a controller lying in the drawn hand takes (vr_world_hints.cpp).
 extern VrGloveRungXform g_VrHandOnController[2];
+// The empty gun hand's wrist in its controller's frame (rows forward, right, up; columns the R_Wrist bone's axes; units), with
+// the player's hand settings, not reflected in left-handed mode. false = no glove placed yet.
+bool VrEmptyGunHandWrist(float R[3][3], Vector& t);
 // The cut-off end of each wrist as drawn this eye (same order), world.
 struct VrDrawnWrist
 {
