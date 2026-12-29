@@ -12640,9 +12640,9 @@ void VR::FlushPendingWeaponSounds()
     constexpr float kHoverVolume = 0.35f;
     constexpr float kSelectVolume = 0.5f;
     if (bits & kWeaponSoundHover)
-        m_Game->PlayUiSound("common/wpn_moveselect.wav", kHoverVolume);
+        m_Game->PlayUiSound(bmvr::soundcuts::BlackMesaSample("common/wpn_moveselect.wav"), kHoverVolume);
     if (bits & kWeaponSoundSelect)
-        m_Game->PlayUiSound("common/wpn_hudoff.wav", kSelectVolume);
+        m_Game->PlayUiSound(bmvr::soundcuts::BlackMesaSample("common/wpn_hudoff.wav"), kSelectVolume);
 }
 
 QAngle VR::GetRightControllerAbsAngle() const
@@ -23095,12 +23095,12 @@ namespace ammo_hud
         // Blue Shift Compact: starting point for the headset tuning (2026-12-22) = the
         // Standard spots above at the Compact sizes; glock and shotgun are headset-tuned (2026-12-24).
         static const Row kRowsBlueShiftCompact[] = {
-            { "357", { 2.25f, 0.25f, 0.5f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
-            { "crossbow", { 0.f, 1.75f, 1.f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
+            { "357", { 2.f, -0.25f, 1.75f, -5.f, 0.f, 0.f, 0.75f, 3.f, 0.f } },
+            { "crossbow", { 2.25f, 2.f, 2.5f, 0.f, 0.f, 0.f, 0.75f, 3.f, 0.f } },
             { "glock", { -0.25f, -0.25f, 2.5f, 0.f, 0.f, 0.f, 0.75f, 1.f, 0.f } },
-            { "grenade", { -0.75f, 0.f, -0.5f, 0.f, 20.f, 10.f, 1.f, 0.f, 0.f } },
-            { "mp5", { 0.25f, 0.f, 2.f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
-            { "rpg", { 4.f, 0.75f, -0.5f, 20.f, 90.f, 0.f, 1.25f, 0.f, 0.f } },
+            { "grenade", { 3.f, 1.f, 0.5f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },
+            { "mp5", { 0.75f, 0.f, 3.25f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
+            { "rpg", { 5.f, 0.f, 0.25f, 20.f, 90.f, 0.f, 1.25f, 0.f, 0.f } },
             { "satchel", { -1.75f, 1.f, -0.75f, 0.f, 30.f, 0.f, 1.f, 0.f, 0.f } },
             { "shotgun", { 3.25f, 1.25f, 2.25f, 0.f, 0.f, 0.f, 1.f, 1.f, 0.f } },
             { "snark", { 0.f, -1.25f, 1.25f, 0.f, 60.f, 0.f, 1.f, 0.f, 0.f } },

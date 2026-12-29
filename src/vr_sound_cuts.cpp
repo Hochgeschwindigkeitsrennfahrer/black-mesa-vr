@@ -7,6 +7,8 @@
 #include "game.h"
 #include "bmvr_seh.h"
 #include "bmvr_flags.h"
+#include "bmvr_gamefiles.h"
+#include <map>
 #include <windows.h>
 #include <cstdint>
 #include <algorithm>
@@ -305,5 +307,44 @@ namespace bmvr::soundcuts
         if (!g_Tried)
             MakeAll();
         return (clip >= 0 && clip < kClipCount && g_Made[clip]) ? g_Names[clip].c_str() : fallback;
+    }
+
+    const char* BlackMesaSample(const char* sample)
+    {
+        if (!bmvr::g_IsBlueShift)
+            return sample;
+        static std::map<std::string, std::string> s_names;   // stays: the engine keeps the pointer
+        const auto known = s_names.find(sample);
+        if (known != s_names.end())
+            return known->second.c_str();
+        std::string& name = s_names[sample];
+        name = sample;
+        wchar_t exe[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        gamefiles::Vpk vpk;
+        gamefiles::Bytes wav;
+        const std::string file = name.substr(name.find_last_of('/') + 1);
+        std::wstring dir = bmvr::GameDirPath() + L"\\sound";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        dir += L"\\bmvr";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        const std::wstring path = dir + L"\\bm_" + std::wstring(file.begin(), file.end()), tmp = path + L".tmp";
+        bool ok = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        if (!ok && vpk.Open(std::filesystem::path(exe).parent_path() / "bms" / "bms_sounds_misc_dir.vpk")
+            && vpk.Get("sound/" + name, wav) && wav.size() > 44)
+        {
+            HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            DWORD wrote = 0;
+            if (f != INVALID_HANDLE_VALUE)
+            {
+                ok = WriteFile(f, wav.data(), static_cast<DWORD>(wav.size()), &wrote, nullptr) && wrote == wav.size();
+                CloseHandle(f);
+                ok = ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+            }
+        }
+        Game::logMsg("Weapon wheel sound %s: %s", sample, ok ? "Black Mesa's own" : "NOT found in Black Mesa's files, this game's");
+        if (ok)
+            name = "bmvr/bm_" + file;
+        return name.c_str();
     }
 }
