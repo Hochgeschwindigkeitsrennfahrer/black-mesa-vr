@@ -9463,6 +9463,22 @@ namespace
                 return i;
         return 0;
     }
+
+    // The press also swings the bar's hinge (a func_door_rotating, its parent) to the middle of the doors, 0.2 s before the
+    // bar is gone: out of the hand that pulls it (user 2026-12-29). Locked, that one door ignores the map's Open; the rest runs on.
+    bool HoldCrowbarHinge(Game* game, int prop, void* player)
+    {
+        void* const ent = game->ServerEntityByIndex(prop);
+        const void* const map = ent ? DataMapOf(ent) : nullptr;
+        unsigned int ph = 0xFFFFFFFFu;
+        if (!map || !ReadBytes(ent, FieldOf(map, "m_hMoveParent", kFieldEHandle), &ph, 4) || ph == 0xFFFFFFFFu || !ph)
+            return false;
+        void* const hinge = game->ServerEntityByIndex(static_cast<int>(ph & Offsets::kEHandleEntryMask));
+        const void* const hm = hinge ? DataMapOf(hinge) : nullptr;
+        bool locked = false;
+        return hm && ClassIs(hm, "CRotDoor") && SendInputOk(hinge, "Lock", player)
+            && ReadBytes(hinge, FieldOf(hm, "m_bLocked", kFieldBoolean), &locked, 1) && locked;
+    }
 }
 
 void VR::JammedCrowbarStep(void* player)
@@ -9615,10 +9631,12 @@ void VR::JammedCrowbarStep(void* player)
         {
             s_waitMs = now;
             s_pulled = h;
+            const bool still = HoldCrowbarHinge(m_Game, g_JammedCrowbar.prop, player);
             SendUse(button, player);
             Buzz(bmvr::haptics::Ev::TramStop, role);
             BuzzLater(150, bmvr::haptics::Ev::TramNotch, role, 0.4f);
-            Game::logMsg("Jammed crowbar: pulled out by the %s hand (%.0f cm, %d creaks)", h == 0 ? "left" : "right", cm, s_creaks[h]);
+            Game::logMsg("Jammed crowbar: pulled out by the %s hand (%.0f cm, %d creaks), %s", h == 0 ? "left" : "right", cm, s_creaks[h],
+                still ? "stays in it" : "the map swings it");
         }
         m_BarPin[h].valid = s_held[h] || (s_pulled == h && s_waitMs && drawn);
         g_JammedCrowbarAt[h].store(m_BarPin[h].valid || (there && !taken && off < kGrabHu), std::memory_order_release);
