@@ -2631,7 +2631,7 @@ public:
         bool carry = false;         // a carriable prop (drawn still), not an item (pulses)
         bool refused = false;       // an item the player has no room or need for now: red (user 2026-12-26: dark looked like a bug)
         bool bothHands = false;     // a prop that is lifted with both hands: orange (user 2026-12-27)
-        float tooFar = 0.f;         // ... the hand has to get to it first, 1 = far .. 0 = there: red inside the orange (user 2026-12-28)
+        float tooFar = 0.f;         // ... the hand has to get to it first, 1 = far .. 0 = there: a dim outline (user 2026-12-29)
         DWORD sinceMs = 0;          // lit since (fade in)
         DWORD offMs = 0;            // let go at (fade out where it was), 0 = lit
     };

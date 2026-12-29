@@ -1063,7 +1063,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             tooFar[s] = 0;
         m_PickupTooFar[s].store(tooFar[s], std::memory_order_relaxed);
     }
-    // Drawn once, without the red when the other hand is at it; both on their way: the nearer one counts.
+    // Drawn once, at full when the other hand is at it; both on their way: the nearer one counts.
     if (tooFar[0] && tooFar[0] == tooFar[1])
     {
         farBy[0] = std::min(farBy[0], farBy[1]);
