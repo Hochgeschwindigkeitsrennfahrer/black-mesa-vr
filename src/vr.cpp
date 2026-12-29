@@ -30992,7 +30992,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             Game::logMsg("Mag reload: %s chambered round back on top (%s), clip %d", def.name, why, clip);
         }
     };
-    // With "Dropped magazines as items" (MagDropItems) one that falls
+    // With "Pick dropped magazines back up" (MagDropItems) one that falls
     // (toFloor) takes them along as an item instead (VR::DropAmmoItem).
     // `fresh`: from the pouch, or just seated: the game's reload may still have
     // to fill it, then its rounds come out of the reserve.

@@ -529,6 +529,7 @@ namespace
             // Orange hologram on the gun of the next reload step (vr_reload_ghost.h).
             { "Reload guides", RowKind::Toggle, "VrReloadGuides", &bmvr::g_VrReloadGuides, nullptr, 0, 0, 0, nullptr },
             { "Magazines need a precise fit", RowKind::Toggle, "MagCaptureEasy", &bmvr::g_MagCaptureEasy, nullptr, 0, 0, 0, "!" },
+            // Developer row, off (user 2026-12-29: never popular, and dropped magazines lie there to be taken now).
             { "Ejected magazines are lost", RowKind::Toggle, "VrMagDiscard", &bmvr::g_VrMagDiscard, nullptr, 0, 0, 0, nullptr },
             // Off = bolt / slide / magazine only when the reload needs them (A/B user 2026-12-04;
             // player row since 2026-12-08).
@@ -542,7 +543,7 @@ namespace
             // Not under GUN INTERACTION: its preset does not cover them (user 2026-12-29).
             { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // Player row, on. Not the .357's (user 2026-12-28).
-            { "Dropped magazines as items", RowKind::Toggle, "MagDropItems", &bmvr::g_MagDropItems, nullptr, 0, 0, 0, nullptr },
+            { "Pick dropped magazines back up", RowKind::Toggle, "MagDropItems", &bmvr::g_MagDropItems, nullptr, 0, 0, 0, nullptr },
             // Weapons vs walls (user 2026-12-08: one player row, beta, on by default;
             // was two: haptics only did nothing for the crowbar). Contact buzzes the hand,
             // guns lower/stop at walls, the crowbar stops and pivots about the hand
@@ -1386,7 +1387,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
-            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap", "CrossbowLeftHandle", "PickupGlow",
+            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap", "CrossbowLeftHandle", "PickupGlow", "VrMagDiscard",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "SmashWindowGunSpeed", "SmashWindowHandSpeed", "SmashBy", "PropWeight", "HeavyPropsTwoHands", "PropSecondHand", "HeldPropSolid", "PropEachHand", "PropSmash",   // user 2026-12-29: nobody needs these off; shown to a player who changed one
             "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleDeadzoneCm", "RoomscaleLean", "RoomscaleCloser", "VrSettingsPause",   // user 2026-12-29: players never want these changed
@@ -2322,7 +2323,7 @@ namespace
               // Stacked (user 2026-12-08): Arcade = every row off, Casual = physical .. reload guides,
               // Simulation = all of them (easy catch off = "precise fit" on) except two shells at once
               // (user 2026-12-12: one shell per push; a full tube + pump holds 9) and lost rounds
-              // (user 2026-12-15: "Ejected magazines are lost" is off in every preset, players turn it on). Simulation's aim marker:
+              // (user 2026-12-15: "Ejected magazines are lost" is off in every preset). Simulation's aim marker:
               // guns without sights (was off). Recoil moved to Gun feel (plan bmvr-gun-feel,
               // 2026-12-14); a kept Custom copy's VrRecoil is skipped (unknown key).
               //                physical discard 2shells slidein easy guides grabany +1  aim
