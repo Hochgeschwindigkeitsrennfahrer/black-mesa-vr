@@ -34,7 +34,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 - **Gun feel** (Hands & Weapons > Gun feel): every gun has its own weight, recoil pushes against that weight, and a
   second hand steadies it. Shots go where the gun points instead of being scattered at random. **Light**, **Standard**
   (default), **Heavy**, or **Legacy** (no weight, a fixed kick and the flat game's random spread). Recoil can be off.
-- **Haptics tuned per action:** each gun, reload step, crowbar hit and menu tick has its own strength, length and pitch.
+- **Vibration tuned per action:** each gun, reload step, crowbar hit and menu tick has its own strength, length and pitch.
 - **Manual reloads:** pull the magazine, take a new one from your hip and seat it, rack the slide or bolt, load
   shotgun shells one by one. On by default; Hands & Weapons > Gun interaction > Physical weapons off = reload with a button.
 - **Left-handed mode** (Controls > Layout > **Gun hand: Left**): the gun in the left hand, with the weapon model,
@@ -54,7 +54,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   **Dynamic holsters** keep the weapon you put there: a short grip draws it, holding grip puts the one in your hand there
   instead (an empty zone takes it at once). A weapon with its own fixed zone is never stored in a Dynamic one.
 - **Crowbar swinging** that hits where you swing (HL2VR style); the claw can pull props.
-- **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the hand buzzes on contact. One toggle, on by default.
+- **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the controller vibrates on contact. One toggle, on by default.
 - **HL2VR-style weapon wheel** with a hologram look; guns with no ammo at all show red and can still be drawn. Tilt,
   animations and an optional VR settings gear: General > Weapon menu.
 - **Grenades thrown at the speed of your hand.**
