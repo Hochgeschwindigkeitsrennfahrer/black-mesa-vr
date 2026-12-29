@@ -10261,7 +10261,7 @@ void VR::PhysicalButtonStep()
         }
         if (std::find(presses.begin(), presses.end(), b->index) == presses.end())
             presses.push_back(b->index);
-        Buzz(bmvr::haptics::Ev::ButtonPress, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+        Buzz(b->big ? bmvr::haptics::Ev::ButtonSlam : bmvr::haptics::Ev::ButtonPress, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         if (b->big)
             Game::logMsg("Physical button: %s palm pressed big button %d at (%.0f,%.0f,%.0f), %.0f cm/s into it (peak %.0f)%s", h == 0 ? "left" : "right",
                 b->index, b->origin.x, b->origin.y, b->origin.z, SpeedInto(*b, palm[h], move[h]) / ucm, speedCm[h], b->locked ? " (locked: the game refuses)" : "");
