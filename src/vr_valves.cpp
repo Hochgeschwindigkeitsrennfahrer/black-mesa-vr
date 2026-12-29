@@ -177,6 +177,7 @@ namespace
     std::atomic<int> g_HandButtonCount{ 0 };
     // The jammed crowbar's button while a hand is at the bar: the trigger grabs there, no Use (JammedCrowbarStep).
     std::atomic<const void*> g_JammedCrowbarNear{ nullptr };
+    std::atomic<bool> g_JammedCrowbarAt[2]{};   // this hand is at / on the bar: its grip and trigger are the grab
     // Doors the hands open, for VR::DoorObjectCaps; same scan.
     constexpr int kHandDoorMax = 256;
     std::atomic<const void*> g_HandDoor[kHandDoorMax]{};
@@ -6499,9 +6500,10 @@ void VR::PhysicalValveStep()
                         at->lever ? at->grip.x : at->origin.x, at->lever ? at->grip.y : at->origin.y, at->lever ? at->grip.z : at->origin.z);
             }
         }
-        m_ValveTouch[h].store(touch || pin.valid, std::memory_order_release);
+        const bool atBar = g_JammedCrowbarAt[h].load(std::memory_order_acquire);
+        m_ValveTouch[h].store(touch || pin.valid || atBar, std::memory_order_release);
         if (!pin.valid)
-            m_HandleTrigger[h].store(takes, std::memory_order_release);
+            m_HandleTrigger[h].store(takes || atBar, std::memory_order_release);
         else if (const ValveInfo* v = findInfo(pin.index))
             m_HandleTrigger[h].store(TriggerGrabs(*v), std::memory_order_release);
         s_prevGrip[h] = grip;
@@ -7679,6 +7681,19 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
 {
     const int h = physicalLeft ? 0 : 1;
     const ValvePin& pin = ValvePinForDraw(h);
+    if (const LadderPin& bar = BarPinForDraw(h); bar.valid)
+    {
+        // The jammed crowbar's shaft: a round bar 1.25 u thick (w_crowbar).
+        const auto to = [](const Vector& v) { return FingerFit::V3{ v.x, v.y, v.z }; };
+        out = FingerFit::Handle{};
+        out.section = FingerFit::kRungRound;
+        out.sx = out.sy = 1.25f;
+        out.o = to(bar.rung);
+        out.ez = FingerFit::Unit(to(bar.axis));
+        out.ey = FingerFit::Unit(FingerFit::Cross(out.ez, to(bar.out)));
+        out.ex = FingerFit::Cross(out.ey, out.ez);
+        return bmvr::g_LadderHandWrap && FingerFit::Len(out.ey) > 0.5f;
+    }
     if (const LadderPin& rung = LadderPinForDraw(h); !pin.valid && rung.valid && rung.hasAxis)
         return bmvr::g_LadderHandWrap && bmvr::ladders::RungHandle(rung.model, rung.rung, rung.axis, rung.out, rung.face, out);
     if (!pin.valid || pin.gun || !bmvr::g_LadderHandWrap || (!pin.door && !bmvr::PhysicalValvesOrLevers()))
@@ -7964,7 +7979,7 @@ bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
 {
     if (hand < 0 || hand > 1)
         return false;
-    if (m_ValvePin[hand].valid)
+    if (m_ValvePin[hand].valid || m_BarPin[hand].valid)
         return true;
     if (bmvr::LeversByHand() && bmvr::g_PhysicalTramLever && TramLever::HandDist(hand) < 16.f)
         return true;
@@ -8407,6 +8422,8 @@ namespace
     {
         void* ent = game->ServerEntityByIndex(index);
         const void* map = ent ? DataMapOf(ent) : nullptr;
+        if (!map)   // an empty slot
+            return false;
         if (IsDoorScanner(ent, map))
         {
             ButtonInfo b;
@@ -9428,6 +9445,16 @@ namespace
         return ReadBox(ent, map, box, kButtonMaxHu);
     }
 
+    // The nearest point of its straight shaft (w_crowbar, model units), a hand's half width off the hook and the tip.
+    Vector ShaftPoint(const ButtonInfo& bar, const Vector& p, Vector& along)
+    {
+        const auto at = [&](float x, float y, float z) { return bar.origin + bar.f * x - bar.r * y + bar.u * z; };
+        const Vector a = at(-11.5f, -3.23f, 2.74f), b = at(12.5f, 1.23f, 4.f);
+        along = b - a;
+        const float len = VectorNormalize(along);
+        return a + along * std::clamp((p - a).Dot(along), 0.f, len);
+    }
+
     // The usable button round it; 0 = a crowbar that is only scenery.
     int JammedCrowbarButton(Game* game, const ButtonInfo& bar)
     {
@@ -9440,13 +9467,22 @@ namespace
 
 void VR::JammedCrowbarStep(void* player)
 {
-    constexpr float kGrabHu = 5.f;      // the controller this close to the bar
+    constexpr float kGrabHu = 6.f;      // the controller this close to the shaft
     constexpr float kNearHu = 12.f;     // ... this close: no Use on the box
     constexpr float kPullCm = 8.f;      // pulled this far: it comes out
     constexpr ULONGLONG kGiveMs = 3000; // the map gives it 0.2 s after the press
     static ULONGLONG s_scanMs = 0, s_waitMs = 0;
     static bool s_was[2]{}, s_held[2]{};
     static Vector s_from[2]{};
+    static int s_pulled = -1;           // the hand that pulled it out: stays on the bar until the map takes that away
+    auto letGo = [&]() {
+        for (int h = 0; h < 2; ++h)
+        {
+            s_held[h] = m_BarPin[h].valid = false;
+            g_JammedCrowbarAt[h].store(false, std::memory_order_release);
+        }
+        s_pulled = -1;
+    };
     auto crowbar = [&]() {
         Game::InventoryWeapon inv[32]{};
         const int n = m_Game->CollectInventoryWeapons(inv, 32);
@@ -9460,7 +9496,7 @@ void VR::JammedCrowbarStep(void* player)
     {
         g_JammedCrowbar = {};
         g_JammedCrowbarNear.store(nullptr, std::memory_order_release);
-        s_held[0] = s_held[1] = false;
+        letGo();
         s_waitMs = 0;
         return;
     }
@@ -9498,15 +9534,15 @@ void VR::JammedCrowbarStep(void* player)
                 bar.origin.z, g_JammedCrowbar.button);
     }
     ButtonInfo box;
-    const bool there = g_JammedCrowbar.prop && ReadJammedCrowbar(m_Game, g_JammedCrowbar.prop, bar)
-        && ReadButtonAnySize(m_Game, g_JammedCrowbar.button, box) && !box.locked && !s_waitMs;
+    const bool drawn = g_JammedCrowbar.prop && ReadJammedCrowbar(m_Game, g_JammedCrowbar.prop, bar);
+    const bool there = drawn && ReadButtonAnySize(m_Game, g_JammedCrowbar.button, box) && !box.locked && !s_waitMs;
     // Pressed with the Use button: the map removes the prop only 0.2 s later.
     void* const button = there ? m_Game->ServerEntityByIndex(g_JammedCrowbar.button) : nullptr;
     int toggle = kTsAtBottom;
     if (button && ReadBytes(button, FieldOf(DataMapOf(button), "m_toggle_state", kFieldInteger), &toggle, 4) && toggle != kTsAtBottom)
     {
         s_waitMs = now;
-        s_held[0] = s_held[1] = false;
+        letGo();
         Game::logMsg("Jammed crowbar: taken with Use");
         return;
     }
@@ -9525,34 +9561,47 @@ void VR::JammedCrowbarStep(void* player)
         const bool grip = valid[h] && (m_LadderGrip[h].load(std::memory_order_acquire) || trigger);
         const bool fresh = grip && !s_was[h];
         s_was[h] = grip;
-        if (!there || !grip || IsMenuUp() || m_WeaponMenuOpen)
-        {
-            s_held[h] = false;
-            continue;
-        }
         const Vector at = ControllerTrackingToWorld(body, pos[h]);
-        const auto role = h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+        Vector along{};
+        const Vector shaft = drawn ? ShaftPoint(bar, at, along) : Vector(0.f, 0.f, 0.f);
+        const float off = drawn && valid[h] ? (at - shaft).Length() : 1e6f;
         // Not HandTaken: the trigger is Use too, and its latch would count.
         const bool taken = (h == (bmvr::g_LeftHanded ? 0 : 1) ? GunInHand() : m_TwoHandActive) || m_ValvePin[h].valid
             || (m_LadderPin[h].valid && bmvr::LaddersByHand()) || HandHoldsProp(h == 0);
-        if (fresh && !taken && ButtonDistance(bar, at) < kGrabHu)
+        const auto role = h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+        if (!there || !grip || IsMenuUp() || m_WeaponMenuOpen)
+            s_held[h] = false;
+        else if (fresh && !taken && off < kGrabHu)
         {
             s_held[h] = true;
             s_from[h] = pos[h];
+            LadderPin& pin = m_BarPin[h];
+            pin = LadderPin{};
+            pin.world = pin.rung = shaft;
+            pin.axis = along;
+            pin.hasAxis = true;
+            pin.out = at - shaft;   // the outline is round: any way across it will do
+            pin.out -= along * pin.out.Dot(along);
+            if (VectorNormalize(pin.out) < 0.1f)
+                pin.out = CrossProduct(along, Vector(0.f, 0.f, 1.f));
             Buzz(bmvr::haptics::Ev::LadderGrab, role);
-            Game::logMsg("Jammed crowbar: %s hand on it (%.1f u off)", h == 0 ? "left" : "right", ButtonDistance(bar, at));
+            Game::logMsg("Jammed crowbar: %s hand on it (%.1f u off)", h == 0 ? "left" : "right", off);
         }
         // Tracking space: the player's own steps count as well, the stick does not.
         const float cm = (pos[h] - s_from[h]).Length() / (m_VRScale > 1.f ? m_VRScale : 39.37f) * 100.f;
-        if (!s_held[h] || cm < kPullCm)
-            continue;
-        s_held[0] = s_held[1] = false;
-        s_waitMs = now;
-        SendUse(button, player);
-        Buzz(bmvr::haptics::Ev::Pickup, role);
-        Game::logMsg("Jammed crowbar: pulled out by the %s hand (%.0f cm)", h == 0 ? "left" : "right", cm);
-        break;
+        if (s_held[h] && cm >= kPullCm && !s_waitMs)
+        {
+            s_waitMs = now;
+            s_pulled = h;
+            SendUse(button, player);
+            Buzz(bmvr::haptics::Ev::Pickup, role);
+            Game::logMsg("Jammed crowbar: pulled out by the %s hand (%.0f cm)", h == 0 ? "left" : "right", cm);
+        }
+        m_BarPin[h].valid = s_held[h] || (s_pulled == h && s_waitMs && drawn);
+        g_JammedCrowbarAt[h].store(m_BarPin[h].valid || (there && !taken && off < kGrabHu), std::memory_order_release);
     }
+    if (!s_waitMs)
+        s_pulled = -1;
 }
 
 void VR::PhysicalButtonServerTick(void* player)
