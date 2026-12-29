@@ -2861,6 +2861,26 @@ namespace
         return s_tex;
     }
 
+    // CRefractiveGlassView::Draw starts with SetupCurrentView(origin, angles, 4), which is also what takes the client's
+    // current view (origin, angles, axes) back from the reflection to the eye: nothing later in the main view does.
+    // Skipping the view left the mirror's camera there, and every sprite drawn after it (aim dot, laser, glows) was
+    // turned and pulled toward the mirrored eye: a second dot beside the first (user 2026-12-29).
+    using SetupCurrentViewFn = void(__cdecl*)(const float* origin, const float* angles, int viewId);
+    SetupCurrentViewFn g_SetupCurrentView = nullptr;
+    int* g_CurrentViewIdVar = nullptr;
+
+    // Both out of that Draw's own code: mov edi, [view id] and the call.
+    bool FindSetupCurrentView(const unsigned char* draw)
+    {
+        if (!bmvr::CodeMatches(draw + 0x20, "8B3D????????") || !bmvr::CodeMatches(draw + 0x61, "6A048D83D0000000508D83C400000050E8????????83C40C"))
+            return false;
+        int rel = 0;
+        std::memcpy(&g_CurrentViewIdVar, draw + 0x22, sizeof(g_CurrentViewIdVar));
+        std::memcpy(&rel, draw + 0x72, sizeof(rel));
+        g_SetupCurrentView = reinterpret_cast<SetupCurrentViewFn>(const_cast<unsigned char*>(draw) + 0x76 + rel);
+        return true;
+    }
+
     void __fastcall RefractiveGlassDrawHook(void* self, void* edx)
     {
         VR* vr = Hooks::m_VR;
@@ -2868,6 +2888,10 @@ namespace
         if (bmvr::g_GlassRefractFromEye && vr && vr->m_IsVREnabled && (eye == 1 || eye == 2)
             && WaterRefractionTexture())
         {
+            const int viewId = *g_CurrentViewIdVar;
+            const auto* view = static_cast<const unsigned char*>(self);
+            g_SetupCurrentView(reinterpret_cast<const float*>(view + 0xC4), reinterpret_cast<const float*>(view + 0xD0), 4);
+            *g_CurrentViewIdVar = viewId;
             g_GlassRefractPending[eye] = true;
             if (++g_GlassRefractSkips == 1 || g_GlassRefractSkips % 5000 == 0)
                 Game::logMsg("Glass see-through from eye: refraction views skipped %d, eye copies %d",
@@ -2906,7 +2930,8 @@ static void InstallRefractiveGlassHook(uintptr_t client)
         strncpy_s(name, reinterpret_cast<const char*>(col[3]) + 8, _TRUNCATE);
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { name[0] = 0; }
-    if (reinterpret_cast<uintptr_t>(vt[3]) != want || std::strcmp(name, ".?AVCRefractiveGlassView@@") != 0)
+    if (reinterpret_cast<uintptr_t>(vt[3]) != want || std::strcmp(name, ".?AVCRefractiveGlassView@@") != 0
+        || !FindSetupCurrentView(reinterpret_cast<const unsigned char*>(want)))
     {
         Game::logMsg("Glass see-through from eye: MISMATCH (vtable class '%s', slot 3 %p, want %p); glass renders stock",
             name, vt[3], reinterpret_cast<void*>(want));
@@ -2953,8 +2978,10 @@ static void __fastcall DrawTranslucentBHook(void* ecx, void* edx)
 // ShadowsOncePerFrame: the deferred lights' shadow atlas is view independent but the engine
 // renders it in every view, so once per eye. The first eye of a stereo pair renders as usual
 // and records each call; the second eye skips a call that matches one of them (same light,
-// type, atlas slot and flags = the same tile with the same content, still in the atlas since
-// nothing else writes it in between). Anything else (a light only the second eye queues, a
+// type, atlas slot and flags = the same tile with the same content, still in the atlas).
+// A reflection (mirror glass, water) is a view of its own with its own lights in the same slots: a tile drawn
+// over by another light since then is no match (2026-12-29: mirror glass lit by other lights in the second eye).
+// Anything else (a light only the second eye queues, a
 // static light's first render whose flags change between the eyes) renders normally.
 using RenderLightShadowFn = void(__fastcall*)(void* ecx, void* edx, void* light, int isStatic, int arg3,
     int copyStatic, int arg5, int arg6);
@@ -2984,6 +3011,18 @@ namespace
         int skipped = 0, rendered = 0;
     };
     ShadowOnceState g_ShadowOnce;
+
+    // `key` was drawn: what other lights had in that tile is gone.
+    void ShadowTileDrawn(ShadowOnceState& st, const ShadowCallKey& key)
+    {
+        int n = 0;
+        for (int i = 0; i < st.n; ++i)
+            if (st.keys[i].slot != key.slot || (st.keys[i].light == key.light && !(st.keys[i] == key)))
+                st.keys[n++] = st.keys[i];
+        st.n = n;
+        if (st.n < static_cast<int>(sizeof(st.keys) / sizeof(st.keys[0])))
+            st.keys[st.n++] = key;
+    }
 }
 
 static void __fastcall RenderLightShadowHook(void* ecx, void* edx, void* light, int isStatic, int arg3,
@@ -3013,8 +3052,7 @@ static void __fastcall RenderLightShadowHook(void* ecx, void* edx, void* light, 
     if (eye == st.firstEye)
     {
         g_OrigRenderLightShadow(ecx, edx, light, isStatic, arg3, copyStatic, arg5, arg6);
-        if (st.n < static_cast<int>(sizeof(st.keys) / sizeof(st.keys[0])))
-            st.keys[st.n++] = key;
+        ShadowTileDrawn(st, key);
         return;
     }
     bool match = bmvr::g_ShadowsOnceTestSkipAll;  // test: negative control (skips mismatches too)
@@ -3050,6 +3088,7 @@ static void __fastcall RenderLightShadowHook(void* ecx, void* edx, void* light, 
                     : "had another pose");
         }
         g_OrigRenderLightShadow(ecx, edx, light, isStatic, arg3, copyStatic, arg5, arg6);
+        ShadowTileDrawn(st, key);
     }
     if (st.skipped + st.rendered >= 2000)
     {
@@ -25867,6 +25906,50 @@ void __fastcall Hooks::dGetScreenSize(void* ecx, void* edx, int& width, int& hei
     }
 }
 
+// The game's light pass works out where each pixel is in the world with client.dll's own copy of ComputeViewMatrices,
+// which the hook below does not see: in a mirror its objects had the flipped window and its lights not, so each eye
+// saw them shifted sideways, in opposite directions (user 2026-12-29, Blue Shift's mirror windows; the locker room mirror).
+namespace
+{
+    struct MirrorWindow
+    {
+        bool on = false;
+        Vector origin{};
+        Vector angles{};
+        float from[4]{}, to[4]{};   // left, right, bottom, top
+    };
+    MirrorWindow g_MirrorWindow;   // main thread: the last reflection view
+
+    void RememberMirrorWindow(const CViewSetup& view, const CViewSetup& used)
+    {
+        MirrorWindow& w = g_MirrorWindow;
+        w.on = true;
+        w.origin = view.origin;
+        w.angles = Vector(view.angles.x, view.angles.y, view.angles.z);
+        const float from[4] = { view.m_flOffCenterLeft, view.m_flOffCenterRight, view.m_flOffCenterBottom, view.m_flOffCenterTop };
+        const float to[4] = { used.m_flOffCenterLeft, used.m_flOffCenterRight, used.m_flOffCenterBottom, used.m_flOffCenterTop };
+        std::memcpy(w.from, from, sizeof(from));
+        std::memcpy(w.to, to, sizeof(to));
+    }
+
+    // `view` is that reflection: `out` = with the window its objects are drawn with.
+    bool WithMirrorWindow(const CViewSetup& view, CViewSetup& out)
+    {
+        const MirrorWindow& w = g_MirrorWindow;
+        if (!w.on || !view.m_bOffCenter || view.origin.x != w.origin.x || view.origin.y != w.origin.y || view.origin.z != w.origin.z
+            || view.angles.x != w.angles.x || view.angles.y != w.angles.y || view.angles.z != w.angles.z
+            || view.m_flOffCenterLeft != w.from[0] || view.m_flOffCenterRight != w.from[1]
+            || view.m_flOffCenterBottom != w.from[2] || view.m_flOffCenterTop != w.from[3])
+            return false;
+        out = view;
+        out.m_flOffCenterLeft = w.to[0];
+        out.m_flOffCenterRight = w.to[1];
+        out.m_flOffCenterBottom = w.to[2];
+        out.m_flOffCenterTop = w.to[3];
+        return true;
+    }
+}
+
 // Areaportal culling with off-centre eyes (OffCenterEyes, LeftEyeCullPad). The engine's areaportal setup
 // (engine+0x138CF0) copies the current view, sets its screen window to the
 // centred +-tan(fov/2) of that view (fov/aspect = the union frustum), then
@@ -25963,6 +26046,7 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
                     mirrored.m_flOffCenterRight, view->width, view->height);
                 ++s_log;
             }
+            RememberMirrorWindow(*view, mirrored);
             hkComputeViewMatrices.fOriginal(&mirrored, worldToView, viewToProjection, worldToProjection);
             return;
         }
@@ -26045,6 +26129,7 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
                                 glass.m_flOffCenterLeft, glass.m_flOffCenterRight, view->width, view->height);
                             ++s_log;
                         }
+                        RememberMirrorWindow(*view, glass);
                         hkComputeViewMatrices.fOriginal(&glass, worldToView, viewToProjection, worldToProjection);
                         return;
                     }
@@ -26067,6 +26152,7 @@ void __fastcall Hooks::dComputeViewMatrices(void* ecx, void* edx, void* worldToV
                         flipped.m_flOffCenterTop, view->width, view->height);
                     ++s_log;
                 }
+                RememberMirrorWindow(*view, flipped);
                 hkComputeViewMatrices.fOriginal(&flipped, worldToView, viewToProjection, worldToProjection);
                 return;
             }
@@ -26352,6 +26438,18 @@ void __fastcall Hooks::dNewRendererUpdatePerCamera(void* ecx, void* edx, void* a
                 ? m_VR->m_ScopePipLightView : view);
             s_generate(&v->origin, &v->angles, v->zNear, v->zFar, v->fov, v->m_flAspectRatio, s_frustum);
         }
+    }
+    CViewSetup lit;
+    if (view && m_VR && m_VR->m_StereoEye != 0 && WithMirrorWindow(*static_cast<const CViewSetup*>(view), lit))
+    {
+        static bool s_logged;
+        if (!s_logged)
+        {
+            s_logged = true;
+            Game::logMsg("Mirror view: its lights use the mirrored window too");
+        }
+        hkNewRendererUpdatePerCamera.fOriginal(ecx, a1, &lit, secondary, a4);
+        return;
     }
     hkNewRendererUpdatePerCamera.fOriginal(ecx, a1, view, secondary, a4);
 }
