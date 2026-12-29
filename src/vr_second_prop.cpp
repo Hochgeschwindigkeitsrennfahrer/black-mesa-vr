@@ -196,8 +196,6 @@ bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
     AmmoItem::Def def;
     if (!AmmoItem::Of(weapon, def))
         return false;
-    if (!bmvr::MagDropItems() && weapon == MagReload::kWeaponRpg)   // a canister: to the pouch
-        return false;
     // The one just ejected first: taken at once this one ended its drawing, so it came up at the player instead of falling off
     // the gun (user 2026-12-28: from the right shoulder).
     if (EjectedMagOnItsWay())
@@ -226,6 +224,11 @@ bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
         return false;
     if (!room && !SendEntityInput(mag, "Kill", player) && !own)
         return false;
+    // A rocket with a full reserve: this one goes in, not one of those, so one on top until the reload takes it.
+    if (int type = -1, have = 0; weapon == MagReload::kWeaponRpg && !empty && !own && !room)
+        if (void* gun = m_Game->ServerActiveWeapon(); gun && ServerDataMap::ReadAt(gun, Offsets::kServerWeapon_PrimaryAmmoType, type) && type >= 0 && type < 32
+            && ServerDataMap::ReadAt(player, Offsets::kServerPlayer_Ammo + type * 4, have) && have > 0 && m_Game->WriteServerReserve(type, have + 1))
+            Game::logMsg("Put away: rocket with a full reserve, %d -> %d", have, have + 1);
     float at[12];
     if (int shells = 0; PulledMagDrawn(index, at, shells))
     {
