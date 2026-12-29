@@ -175,6 +175,8 @@ namespace
     constexpr int kHandButtonMax = 512;
     std::atomic<const void*> g_HandButton[kHandButtonMax]{};
     std::atomic<int> g_HandButtonCount{ 0 };
+    // The jammed crowbar's button while a hand is at the bar: the trigger grabs there, no Use (JammedCrowbarStep).
+    std::atomic<const void*> g_JammedCrowbarNear{ nullptr };
     // Doors the hands open, for VR::DoorObjectCaps; same scan.
     constexpr int kHandDoorMax = 256;
     std::atomic<const void*> g_HandDoor[kHandDoorMax]{};
@@ -7863,6 +7865,8 @@ static int CapsWithoutUse(const char* what, const void* ent, int caps, int useCa
 int VR::ButtonObjectCaps(const void* ent, int caps)
 {
     constexpr int kUseCaps = 0x10 | 0x20 | 0x40;   // as ValveObjectCaps
+    if (ent && ent == g_JammedCrowbarNear.load(std::memory_order_acquire))
+        return caps & ~kUseCaps;
     if (!bmvr::HandOnlyMode(bmvr::g_ButtonsBy) || !ent || !(caps & kUseCaps))
         return caps;
     const int n = g_HandButtonCount.load(std::memory_order_acquire);
@@ -9403,6 +9407,154 @@ bool PropSmash::Check(Game* game, void* player, const Prop& p)
     return false;
 }
 
+// The crowbar jammed in the handles of bm_c1a1b's lab doors: a prop inside a 4 m Use box (func_button), whose press
+// opens the doors, removes the prop and gives the crowbar 0.2 s later. Grabbed at the bar and pulled, that box gets the
+// Use, and the crowbar goes into the hand also with "Switch to picked-up weapon" off (user 2026-12-29). The hands
+// pass the box; the body must not: it keeps the player off the doors, which open at a touch (headless).
+// It is 48 cm deep, the bar stays in reach. The Use button still works it from further off. Game thread.
+namespace
+{
+    struct { int prop = 0, button = 0; } g_JammedCrowbar;
+
+    bool ReadJammedCrowbar(Game* game, int index, ButtonInfo& box)
+    {
+        void* ent = index > 0 ? game->ServerEntityByIndex(index) : nullptr;
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        const char* model = nullptr;
+        if (!ClassIs(map, "CDynamicProp") || !ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4) || !model
+            || SafeString(model).find("w_crowbar.mdl") == std::string::npos)
+            return false;
+        box.index = index;
+        return ReadBox(ent, map, box, kButtonMaxHu);
+    }
+
+    // The usable button round it; 0 = a crowbar that is only scenery.
+    int JammedCrowbarButton(Game* game, const ButtonInfo& bar)
+    {
+        for (int i = 1; i < kMaxEdicts; ++i)
+            if (ButtonInfo b; ReadButtonAnySize(game, i, b) && !b.locked && !FitsButton(b) && ButtonDistance(b, bar.origin) <= 0.f)
+                return i;
+        return 0;
+    }
+}
+
+void VR::JammedCrowbarStep(void* player)
+{
+    constexpr float kGrabHu = 5.f;      // the controller this close to the bar
+    constexpr float kNearHu = 12.f;     // ... this close: no Use on the box
+    constexpr float kPullCm = 8.f;      // pulled this far: it comes out
+    constexpr ULONGLONG kGiveMs = 3000; // the map gives it 0.2 s after the press
+    static ULONGLONG s_scanMs = 0, s_waitMs = 0;
+    static bool s_was[2]{}, s_held[2]{};
+    static Vector s_from[2]{};
+    auto crowbar = [&]() {
+        Game::InventoryWeapon inv[32]{};
+        const int n = m_Game->CollectInventoryWeapons(inv, 32);
+        for (int i = 0; i < n; ++i)
+            if ((inv[i].modelName && std::strstr(inv[i].modelName, "crowbar")) || (inv[i].networkName && std::strstr(inv[i].networkName, "rowbar")))
+                return inv[i].entityIndex;
+        return 0;
+    };
+    const ULONGLONG now = GetTickCount64();
+    if (!m_Game || !player || !bmvr::ButtonsByHand())
+    {
+        g_JammedCrowbar = {};
+        g_JammedCrowbarNear.store(nullptr, std::memory_order_release);
+        s_held[0] = s_held[1] = false;
+        s_waitMs = 0;
+        return;
+    }
+    // Pulled out: into the hand as soon as the game has given it.
+    if (s_waitMs)
+    {
+        if (const int weapon = crowbar())
+        {
+            m_EmptyHands = false;
+            QueueWeaponSelect(weapon);
+            Game::logMsg("Jammed crowbar: in the hand (weapon %d, %llu ms after the pull)", weapon, now - s_waitMs);
+            s_waitMs = 0;
+        }
+        else if (now - s_waitMs > kGiveMs)
+        {
+            Game::logMsg("Jammed crowbar: the game gave none");
+            s_waitMs = 0;
+        }
+    }
+    ButtonInfo bar;
+    if (now - s_scanMs > 1000 || now < s_scanMs)
+    {
+        s_scanMs = now;
+        const int before = g_JammedCrowbar.prop;
+        g_JammedCrowbar = {};
+        for (int i = 1; i < kMaxEdicts && !g_JammedCrowbar.prop; ++i)
+            if (ReadJammedCrowbar(m_Game, i, bar))
+                if (const int button = JammedCrowbarButton(m_Game, bar))
+                {
+                    g_JammedCrowbar.prop = i;
+                    g_JammedCrowbar.button = button;
+                }
+        if (g_JammedCrowbar.prop && g_JammedCrowbar.prop != before)
+            Game::logMsg("Jammed crowbar: prop %d at (%.0f %.0f %.0f), button %d", g_JammedCrowbar.prop, bar.origin.x, bar.origin.y,
+                bar.origin.z, g_JammedCrowbar.button);
+    }
+    ButtonInfo box;
+    const bool there = g_JammedCrowbar.prop && ReadJammedCrowbar(m_Game, g_JammedCrowbar.prop, bar)
+        && ReadButtonAnySize(m_Game, g_JammedCrowbar.button, box) && !box.locked && !s_waitMs;
+    // Pressed with the Use button: the map removes the prop only 0.2 s later.
+    void* const button = there ? m_Game->ServerEntityByIndex(g_JammedCrowbar.button) : nullptr;
+    int toggle = kTsAtBottom;
+    if (button && ReadBytes(button, FieldOf(DataMapOf(button), "m_toggle_state", kFieldInteger), &toggle, 4) && toggle != kTsAtBottom)
+    {
+        s_waitMs = now;
+        s_held[0] = s_held[1] = false;
+        Game::logMsg("Jammed crowbar: taken with Use");
+        return;
+    }
+    bool valid[2]{};
+    Vector pos[2]{};
+    QAngle ang[2]{};
+    TrackedHands(valid, pos, ang);
+    const Vector body = BodyOrigin();
+    bool near_ = false;
+    for (int h = 0; h < 2; ++h)
+        near_ = near_ || (button && valid[h] && ButtonDistance(bar, ControllerTrackingToWorld(body, pos[h])) < kNearHu);
+    g_JammedCrowbarNear.store(near_ ? button : nullptr, std::memory_order_release);
+    for (int h = 0; h < 2; ++h)
+    {
+        const bool trigger = m_HandTrigger[h].load(std::memory_order_acquire) && now - m_HandTriggerMs.load(std::memory_order_relaxed) < 250;
+        const bool grip = valid[h] && (m_LadderGrip[h].load(std::memory_order_acquire) || trigger);
+        const bool fresh = grip && !s_was[h];
+        s_was[h] = grip;
+        if (!there || !grip || IsMenuUp() || m_WeaponMenuOpen)
+        {
+            s_held[h] = false;
+            continue;
+        }
+        const Vector at = ControllerTrackingToWorld(body, pos[h]);
+        const auto role = h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
+        // Not HandTaken: the trigger is Use too, and its latch would count.
+        const bool taken = (h == (bmvr::g_LeftHanded ? 0 : 1) ? GunInHand() : m_TwoHandActive) || m_ValvePin[h].valid
+            || (m_LadderPin[h].valid && bmvr::LaddersByHand()) || HandHoldsProp(h == 0);
+        if (fresh && !taken && ButtonDistance(bar, at) < kGrabHu)
+        {
+            s_held[h] = true;
+            s_from[h] = pos[h];
+            Buzz(bmvr::haptics::Ev::LadderGrab, role);
+            Game::logMsg("Jammed crowbar: %s hand on it (%.1f u off)", h == 0 ? "left" : "right", ButtonDistance(bar, at));
+        }
+        // Tracking space: the player's own steps count as well, the stick does not.
+        const float cm = (pos[h] - s_from[h]).Length() / (m_VRScale > 1.f ? m_VRScale : 39.37f) * 100.f;
+        if (!s_held[h] || cm < kPullCm)
+            continue;
+        s_held[0] = s_held[1] = false;
+        s_waitMs = now;
+        SendUse(button, player);
+        Buzz(bmvr::haptics::Ev::Pickup, role);
+        Game::logMsg("Jammed crowbar: pulled out by the %s hand (%.0f cm)", h == 0 ? "left" : "right", cm);
+        break;
+    }
+}
+
 void VR::PhysicalButtonServerTick(void* player)
 {
     static std::vector<int> s_usables;   // ReadUsable's, for UsableAhead
@@ -9633,6 +9785,8 @@ void VR::PhysicalButtonServerTick(void* player)
     }
     std::vector<ButtonInfo> infos;
     std::vector<int> passBoxes;   // Use boxes the hands pass although no zone of theirs is published (glass still there)
+    if (g_JammedCrowbar.button)
+        passBoxes.push_back(g_JammedCrowbar.button);
     // When each fire-box pane was first seen broken: its button zone opens
     // kPaneOpenMs later, so one punch through the glass (which already
     // presses the button through the map) does not slam the button too and
