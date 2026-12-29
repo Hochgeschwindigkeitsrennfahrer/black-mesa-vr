@@ -19350,7 +19350,11 @@ void VR::DrawHandHud(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
                     // Per weapon (VR panel row "Health HUD with two hands"): above, left,
                     // right or below, along the ammo panel's own axes, so it turns with it.
                     handPanel = gunPanel;
-                    const int side = static_cast<int>(bmvr::g_AmmoHudHealthSide + 0.5f);
+                    // Tuned with the gun in the right hand: left = toward the muzzle. The mirrored gun is read from its
+                    // other side, where that is right (user 2026-12-30: the MP5's health sat behind the ammo).
+                    int side = static_cast<int>(bmvr::g_AmmoHudHealthSide + 0.5f);
+                    if (!rightDominant && (side == 1 || side == 2))
+                        side = 3 - side;
                     // Beside: both panels' digits run wider than their square
                     // panel (layoutRow centres them; health 1 row ~3x, ammo
                     // ~1.8x), so space the centres by the drawn widths, not the
