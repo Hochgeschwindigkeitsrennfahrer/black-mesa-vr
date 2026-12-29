@@ -104,6 +104,12 @@ int main(int argc, char** argv)
         "ground turret, 50 kg in the game: carried, both hands", 50.f);
     Check(!CanCarry("models/props_marines/sentry_undeployed.mdl", 40.f, 35.f), "folded turret, a prop of 40 kg: the game's limit counts", 40.f);
     Check(!CanCarry("models/props_canteen/soda_machine.mdl", 600.f, 35.f), "soda machine: stays where it is", 600.f);
+    Check(!CanCarry("models/props_lab/reciever_cart.mdl", 300.f, 35.f), "receiver cart, 300 kg: stays, its receivers are carried", 300.f);
+    Check(CanCarry("models/props_lab/reciever01b.mdl", 50.f, 35.f), "a receiver by itself: carried", 50.f);
+    Check(kg("models/props_vehicles/tire001b_truck.mdl", 75.f, { 13, 50, 50 }).hands == 2, "truck tyre: both hands", 75.f);
+    Check(kg("models/props_vehicles/tire001c_car.mdl", 20.f, { 9, 27, 27 }).hands == 1, "car tyre: one hand", 20.f);
+    Check(CanCarry("models/props_lab/monitor01b.mdl", 65.f, 35.f) && kg("models/props_lab/monitor01b.mdl", 65.f, { 13, 15, 13 }).hands == 2,
+        "small monitor, 65 kg in the game: carried, both hands", 65.f);
     Check(kg("models/props_junk/cardboardbox04.mdl", 3.f, { 25, 19, 12 }).hands == 2, "large cardboard box: both hands", 2.f);
     Check(kg("models/props_junk/cardboardbox01b.mdl", 1.f, { 14, 10, 11 }).hands == 1, "small cardboard box: one hand", 1.f);
     for (const float d : { 11.95f, 15.f })   // its first body, all of it
