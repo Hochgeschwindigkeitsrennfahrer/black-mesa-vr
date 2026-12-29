@@ -2637,11 +2637,8 @@ namespace
 
     std::string SafeString(const char* s);
 
-    // The door's own sounds (map override or the model's, resolved by the game at spawn: string_t), played as the
-    // game's DoorOpen / DoorClose do. Swung by hand the door never runs those (user 2026-12-21: no squeak).
-    // stop: cut it instead. False: silent door, no such sound, functions not found.
-    // always: this sound instead of a field's.
-    bool DoorSound(void* ent, const char* field, bool stop = false, const char* always = nullptr)
+    // A sound of the game's sound scripts from this entity; stop: cut it instead. False: functions not found.
+    bool EntitySound(void* ent, const char* name, bool stop = false)
     {
         using tEmitSound = void(__thiscall*)(void*, const char*, float, float*);
         using tStopSound = void(__thiscall*)(void*, const char*);
@@ -2671,12 +2668,31 @@ namespace
                 s_stop = reinterpret_cast<tStopSound>(base + Offsets::kCBaseEntity_StopSound_Server);
                 s_state = 1;
             }
-            Game::logMsg("Physical doors: server EmitSound / StopSound %s", match ? "ok" : "bytes differ: doors are silent");
+            Game::logMsg("Physical doors: server EmitSound / StopSound %s", match ? "ok" : "bytes differ: doors and struck vents are silent");
             if (!match)
                 Game::noteMissingOffset("server EmitSound / StopSound (physical door sounds)");
         }
+        if (s_state != 1 || !ent || !name)
+            return false;
+        BMVR_TRY
+        {
+            if (stop)
+                s_stop(ent, name);
+            else
+                s_emit(ent, name, 0.f, nullptr);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        return true;
+    }
+
+    // The door's own sounds (map override or the model's, resolved by the game at spawn: string_t), played as the
+    // game's DoorOpen / DoorClose do. Swung by hand the door never runs those (user 2026-12-21: no squeak).
+    // stop: cut it instead. False: silent door, no such sound, functions not found.
+    // always: this sound instead of a field's.
+    bool DoorSound(void* ent, const char* field, bool stop = false, const char* always = nullptr)
+    {
         const void* m = ent ? DataMapOf(ent) : nullptr;
-        if (s_state != 1 || !m)
+        if (!m)
             return false;
         constexpr int kSfDoorSilent = 0x1000;
         int flags = 0;
@@ -2691,15 +2707,7 @@ namespace
         static int s_logs = 0;
         if (!stop && s_logs++ < 40)
             Game::logMsg("Door sound: %s \"%s\"", field, SafeString(name).c_str());
-        BMVR_TRY
-        {
-            if (stop)
-                s_stop(ent, name);
-            else
-                s_emit(ent, name, 0.f, nullptr);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-        return true;
+        return EntitySound(ent, name, stop);
     }
 
     // Swung by hand from `from` to `to` (yaw off shut) this tick: a creak as it swings free (let go with speed, pushed,
@@ -9994,12 +10002,16 @@ void VR::PhysicalButtonServerTick(void* player)
         int before = 0;
         if (!bmvr::SmashOn() || !ReadVent(m_Game, v.index, b, &before))
             continue;
-        const int answer = SmashVent(m_Game->ServerEntityByIndex(v.index), player, v.pos, v.dir, bmvr::g_VentSmashDamage);
+        void* const vent = m_Game->ServerEntityByIndex(v.index);
+        // A vent cover (a prop) only falls apart when damaged: a weapon's blow brings its own sound, this one has none
+        // (user 2026-12-29: silent). Grates and panes (func_breakable) have theirs.
+        const bool heard = ClassIs(DataMapOf(vent), "CPhysicsProp") && EntitySound(vent, "MetalVent.ImpactHard");
+        const int answer = SmashVent(vent, player, v.pos, v.dir, bmvr::g_VentSmashDamage);
         ButtonInfo after;
         int left = 0;
         const bool still = ReadVent(m_Game, v.index, after, &left);
-        Game::logMsg("Vent smash: %s hit vent %d at %.0f cm/s, %.0f damage, TakeDamage %d, health %d -> %s", v.gun ? "gun" : "hand",
-            v.index, v.speedCmS, bmvr::g_VentSmashDamage, answer, before, still ? std::to_string(left).c_str() : "broken");
+        Game::logMsg("Vent smash: %s hit vent %d at %.0f cm/s, %.0f damage, TakeDamage %d, health %d -> %s%s", v.gun ? "gun" : "hand",
+            v.index, v.speedCmS, bmvr::g_VentSmashDamage, answer, before, still ? std::to_string(left).c_str() : "broken", heard ? ", with the hit's sound" : "");
     }
     // Scans under way (IsScanner): Use every tick, as the game's PlayerUse does for a held button, until the scanner is
     // all the way round (the map then locks it) or the time is up.
