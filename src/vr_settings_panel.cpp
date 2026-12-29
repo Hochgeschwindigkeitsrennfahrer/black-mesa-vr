@@ -532,12 +532,15 @@ namespace
             // player row since 2026-12-08).
             { "Grab bolt/magazine any time", RowKind::Toggle, "ActionGrabAnyTime", &bmvr::g_ActionGrabAnyTime, nullptr, 0, 0, 0, nullptr },
             { "+1 round when chambered", RowKind::Toggle, "ChamberPlusOne", &bmvr::g_ChamberPlusOne, nullptr, 0, 0, 0, nullptr },
-            // Player row, on, a beta (user 2026-12-29). Not the .357's (user 2026-12-28).
-            { "Dropped magazines as items (beta)", RowKind::Toggle, "MagDropItems", &bmvr::g_MagDropItems, nullptr, 0, 0, 0, nullptr },
             // Developer row: A/B for the hand poses taken from Black Mesa's reload clips.
             { "Hand pose from reload clips", RowKind::Toggle, "VrClipHandPose", &bmvr::g_VrClipHandPose, nullptr, 0, 0, 0, nullptr },
             { "Hand locks onto bolt/slide", RowKind::Toggle, "VrClipHandSnap", &bmvr::g_VrClipHandSnap, nullptr, 0, 0, 0, nullptr },
+            // Developer row, on (user 2026-12-29).
             { "Crossbow handle by the off hand", RowKind::Toggle, "CrossbowLeftHandle", &bmvr::g_CrossbowLeftHandle, nullptr, 0, 0, 0, nullptr },
+            // Not under GUN INTERACTION: its preset does not cover them (user 2026-12-29).
+            { "BETAS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            // Player row, on. Not the .357's (user 2026-12-28).
+            { "Dropped magazines as items", RowKind::Toggle, "MagDropItems", &bmvr::g_MagDropItems, nullptr, 0, 0, 0, nullptr },
             // Gun tweaks under test (user 2026-12-10: one place to find them while testing; whole
             // section shows only with "Show developer rows"). Defaults = the user's tuned values
             // (2026-12-11, so the other dev tests the same; was stock): spread 0/0, fast fire
@@ -581,8 +584,9 @@ namespace
             { "HANDS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // By hand: point at an item in reach, it glows, Use makes it fly to the hand, then it is put away by hand; no plain
             // "used at once" beside Both (user 2026-12-29).
-            { "Pick up items by", RowKind::Choice, "PickupMode", nullptr, &bmvr::g_PickupMode, 1.f, 0.f, 2.f, "By hand|Walking over|Both" },
-            // Off: pointing + Use takes an item just the same, it only does not light up (user 2026-12-24).
+            { "Picking up items", RowKind::Choice, "PickupMode", nullptr, &bmvr::g_PickupMode, 1.f, 0.f, 2.f, "By hand|Walking over|Both" },
+            // Developer row: the row below switches these too, players have one highlight option (user 2026-12-29).
+            // Off: pointing + Use takes an item just the same, it only does not light up.
             { "Highlight health, ammo and guns", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
             // Props too, also the two-hand outlines; "items": players do not know "props" (user 2026-12-29).
             { "Highlight items you can grab", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
@@ -623,9 +627,9 @@ namespace
             // (VR::StepOffhandAgainstGun; needs "Weapons collide with world").
             { "Off hand stops at gun", RowKind::Toggle, "OffhandGunCollision", &bmvr::g_OffhandGunCollision, nullptr, 0, 0, 0, nullptr },
             { "AMMO FEEDBACK", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Last shot buzz", RowKind::Choice, "LastShotHaptic", nullptr, &bmvr::g_LastShotHaptic, 1.f, 0.f, 2.f, "Off|Double|Long" },
+            { "Last shot vibration", RowKind::Choice, "LastShotHaptic", nullptr, &bmvr::g_LastShotHaptic, 1.f, 0.f, 2.f, "Off|Double|Long" },
             { "Last shot strength", RowKind::Number, "LastShotHapticStrength", nullptr, &bmvr::g_LastShotHapticStrength, 0.05f, 0.05f, 1.f, "%.2f" },
-            { "Empty trigger buzz", RowKind::Choice, "DryFireHaptic", nullptr, &bmvr::g_DryFireHaptic, 1.f, 0.f, 2.f, "Off|Tick|Nope (double)" },
+            { "Empty trigger vibration", RowKind::Choice, "DryFireHaptic", nullptr, &bmvr::g_DryFireHaptic, 1.f, 0.f, 2.f, "Off|Tick|Nope (double)" },
             { "Empty trigger strength", RowKind::Number, "DryFireHapticStrength", nullptr, &bmvr::g_DryFireHapticStrength, 0.05f, 0.05f, 1.f, "%.2f" },
             // The game's own auto-switches, both off by default (user 2026-11-23).
             { "WEAPON AUTO-SWITCH", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -1378,7 +1382,7 @@ namespace
             "ControlsPicture", "DamageFlashStrength", "VrHandsBlackMesaScale", "VrGunRightHand", "VrEngineOffHand", "VrHandsRollDeg",
             "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll",
             "VrWristHudLook", "VrWristHudLevel", "VrWristHudSnug", "VrWristHudRound", "VrWristHudArcsLevel",   // players: HUD style "Wrists" (user 2026-12-26)
-            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap",
+            "ScopeRaiseMeters", "ScopeGunSmoothSec", "ScopeMotionSmoothing", "ScopeMotionSmoothingStrength", "VirtualStock", "VirtualStockXen", "ThrowStroke", "LastShotHapticStrength", "DryFireHapticStrength", "VrClipHandPose", "VrClipHandSnap", "CrossbowLeftHandle", "PickupGlow",
             "VrCrosshairScale", "VrAimDotWorld", "VrAimDotWorldGlow", "VrAimDotWorldGlowSize", "VrAimDotWorldContrast", "VrAimDotWorldSolid", "VrLaserWidth", "VrBeamWorld", "VrLaserUnderWater", "VrLaserFog", "VrBeamWorldCore", "VrBeamWorldGlow", "VrBeamWorldGlowSize", "VrBeamWorldHaze", "VrBeamWorldHazeCm", "VrBeamWorldDust", "VrBeamWorldDustSize", "VrBeamWorldDustLight", "VrBeamWorldDrift", "OffhandGunCollision", "XenHandleGunHandAims", "XenHandleRigid", "XenHandleSupportShare", "StopBrake", "ValveUseButton", "ValveHandTurnDeg", "ButtonFingerStraight", "ButtonThumbCurl", "ButtonPressDepth", "ButtonFingerBaseBend", "ButtonFingerBaseSide", "ButtonFingerBaseTwist", "ButtonFingerMidBend", "ButtonFingerMidSide", "ButtonFingerMidTwist", "ButtonFingerTipBend", "ButtonFingerTipSide", "ButtonFingerTipTwist", "ButtonFlatStraight", "ButtonFlatBend", "ButtonFlatSpread", "ButtonFlatThumbCurl", "ButtonFlatThumbSwing", "ButtonPalmFwd", "ButtonPalmSide", "ButtonPalmUp", "ButtonPalmRadius", "ButtonSlamSpeed", "VentSmashSpeed", "VentSmashDamage", "SmashWindowGunSpeed", "SmashWindowHandSpeed", "SmashBy", "PropWeight", "HeavyPropsTwoHands", "PropSecondHand", "HeldPropSolid", "PropEachHand", "PropSmash",   // user 2026-12-29: nobody needs these off; shown to a player who changed one
             "PropSmashSpeed", "PropSmashThrowSpeed", "PropSmashLightSpeed", "XenLeverLength", "XenLeverBump", "XenLeverGrab", "XenLeverTipCm",
             "RoomscaleDeadzoneCm", "RoomscaleLean", "RoomscaleCloser", "VrSettingsPause",   // user 2026-12-29: players never want these changed
@@ -2903,7 +2907,7 @@ namespace
         { kWizComfort, "MenuRoomFront", "On: the main and pause menu open at the front of\nyour play area. Off: they open where you are looking." },
         { kWizGuns, "AimMarker", "Shows where your gun points. Each style above sets its own;\nchange it here if you like." },
         { kWizGuns, "PistolAutoGrip", "On: your free hand takes a pistol's grip from the side or\nbehind by itself. Off: squeeze the grip button to hold it.", "pistolgrip" },
-        { kWizGuns, "MagDropItems", "On: a magazine you drop keeps its rounds, pick it up to get\nthem back. Off: they go back to your ammo by themselves.", "dropmags" },
+        { kWizGuns, "MagDropItems", "Beta. On: a dropped magazine keeps its rounds, pick it up to\nget them back. Off: they return to your ammo by themselves.", "dropmags" },
         { kWizGuns, "HUD style", "Where health and ammo are shown. Wrists: health and ammo\nare on the inside of your wrists.", "hudstyle" },
         { kWizHands, "PickupMode", "By hand: point at an item, press Use and it flies to your hand.\nPush health and batteries into your chest to use them. Store ammo\nin your ammo pouch, or push a magazine straight into your gun.\nYou can also pull ammo out of guns that lie around.\nBoth: items are used at once when you grab or walk over them,\nand you can't pull ammo out of guns that lie around.", "pickup2" },
         { kWizHands, "DoorsBy", "By hand: grip a door handle, push it down and\nswing the door.", "doors" },
@@ -3185,7 +3189,7 @@ namespace
         if (is({ "AimMarker" }))
             return WizNeedsGunPick();   // the style picked sets it
         if (is({ "PickupGlow", "PickupCarryGlow" }))
-            return !PickupGrabOn();
+            return !PickupGrabOn() || (!g_PickupCarryGlow && is({ "PickupGlow" }));
         if (is({ "SnapTurnAngle" }))
             return !g_SnapTurning;
         if (is({ "TurnSpeed" }))

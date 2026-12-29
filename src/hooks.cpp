@@ -27535,7 +27535,7 @@ void Hooks::ApplyAutoSwitchPatches()
     }
 }
 
-// An item touched. With "Pick up items by: By hand" the player walking over it is no touch (vr_pickup.cpp).
+// An item touched. With "Picking up items: By hand" the player walking over it is no touch (vr_pickup.cpp).
 void __fastcall Hooks::dPickupTouch(void* item, void* edx, void* other)
 {
     (void)edx;

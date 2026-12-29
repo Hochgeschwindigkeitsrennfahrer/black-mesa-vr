@@ -1,4 +1,4 @@
-// Picking items up by hand (player row "Pick up items by", asked by the setup wizard; user 2026-12-13, after HL2VR's
+// Picking items up by hand (player row "Picking up items", asked by the setup wizard; user 2026-12-13, after HL2VR's
 // hand item pickup, items only): a hand that can press Use (the off hand; the gun hand with empty hands) points at an
 // ammo box, health kit, battery, grenade or weapon lying in reach; that item glows as the reload guides do (stylised
 // hologram outline, vr_hands.cpp), and Use makes it fly to that hand (user 2026-12-23), where it is taken. The take is
@@ -1377,7 +1377,7 @@ bool VR::PickupOnUsePress(bool left)
     return true;
 }
 
-// ---- Items put away by hand ("Pick up items by: By hand") ----
+// ---- Items put away by hand ("Picking up items: By hand") ----
 
 VR::StashPlace VR::ItemStashPlace(int index) const
 {

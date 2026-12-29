@@ -5,7 +5,7 @@
 
 namespace bmvr { bool IsBlueShift(); }
 
-// The item a gun's magazine, shell or rocket is once it lies on the floor (developer row "Dropped magazines as items (beta)").
+// The item a gun's magazine, shell or rocket is once it lies on the floor (developer row "Dropped magazines as items").
 // Not the .357: its loader and rounds stay as they were (user 2026-12-28).
 namespace AmmoItem
 {

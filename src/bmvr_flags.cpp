@@ -273,7 +273,7 @@ namespace bmvr
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
     std::atomic<float> g_MoveCmd[2]{};
     float g_PickupMode = 0.f;         // player row and setup page: 0 by hand (default, user 2026-12-29), 1 walk over, 2 both
-    bool g_PickupGlow = true;         // player row: the item pointed at lights up
+    bool g_PickupGlow = true;         // developer row: health, ammo and guns light up too (only with g_PickupCarryGlow)
     bool g_PickupCarryGlow = true;    // player row, on (user 2026-12-29)
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
