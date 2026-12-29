@@ -218,6 +218,7 @@ bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
     if (empty && !rounds)
         return false;
     // One that was dropped: its own rounds, without the pickup's sound, also past a full reserve (this reload takes them out).
+    const bool mapGun = StandInOf(mag) != nullptr;
     const int own = empty ? 0 : CreditDroppedMagazine(player, mag);
     const bool room = !empty && !own && ItemWanted(index);
     // A whole box of shells is not gone for the one that goes in.
@@ -239,9 +240,9 @@ bool VR::TakeHeldMagazineForGun(int weapon, int* rounds)
         *rounds = empty ? 0 : own ? own : -1;
     if (room)
         StashPutAway(h, index);
-    // One shell (or two) stays in the hand: heard, or the others seem lost (user 2026-12-30). With `room` the game's pickup
-    // plays it.
-    else if (weapon == MagReload::kWeaponShotgun && own > (bmvr::g_ShotgunTwoShells ? 2 : 1))
+    // One shell (or two) stays in the hand: heard, or the others seem lost (user 2026-12-30). With `room` and out of a gun
+    // the map placed (StandInServerTick) the game's pickup plays it.
+    else if (weapon == MagReload::kWeaponShotgun && !mapGun && own > (bmvr::g_ShotgunTwoShells ? 2 : 1))
         m_Game->PlayUiSound("items/ammo_pickup.wav");
     S.had[h] = false;
     S.mute[h] = true;
