@@ -27,7 +27,7 @@ namespace ServerDataMap
         BMVR_TRY
         {
             const unsigned char* fn = static_cast<const unsigned char*>(Vfn(ent, Offsets::kServerEntity_GetDataDescMapVtOff));
-            if (fn[0] == 0xB8 && fn[5] == 0xC3)
+            if (fn && fn[0] == 0xB8 && fn[5] == 0xC3)   // null: an entity just removed (an item picked up)
                 map = *reinterpret_cast<const void* const*>(fn + 1);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) { map = nullptr; }

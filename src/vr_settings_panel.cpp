@@ -3254,6 +3254,10 @@ namespace
             return !g_Roomscale || !g_RoomscaleLean || !g_RoomscaleCloser;
         if (is({ "DamageFlashStrength" }))
             return !g_DamageFlash;
+        if (is({ "VrNearZ" }))
+            return g_NearClipAdaptive;
+        if (is({ "NearClipMax", "NearClipMin", "NearClipStartCm", "NearClipFullCm", "NearClipMarginCm", "NearClipHandCm", "NearClipReleaseSec", "NearClipStep" }))
+            return !g_NearClipAdaptive;
         if (is({ "HandHudSize", "HandHudUp", "HandHudForward", "HandHudSide", "HandHudTilt", "HandHudRoll", "AmmoHudLayout", "AmmoHudScale", "HudLeadingZeros", "hudspot" }))
             return !g_HandHud || (g_VrWristHud && !is({ "HudLeadingZeros" }));   // the ammo is at the wrist too
         if (is({ "VrWristHudLook", "VrWristHudLevel", "VrWristHudArcsLevel" }))

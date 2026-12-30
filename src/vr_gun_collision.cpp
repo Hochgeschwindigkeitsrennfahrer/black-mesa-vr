@@ -246,9 +246,9 @@ namespace
         { { 32.5f, -23.6f, -10.2f }, { 40.9f, -16.1f, -9.3f }, 2.2f },
         { { 30.4f, -9.5f, -18.4f }, { 17.5f, -10.3f, -5.6f }, 2.3f },
     } },
-    // v_rpg: tube, left side, grips. Out: the thin sight on top.
+    // v_rpg: tube with room for the rocket's nose (x 43, always kept, loaded or not), left side, grips. Out: the thin sight on top.
     { "rpg", 3, {
-        { { -14.5f, -12.7f, -2.5f }, { 35.5f, -10.1f, -1.9f }, 3.1f },
+        { { -14.5f, -12.7f, -2.5f }, { 39.9f, -9.9f, -1.8f }, 3.1f },
         { { 12.4f, -7.6f, -1.3f }, { 31.4f, -7.0f, -5.5f }, 1.9f },
         { { 3.9f, -12.1f, -8.9f }, { 26.7f, -10.4f, -8.7f }, 2.5f },
     } },
@@ -259,12 +259,11 @@ namespace
         { { 22.7f, -1.0f, -14.1f }, { 37.0f, -3.9f, -10.6f }, 2.6f },
         { { 13.9f, -11.3f, -15.9f }, { 9.0f, -12.3f, -12.5f }, 3.2f },
     } },
-    // v_egon: middle, body, rear, hose side. Out: the handle on top.
-    { "gluon", 4, {
+    // v_egon: middle, body, rear. Out: the handle on top, the hose on the left (it held the gun off door frames).
+    { "gluon", 3, {
         { { -3.0f, -10.3f, -15.6f }, { 32.5f, -6.0f, -11.3f }, 2.2f },
         { { 23.2f, -10.2f, -11.4f }, { 32.3f, -5.5f, -11.4f }, 4.9f },
         { { -1.7f, -9.3f, -15.2f }, { 18.4f, -5.0f, -9.4f }, 4.0f },
-        { { 25.2f, 7.4f, -13.3f }, { 23.4f, -8.4f, -11.1f }, 1.9f },
     } },
     // v_hgun: top, body, left and right side.
     { "hgun", 4, {

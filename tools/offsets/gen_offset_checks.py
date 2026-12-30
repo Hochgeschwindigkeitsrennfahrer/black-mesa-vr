@@ -152,7 +152,7 @@ MODULE_OF = {n: m for m, names in MODULES.items() for n in names.split()}
 # logs): a failed check goes to the VR panel's Debug tab instead of the "VR MOD OUT OF DATE"
 # toast, since players lose nothing. Anything a player sees or feels stays out of this list.
 DEBUG_ONLY = set('''kEngineWorldBatchRva kEngineWorldStaticMeshesRva
-    kPixelVisQueryForViewRva kClientFrameStartRva kClientBuildTransformationsRva
+    kPixelVisQueryForViewRva kClientBuildTransformationsRva
     kClientParticleCollectionSimulateRva kClientParticleMgrSimulateRva kLensflareFractionRva'''.split())
 # Bytes the mod itself rewrites at run time (offset from the constant): wildcarded, so the check
 # passes before and after the patch (test al,4 <-> or al,4; je <-> jmp).

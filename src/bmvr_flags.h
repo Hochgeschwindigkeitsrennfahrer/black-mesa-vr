@@ -1468,7 +1468,7 @@ namespace bmvr
     // some depth precision far away. Only ever lowers the game's value.
     extern float g_VrNearZ;
     // Adaptive near clip (vr_near_clip.h, user 2026-12-30), instead of VrNearZ: NearClipMax with nothing near the face, down
-    // to NearClipMin as the held gun (its whole mesh) or a hand comes to the eyes. Off until tuned in the headset.
+    // to NearClipMin as the held gun (its whole mesh) or a hand comes to the eyes.
     extern bool g_NearClipAdaptive;
     extern float g_NearClipMin;
     extern float g_NearClipMax;

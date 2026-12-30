@@ -744,11 +744,11 @@ namespace bmvr
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
-    bool g_NearClipAdaptive = false;
-    float g_NearClipMin = 1.f;
+    bool g_NearClipAdaptive = true;
+    float g_NearClipMin = 2.5f;
     float g_NearClipMax = 7.f;
-    float g_NearClipStartCm = 35.f;
-    float g_NearClipFullCm = 10.f;
+    float g_NearClipStartCm = 10.f;   // tuned in the headset, user 2026-12-30
+    float g_NearClipFullCm = 5.f;
     float g_NearClipMarginCm = 2.f;
     float g_NearClipHandCm = 7.f;
     float g_NearClipReleaseSec = 0.3f;

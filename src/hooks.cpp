@@ -1296,8 +1296,11 @@ namespace
 
     using ClientFrameStartFn = void(__cdecl*)();
     ClientFrameStartFn g_OrigClientFrameStart = nullptr;
-    void __cdecl ClientFrameStartProf()
+    void DropHeldSequenceOnSwitch();
+    // Before the game animates its entities and fires their animation events.
+    void __cdecl ClientFrameStartHook()
     {
+        DropHeldSequenceOnSwitch();
         g_ClientFrameSeq.fetch_add(1, std::memory_order_relaxed);
         BMVR_PROF("client frame start (bones+particles)");
         g_OrigClientFrameStart();
@@ -1457,17 +1460,31 @@ static void InstallTramPoseHook(uintptr_t client)
     Game::logMsg("Tram lever: pose hook %s", ok ? "on" : "FAILED");
 }
 
+static void InstallClientFrameStartHook(uintptr_t client)
+{
+    if (g_OrigClientFrameStart)
+        return;
+    static const unsigned char kBytes[] = { 0x55, 0x8B, 0xEC, 0x51 };
+    auto* fn = reinterpret_cast<unsigned char*>(client + Offsets::kClientFrameStartRva);
+    if (std::memcmp(fn, kBytes, sizeof(kBytes)) != 0)
+    {
+        Game::logMsg("Client frame start: client+0x%X prologue MISMATCH (a gun switch can show a muzzle flash)", Offsets::kClientFrameStartRva);
+        Game::noteMissingOffset("client frame start (gun switch)");
+        return;
+    }
+    const bool ok = HookOrNote(fn, reinterpret_cast<void*>(&ClientFrameStartHook), &g_OrigClientFrameStart, "client frame start (gun switch)");
+    Game::logMsg("Client frame start hook %s", ok ? "on" : "FAILED");
+}
+
 static void InstallBoneParticleProf(uintptr_t client)
 {
-    if (!bmvr::g_PerfLog || g_OrigClientFrameStart)
+    if (!bmvr::g_PerfLog || g_OrigSetupBones)
         return;
     struct H { uint32_t rva; const unsigned char* bytes; size_t n; void* detour; void** orig; const char* name; };
-    static const unsigned char kFrame[] = { 0x55, 0x8B, 0xEC, 0x51 };
     static const unsigned char kBones[] = { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x68, 0x0E, 0x00, 0x00 };
     static const unsigned char kBuild[] = { 0x55, 0x8B, 0xEC, 0x81, 0xEC, 0x40, 0x01, 0x00, 0x00 };
     static const unsigned char kPcSim[] = { 0x55, 0x8B, 0xEC, 0x83, 0xEC, 0x30 };
     const H hooks[] = {
-        { Offsets::kClientFrameStartRva, kFrame, sizeof(kFrame), reinterpret_cast<void*>(&ClientFrameStartProf), reinterpret_cast<void**>(&g_OrigClientFrameStart), "frame start" },
         { Offsets::kClientSetupBonesRva, kBones, sizeof(kBones), reinterpret_cast<void*>(&SetupBonesProf), reinterpret_cast<void**>(&g_OrigSetupBones), "SetupBones" },
         { Offsets::kClientBuildTransformationsRva, kBuild, sizeof(kBuild), reinterpret_cast<void*>(&BuildTransformationsProf), reinterpret_cast<void**>(&g_OrigBuildTransformations), "BuildTransformations" },
         { Offsets::kClientParticleCollectionSimulateRva, kPcSim, sizeof(kPcSim), reinterpret_cast<void*>(&ParticleCollectionSimulateProf), reinterpret_cast<void**>(&g_OrigParticleCollectionSimulate), "CParticleCollection::Simulate" },
@@ -4570,6 +4587,7 @@ static void InstallPixelVisPerEye()
     InstallWaterInfoHook(client);
     InstallFarBubblesHook(client);
     InstallEngineWorldBatchStats();
+    InstallClientFrameStartHook(client);
     InstallBoneParticleProf(client);
     InstallParticleMgrSimulateHook(client);
     InstallTramPoseHook(client);
@@ -6108,15 +6126,73 @@ namespace
         return body;
     }
 
+    // The clip number the mod wrote into the held gun's viewmodel, and the game's own under it. The game sends only
+    // changes: when the next gun's clip had the number the last one had, ours stayed and the new gun played it. The
+    // gluon's idle is number 6, on the MP5 that is a shot: a muzzle flash at the switch (user 2026-12-30).
+    struct HeldSequence { void* vm = nullptr; const char* model = nullptr; int game = 0, written = 0; };
+    HeldSequence g_HeldSequence;
+
+    void WriteViewmodelSequence(void* viewmodel, int seq)
+    {
+        const char* model = nullptr;
+        if (Hooks::m_Game && viewmodel == static_cast<void*>(Hooks::m_Game->GetViewModelEntity()))
+            model = Hooks::m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(viewmodel));
+        BMVR_TRY
+        {
+            int& now = *reinterpret_cast<int*>(static_cast<char*>(viewmodel) + kViewmodelSequence);
+            if (model)
+            {
+                HeldSequence& h = g_HeldSequence;
+                if (h.vm != viewmodel || h.model != model || h.written != now)
+                    h.game = now;
+                h.vm = viewmodel;
+                h.model = model;
+                h.written = seq;
+            }
+            now = seq;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+
+    void DropHeldSequenceOnSwitch()
+    {
+        HeldSequence& h = g_HeldSequence;
+        if (!h.vm || !Hooks::m_Game)
+            return;
+        void* vm = Hooks::m_Game->GetViewModelEntity();
+        if (vm != h.vm)
+        {
+            h = {};
+            return;
+        }
+        const char* model = Hooks::m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(vm));
+        if (!model || model == h.model)
+            return;
+        int now = -1;
+        BMVR_TRY
+        {
+            int& seq = *reinterpret_cast<int*>(static_cast<char*>(vm) + kViewmodelSequence);
+            now = seq;
+            if (now == h.written)
+                seq = h.game;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+        static int s_log;
+        if (s_log++ < 60)
+            Game::logMsg("Gun switch to %s: clip %d (ours for the last gun %d, the game's %d)%s", model, now, h.written, h.game,
+                now == h.written && now != h.game ? ", ours taken back" : "");
+        h = {};
+    }
+
     void ForceViewmodelIdlePose(void* viewmodel, unsigned char* hdr)
     {
         if (!viewmodel)
             return;
         const int idle = FindIdleSequence(hdr);
+        if (idle >= 0)
+            WriteViewmodelSequence(viewmodel, idle);
         BMVR_TRY
         {
-            if (idle >= 0)
-                *reinterpret_cast<int*>(static_cast<char*>(viewmodel) + kViewmodelSequence) = idle;
             *reinterpret_cast<float*>(static_cast<char*>(viewmodel) + kViewmodelCycle) = 0.f;
             *reinterpret_cast<float*>(static_cast<char*>(viewmodel) + kViewmodelPlaybackRate) = 0.f;
         }
@@ -6166,9 +6242,9 @@ namespace
             ForceViewmodelIdlePose(viewmodel, hdr);
             return;
         }
+        WriteViewmodelSequence(viewmodel, s_seq);
         BMVR_TRY
         {
-            *reinterpret_cast<int*>(static_cast<char*>(viewmodel) + kViewmodelSequence) = s_seq;
             *reinterpret_cast<float*>(static_cast<char*>(viewmodel) + kViewmodelCycle) = 0.f;
             *reinterpret_cast<float*>(static_cast<char*>(viewmodel) + kViewmodelPlaybackRate) = 0.f;
         }
@@ -6365,9 +6441,9 @@ namespace
             MagReload::g_ScrubActive.store(scrubSeq >= 0, std::memory_order_relaxed);
             if (scrubSeq >= 0)
             {
+                WriteViewmodelSequence(viewmodel, scrubSeq);
                 BMVR_TRY
                 {
-                    *reinterpret_cast<int*>(static_cast<char*>(viewmodel) + kViewmodelSequence) = scrubSeq;
                     *reinterpret_cast<float*>(static_cast<char*>(viewmodel) + kViewmodelCycle) = scrubCycle;
                     *reinterpret_cast<float*>(static_cast<char*>(viewmodel) + kViewmodelPlaybackRate) = 0.f;
                 }
@@ -6600,10 +6676,10 @@ namespace
             if (!crossbowUnloaded && crossbowHdr && !xbowDrawnByMod && std::strcmp(lb, "idle_unloaded") == 0)
             {
                 const int idle = FindIdleSequence(hdr);
+                if (idle >= 0)
+                    WriteViewmodelSequence(viewmodel, idle);
                 BMVR_TRY
                 {
-                    if (idle >= 0)
-                        *reinterpret_cast<int*>(static_cast<char*>(viewmodel) + kViewmodelSequence) = idle;
                     *reinterpret_cast<float*>(static_cast<char*>(viewmodel) + kViewmodelCycle) = 0.f;
                     *reinterpret_cast<float*>(static_cast<char*>(viewmodel) + kViewmodelPlaybackRate) = 1.f;
                 }
