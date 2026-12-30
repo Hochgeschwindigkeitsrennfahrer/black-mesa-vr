@@ -5681,6 +5681,7 @@ namespace
 
     const char* StudioRelString(const unsigned char* base, int rel);
     bool StudioHdrMatchesModel(unsigned char* hdr, const char* model);
+    unsigned char* StudioHdrOfModel(const char* model);
     bool ClassicXbowHdr(unsigned char* hdr);
     bool ClassicPackHdr(const unsigned char* hdr);
 
@@ -6165,6 +6166,30 @@ namespace
         if (!viewmodel || !Hooks::m_VR || !Hooks::m_VR->IsGameplayEligible())
             return;
         unsigned char* hdr = g_LastViewmodelStudioHdr;
+        // Right after a switch the last drawn model is still the previous gun's. Reading the new gun's clip number in
+        // that one's list left its draw clip on for a frame (crossbow sideways), or took the MP5's draw (9) for the
+        // gluon's lowered clip and wrote the gluon's idle, 6: a shot on the MP5, with its muzzle flash (user
+        // 2026-12-30). Ask for its own model then.
+        bool switched = false;
+        if (Hooks::m_Game && viewmodel == static_cast<void*>(Hooks::m_Game->GetViewModelEntity()) && bmvr::g_TestGunSwitch != 2)
+        {
+            static unsigned char* s_hdr = nullptr;
+            static const char* s_model = nullptr;
+            static bool s_match = false;
+            const char* model = Hooks::m_Game->GetEntityModelName(static_cast<C_BaseEntity*>(viewmodel));
+            if (hdr != s_hdr || model != s_model)
+            {
+                s_hdr = hdr;
+                s_model = model;
+                s_match = StudioHdrMatchesModel(hdr, model);
+            }
+            if (!s_match)
+                if (unsigned char* own = StudioHdrOfModel(model))
+                {
+                    hdr = own;
+                    switched = true;
+                }
+        }
         int seq = 0;
         BMVR_TRY
         {
@@ -6315,7 +6340,7 @@ namespace
                 s_cmpModel = vmModel;
                 s_cmpMatch = StudioHdrMatchesModel(hdr, vmModel);
             }
-            if (s_lc.equip || !s_cmpMatch)
+            if (s_lc.equip || !s_cmpMatch || switched)
                 s_switchUntil = now + 150;
             Hooks::m_VR->NoteViewmodelBeamHidden(beamHide || now < s_loweredUntil || now < s_switchUntil);
             // Same 300 ms tail for the clip state: idle blends in from the
@@ -14430,12 +14455,38 @@ namespace
     };
     constexpr int kPrepatchViewmodelCount = static_cast<int>(sizeof(kPrepatchViewmodels) / sizeof(kPrepatchViewmodels[0]));
 
+    // The loaded studio header of a model by name; null when it is not loaded or the slot is not recognised.
+    int g_StudiomodelSlotState = 0;   // 0 unchecked, 1 ok, -1 prologue mismatch
+    unsigned char* StudioHdrOfModel(const char* name)
+    {
+        IModelInfo* mi = Hooks::m_Game ? Hooks::m_Game->m_ModelInfo : nullptr;
+        if (!mi || !name || !name[0] || g_StudiomodelSlotState < 0)
+            return nullptr;
+        using GetStudiomodelFn = void*(__thiscall*)(void*, void*);
+        unsigned char* hdr = nullptr;
+        BMVR_TRY
+        {
+            void** vt = *reinterpret_cast<void***>(mi);
+            const auto getStudio = reinterpret_cast<GetStudiomodelFn>(vt[kModelInfoGetStudiomodelSlot]);
+            if (g_StudiomodelSlotState == 0)
+                g_StudiomodelSlotState = std::memcmp(reinterpret_cast<const void*>(getStudio), kGetStudiomodelPrologue,
+                    sizeof(kGetStudiomodelPrologue)) == 0 ? 1 : -1;
+            const int idx = g_StudiomodelSlotState > 0 ? mi->GetModelIndex(name) : 0;
+            if (void* model = idx > 0 ? mi->GetModel(idx) : nullptr)
+                hdr = AsStudioHdr(getStudio(mi, model));
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            hdr = nullptr;
+        }
+        return hdr;
+    }
+
     void PrepatchViewmodelHeaders()
     {
         static unsigned s_gen = 0;
         static unsigned s_done = 0;          // bit per kPrepatchViewmodels entry
         static ULONGLONG s_nextMs = 0;
-        static int s_slotState = 0;          // 0 unchecked, 1 ok, -1 prologue mismatch
         const unsigned gen = g_VmPrepatchGen.load(std::memory_order_acquire);
         if (gen != s_gen)
         {
@@ -14445,25 +14496,11 @@ namespace
         }
         constexpr unsigned kAll = (1u << kPrepatchViewmodelCount) - 1u;
         const ULONGLONG now = GetTickCount64();
-        if (s_done == kAll || now < s_nextMs || s_slotState < 0 || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
+        if (s_done == kAll || now < s_nextMs || g_StudiomodelSlotState < 0 || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
             return;
         s_nextMs = now + 1000;
-        IModelInfo* mi = Hooks::m_Game->m_ModelInfo;
-        using GetStudiomodelFn = void*(__thiscall*)(void*, void*);
-        GetStudiomodelFn getStudio = nullptr;
-        BMVR_TRY
-        {
-            void** vt = *reinterpret_cast<void***>(mi);
-            getStudio = reinterpret_cast<GetStudiomodelFn>(vt[kModelInfoGetStudiomodelSlot]);
-            if (s_slotState == 0)
-                s_slotState = std::memcmp(reinterpret_cast<const void*>(getStudio), kGetStudiomodelPrologue,
-                    sizeof(kGetStudiomodelPrologue)) == 0 ? 1 : -1;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            s_slotState = -1;
-        }
-        if (s_slotState < 0)
+        StudioHdrOfModel(kPrepatchViewmodels[0]);
+        if (g_StudiomodelSlotState < 0)
         {
             Game::logMsg("WARNING: IVModelInfoClient::GetStudiomodel (slot %d) not recognised after a game update: "
                 "gun admire/fidget/reload sounds are muted only from each gun's first draw. Please report this.",
@@ -14475,18 +14512,7 @@ namespace
         {
             if (s_done & (1u << i))
                 continue;
-            unsigned char* hdr = nullptr;
-            BMVR_TRY
-            {
-                const int idx = mi->GetModelIndex(kPrepatchViewmodels[i]);
-                void* model = idx > 0 ? mi->GetModel(idx) : nullptr;
-                if (model)
-                    hdr = AsStudioHdr(getStudio(mi, model));
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                hdr = nullptr;
-            }
+            unsigned char* hdr = StudioHdrOfModel(kPrepatchViewmodels[i]);
             if (!hdr)
                 continue;
             s_done |= 1u << i;
@@ -22481,6 +22507,17 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     {
                         const Vector d = drawnMuzzle - o;
                         m_VR->NoteDrawnMuzzleLocal(Vector(d.Dot(gf), d.Dot(gr), d.Dot(gu)));
+                        if (bmvr::g_TestGunSwitch && m_VR->m_StereoEye != 2)
+                        {
+                            static unsigned char* s_hdr = nullptr;
+                            static int s_n = 0;
+                            if (s_hdr != hdr)
+                                s_n = 0;
+                            s_hdr = hdr;
+                            if (++s_n <= 12 || s_n == 60)
+                                Game::logMsg("gun switch test: %s mode %d draw %d muzzle %.1f %.1f %.1f", modelName ? modelName : "?",
+                                    bmvr::g_TestGunSwitch, s_n, d.Dot(gf), d.Dot(gr), d.Dot(gu));
+                        }
                     }
                 }
                 if (m_VR->m_VmClass.crowbar)

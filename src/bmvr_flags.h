@@ -1452,6 +1452,8 @@ namespace bmvr
     // scale). Lower = guns/hands held at the face clip later (sights), at
     // some depth precision far away. Only ever lowers the game's value.
     extern float g_VrNearZ;
+    // Fake runtime only (key gunswitch): 1 = log the gun's drawn pose after a switch, 2 = also without the switch fixes.
+    extern int g_TestGunSwitch;
     // Subtitles / closed captions (panel GENERAL > VIEW, saved): CaptionHeight
     // moves the head-locked caption layer up (+) / down (-) in degrees,
     // CaptionScale sizes it around the caption text. Both relative to a
