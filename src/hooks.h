@@ -203,6 +203,7 @@ public:
     static inline Hook<tDrawViewModelList> hkDrawViewModelList;
     static inline Hook<tGetCursorPos> hkGetCursorPos;
     static inline Hook<tSetCursorPos> hkSetCursorPos;
+    static inline Hook<BOOL(WINAPI*)(HWND)> hkIsIconic;
     static inline Hook<tEndFrame> hkEndFrame;
     static inline Hook<tTraceRay> hkTraceRay;
     static inline Hook<tImpulseCommands> hkImpulseCommands;
@@ -318,6 +319,8 @@ public:
     static void __fastcall dDrawViewModelList(void* ecx, void* edx, void* list, int flags);
     static BOOL WINAPI dGetCursorPos(LPPOINT point);
     static BOOL WINAPI dSetCursorPos(int x, int y);
+    static BOOL WINAPI dIsIconic(HWND window);
+    static inline std::atomic<bool> s_TellMinimised{ false };   // test command bmvr_minimise 2: the game's own way
     static void __fastcall dEndFrame(void* ecx, void* edx);
     static void __fastcall dTraceRay(void* ecx, void* edx, const Ray_t& ray, unsigned int fMask, CTraceFilter* filter, CGameTrace* pTrace);
     static void __fastcall dImpulseCommands(void* ecx, void* edx);
