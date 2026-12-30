@@ -1,5 +1,5 @@
 # Black Mesa VR
-<a href="https://www.youtube.com/watch?v=L-oPvayEqik">
+<a href="https://youtube.com/watch?v=SyoCSsr9ar4">
   <img src="docs/images/overview-video.jpg" alt="Black Mesa VR overview video on YouTube" width="90%">
 </a>
 
