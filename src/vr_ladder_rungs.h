@@ -22,10 +22,14 @@ namespace bmvr::staticprops
     // (the lever cabinet's cover door and handle): an invisible slab in empty
     // air, no wall for the hands and the gun. Found with the ladder props,
     // in the same read of the map's static prop lump.
+    // And the open gun rack: its collision is one closed block, its guns and
+    // ammo lie inside (user 2026-12-30, bm_c2a5g; 124 racks in 16 maps).
     bool HasMisplaced();
     // True for such a prop's handle entity, as the engine gives it to a trace
     // filter of type TRACE_EVERYTHING_FILTER_PROPS. Any other entity: false.
     bool IsMisplaced(const void* handleEntity);
+    // Any static prop's index in the map's lump from its handle entity, as above; -1 = something else.
+    int IndexOf(const void* handleEntity);
 
     // Static props that look solid but let shots through (their model's contents
     // are "grate"): the concrete fences around Surface Tension. index = the

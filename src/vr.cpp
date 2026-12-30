@@ -6599,6 +6599,7 @@ bool VR::HandleRestoreCommand(const char* cmd)
 //                       looks at that world point, horizontally; logs the
 //                       head pitch that would look at it and the distance
 //   bmvr_where          log body, eye, view angles, turn offset, both hands
+//   bmvr_minimise <1|2> minimise the game window for 10 s; 2 = and let the game know (dIsIconic)
 // After bmvr_face with fake hmd yaw 0, the target is straight ahead: tracking
 // +x (fake hmd / left / right x) walks or reaches toward it.
 bool VR::HandleAimCommand(const char* cmd)
@@ -6607,6 +6608,20 @@ bool VR::HandleAimCommand(const char* cmd)
     static const char kWhere[] = "bmvr_where";
     if (!cmd || !m_Game)
         return false;
+    int minimise = 0;
+    if (std::sscanf(cmd, "bmvr_minimise %d", &minimise) == 1)
+    {
+        // By itself back after 10 s: with 2 no command is read any more.
+        std::thread([tell = minimise == 2, window = bmvr::GameWindow()] {
+            Hooks::s_TellMinimised = tell;
+            ShowWindowAsync(window, SW_MINIMIZE);
+            Sleep(10000);
+            ShowWindowAsync(window, SW_RESTORE);
+            Sleep(1000);
+            Hooks::s_TellMinimised = false;
+        }).detach();
+        return true;
+    }
     const bool face = std::strncmp(cmd, kFace, sizeof(kFace) - 1) == 0;
     if (!face && std::strncmp(cmd, kWhere, sizeof(kWhere) - 1) != 0)
         return false;

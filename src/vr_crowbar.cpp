@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "vr_ladder_rungs.h"
 #include "game.h"
 #include "sdk.h"
 #include "trace.h"
@@ -623,7 +624,20 @@ void VR::UpdateCrowbarMelee()
     C_BaseEntity* player = nullptr;
     if (m_Game->m_EngineClient)
         player = m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer());
-    CTraceFilterSkipSelf filter(player, 0);
+    // The bar as drawn goes through these too (HandWallFilter): no strike on an open gun rack's unseen front.
+    class StrikeFilter : public CTraceFilterSkipSelf
+    {
+    public:
+        using CTraceFilterSkipSelf::CTraceFilterSkipSelf;
+        TraceType GetTraceType() const override
+        {
+            return bmvr::staticprops::HasMisplaced() ? TraceType::TRACE_EVERYTHING_FILTER_PROPS : TraceType::TRACE_EVERYTHING;
+        }
+        bool ShouldHitEntity(IHandleEntity* e, int mask) override
+        {
+            return CTraceFilterSkipSelf::ShouldHitEntity(e, mask) && !bmvr::staticprops::IsMisplaced(e);
+        }
+    } filter(player, 0);
     CGameTrace tr{};
     tr.fraction = 1.f;
     tr.m_pEnt = nullptr;

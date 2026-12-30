@@ -362,7 +362,7 @@ namespace
 
     // Lump indices of the static props with misplaced collision (see
     // bmvr::staticprops). Written at map load, read by the hand / gun traces.
-    constexpr int kMisplacedMax = 64;   // most in one map: 7 (bs_c2m0d)
+    constexpr int kMisplacedMax = 128;   // 124 gun racks in all maps together
     std::atomic<int> g_Misplaced[kMisplacedMax]{};
     std::atomic<int> g_MisplacedCount{ 0 };
 
@@ -402,7 +402,10 @@ namespace
         std::string n(path, len);
         for (char& ch : n)
             ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
-        return n.find("faf_lever_cover.mdl") != std::string::npos || n.find("faf_lever_handle.mdl") != std::string::npos;
+        for (const char* model : { "faf_lever_cover.mdl", "faf_lever_handle.mdl", "props_blackmesa/gunrack.mdl" })
+            if (n.find(model) != std::string::npos)
+                return true;
+        return false;
     }
 
     void Load(const char* map, std::vector<bmvr::ladders::Rung>& rungs)
@@ -501,7 +504,7 @@ namespace
             Game::logMsg("Static props: %s: %d solid-looking prop(s) that let shots through (the aim marker stops on them)",
                 map, static_cast<int>(solidGrates.size()));
         if (misplacedProps)
-            Game::logMsg("Static props: %s: hands and gun pass %d lever cabinet part(s) with misplaced collision (first: prop %d)",
+            Game::logMsg("Static props: %s: hands and gun pass %d lever cabinet part(s) / gun rack(s) with wrong collision (first: prop %d)",
                 map, misplacedProps, g_Misplaced[0].load(std::memory_order_relaxed));
     }
 
@@ -663,26 +666,31 @@ namespace bmvr::staticprops
         return std::binary_search(g_SolidLookingGrates.begin(), g_SolidLookingGrates.end(), index);
     }
 
-    bool IsMisplaced(const void* handleEntity)
+    int IndexOf(const void* handleEntity)
     {
-        const int n = g_MisplacedCount.load(std::memory_order_acquire);
-        if (!handleEntity || n <= 0)
-            return false;
+        if (!handleEntity)
+            return -1;
         // IHandleEntity::GetRefEHandle (vtable slot 2) returns a reference to
         // the handle. A static prop's is 0x40000000 | its index in the map's
         // lump (engine.dll CStaticProp::Init, CStaticPropMgr::IsStaticProp).
         using tGetRefEHandle = const unsigned int*(__thiscall*)(const void*);
         const auto vtbl = *static_cast<void* const* const*>(handleEntity);
         const unsigned int* handle = reinterpret_cast<tGetRefEHandle>(vtbl[2])(handleEntity);
-        if (!handle || (*handle & 0xFFFFE000u) != 0x40000000u)
+        return handle && (*handle & 0xFFFFE000u) == 0x40000000u ? static_cast<int>(*handle & 0x1FFFu) : -1;
+    }
+
+    bool IsMisplaced(const void* handleEntity)
+    {
+        const int n = g_MisplacedCount.load(std::memory_order_acquire);
+        const int index = n > 0 ? IndexOf(handleEntity) : -1;
+        if (index < 0)
             return false;
-        const int index = static_cast<int>(*handle & 0x1FFFu);
         for (int i = 0; i < n; ++i)
             if (g_Misplaced[i].load(std::memory_order_relaxed) == index)
             {
                 static std::atomic<int> s_logged{ -1 };
                 if (s_logged.exchange(index) != index)
-                    Game::logMsg("Static props: hand / gun passes lever cabinet part, prop %d", index);
+                    Game::logMsg("Static props: hand / gun passes lever cabinet part or gun rack, prop %d", index);
                 return true;
             }
         return false;

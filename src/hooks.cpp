@@ -4690,6 +4690,7 @@ Hooks::Hooks(Game* game)
     enableIfReady(hkDrawViewModelList, "DrawViewModelList");
     enableIfReady(hkGetCursorPos, "GetCursorPos");
     enableIfReady(hkSetCursorPos, "SetCursorPos");
+    enableIfReady(hkIsIconic, "IsIconic");
     enableIfReady(hkEndFrame, "EndFrame");
     enableIfReady(hkTraceRay, "TraceRay");
 }
@@ -4742,6 +4743,7 @@ int Hooks::initSourceHooks()
         // Wine that warp lands while the pointer is over the game window even
         // when another app has focus: hovering the window traps the cursor.
         hkSetCursorPos.createHook((LPVOID)GetProcAddress(user32, "SetCursorPos"), &dSetCursorPos);
+        hkIsIconic.createHook((LPVOID)GetProcAddress(user32, "IsIconic"), &dIsIconic);
     }
     create(hkAdjustEngineViewport, o.AdjustEngineViewport, &dAdjustEngineViewport, "AdjustEngineViewport");
     create(hkViewport, o.Viewport, &dViewport, "Viewport");
@@ -19830,6 +19832,20 @@ BOOL WINAPI Hooks::dGetCursorPos(LPPOINT point)
         m_VR->m_CursorHookPassSec.fetch_add(1, std::memory_order_relaxed);
     }
     return hkGetCursorPos.fOriginal ? hkGetCursorPos.fOriginal(point) : FALSE;
+}
+
+// The game stops presenting while its window is minimised (shaderapidx9 asks IsIconic every frame). The eyes were drawn on,
+// but everything that runs once per finished frame stood still: buttons, menu, per-frame resets (user 2026-12-30). In VR
+// nobody looks at that window, so the game never hears of it.
+BOOL WINAPI Hooks::dIsIconic(HWND window)
+{
+    const BOOL iconic = hkIsIconic.fOriginal ? hkIsIconic.fOriginal(window) : FALSE;
+    if (!m_VR || !m_VR->m_IsVREnabled || !window || window != bmvr::GameWindow())
+        return iconic;
+    static std::atomic<int> s_was{ 0 };
+    if (s_was.exchange(iconic ? 1 : 0, std::memory_order_relaxed) != (iconic ? 1 : 0))
+        Game::logMsg("Game window %s", iconic ? "minimised: the game goes on as if it were not" : "no longer minimised");
+    return s_TellMinimised.load(std::memory_order_relaxed) ? iconic : FALSE;
 }
 
 BOOL WINAPI Hooks::dSetCursorPos(int x, int y)

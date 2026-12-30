@@ -19,6 +19,7 @@
 #include "bmvr_seh.h"
 #include "server_datamap.h"
 #include "vr_heavy_props.h"
+#include "vr_ladder_rungs.h"
 #include "vr_prop_grip_game.h"
 #include "vr_phys.h"
 #include <algorithm>
@@ -103,19 +104,67 @@ namespace
         return door;
     }
 
+    // The static props whose collision a thing lies in. Open racks, trunks, crates and rocks often have one closed shape,
+    // and it hid their own guns and ammo (user 2026-12-30, .357 rack on bm_c2a5g). 220 pickups in the stock maps lie in
+    // one, and the drawn model hides none of them (tools/blocked_pickups.py).
+    struct PropsAround
+    {
+        int props[8]; int n = 0;
+        bool Has(int prop) const { return std::find(props, props + n, prop) != props + n; }
+
+        PropsAround(Game* game, const Vector& at)
+        {
+            // Asked about every prop near the point (only = -1: takes none, notes them), then each by itself.
+            class Near : public CTraceFilter
+            {
+            public:
+                Near() : CTraceFilter(nullptr, 0) {}
+                TraceType GetTraceType() const override { return TraceType::TRACE_EVERYTHING_FILTER_PROPS; }
+                bool ShouldHitEntity(IHandleEntity* e, int) override
+                {
+                    const int prop = bmvr::staticprops::IndexOf(e);
+                    if (only < 0 && prop >= 0 && n < 8 && std::find(seen, seen + n, prop) == seen + n)
+                        seen[n++] = prop;
+                    return prop >= 0 && prop == only;
+                }
+                int seen[8]; int n = 0, only = -1;
+            } filter;
+            Ray_t ray;
+            ray.Init(at, at + Vector(0.f, 0.f, 0.1f));
+            CGameTrace tr{};
+            game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &tr);
+            if (tr.startsolid)   // in the world itself
+                return;
+            for (int i = 0; i < filter.n; ++i)
+            {
+                filter.only = filter.seen[i];
+                CGameTrace in{};
+                in.fraction = 1.f;
+                game->m_EngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &in);
+                if (in.startsolid)
+                    props[n++] = filter.only;
+            }
+        }
+    };
+
     // Line of sight: the world and its brush entities (doors, glass, crates of brushes; user 2026-12-23: items glowed
     // behind them). Other props and items do not hide it.
     class SightFilter : public CTraceFilter
     {
     public:
-        explicit SightFilter(Game* game) : CTraceFilter(nullptr, 0), m_Game(game) {}
+        explicit SightFilter(Game* game, const PropsAround* open = nullptr) : CTraceFilter(nullptr, 0), m_Game(game), m_Open(open) {}
+        // The engine asks about static props only with this type; without it they all hide what is behind them.
+        TraceType GetTraceType() const override { return TraceType::TRACE_EVERYTHING_FILTER_PROPS; }
         bool ShouldHitEntity(IHandleEntity* e, int) override
         {
+            if (const int prop = bmvr::staticprops::IndexOf(e); prop >= 0)
+                return !bmvr::staticprops::IsMisplaced(e) && !(m_Open && m_Open->Has(prop));
             const char* m = e ? m_Game->GetEntityModelName(reinterpret_cast<C_BaseEntity*>(e)) : nullptr;
             return m && m[0] == '*';
         }
     private:
         Game* m_Game;
+        const PropsAround* m_Open;
     };
 
     // Doors made of a model, asked of the server: with the client's trace the locker still did not hide its battery
@@ -157,9 +206,9 @@ namespace
                 tr.fraction * 100.f, tr.startsolid ? 1 : 0, tr.m_pEnt && IsModelDoor(game, tr.m_pEnt) ? 1 : 0, from.x, from.y, from.z);
     }
 
-    void TraceSight(Game* game, const Vector& from, const Vector& to, CGameTrace& tr)
+    void TraceSight(Game* game, const Vector& from, const Vector& to, CGameTrace& tr, const PropsAround* open = nullptr)
     {
-        SightFilter world(game);
+        SightFilter world(game, open);
         Ray_t ray;
         ray.Init(from, to);
         tr.fraction = 1.f;
@@ -248,8 +297,28 @@ namespace
             return false;
         if (tr.startsolid || tr.fraction >= 1.f)
             return true;
-        const Vector hit = from + (to - from) * tr.fraction;
-        return box ? HeavyProps::Gap({ hit.x, hit.y, hit.z }, *box) <= 1.f : (hit - centre).Length() <= r + 1.f;
+        auto reached = [&] {
+            const Vector hit = from + (to - from) * tr.fraction;
+            return tr.fraction >= 1.f || (box ? HeavyProps::Gap({ hit.x, hit.y, hit.z }, *box) <= 1.f : (hit - centre).Length() <= r + 1.f);
+        };
+        if (reached())
+            return true;
+        if (!tr.hitbox)   // not a static prop
+            return false;
+        const PropsAround open(game, centre);
+        if (!open.n)
+            return false;
+        tr = {};
+        TraceSight(game, from, to, tr, &open);
+        const bool seen = reached();
+        static int s_prop = -1, s_logs = 0;
+        if (seen && open.props[0] != s_prop && s_logs < 40)
+        {
+            s_prop = open.props[0];
+            ++s_logs;
+            Game::logMsg("Pickup sight: thing at (%.0f,%.0f,%.0f) lies inside prop %d's collision, which does not hide it", centre.x, centre.y, centre.z, s_prop);
+        }
+        return seen;
     }
 
     // The point of the box the hand points at: the nearest one to its aim line, beside the centre.
