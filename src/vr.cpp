@@ -20884,7 +20884,8 @@ void VR::ApplyTwoHandWeaponAim()
     const float enterR1 = enterBase * refScale;
     // Hold zone stays a bit larger than the grab zone, or a big grab zone
     // would let go right after the squeeze.
-    const float stayR = (std::max)((pistol ? 0.14f : 0.12f) * scale, enterR + 0.03f * scale);
+    const float farSide = zoneTune.farSide * 0.01f * scale;
+    const float stayR = (std::max)((pistol ? 0.14f : 0.12f) * scale, enterR + farSide + 0.03f * scale);
     const float slop = 0.04f * scale;
     const float railHu = m_VmClass.offhandRailMeters * scale;
     const float alongMin = gx - slop;
@@ -20934,6 +20935,7 @@ void VR::ApplyTwoHandWeaponAim()
             supH[i] = (std::max)(base[i] + zoneTune.ext[i] * cmS, 0.2f * cmS);
             supH1[i] = (std::max)(base1[i] + zoneTune.ext[i] * cmS, 0.2f * cmS);
         }
+        supH[leftHanded ? 2 : 3] += farSide;
     }
     const float supC1[3] = { pistol ? gx : (alongMin + alongMax1) * 0.5f, gy, gz };
     const float supHand[3] = { along, dz.Dot(ZR), dz.Dot(ZU) };
@@ -20992,7 +20994,7 @@ void VR::ApplyTwoHandWeaponAim()
     // the bigger zone itself (a squeeze there takes the gun).
     m_SupportNearGun.store(m_TwoHandActive || distToGrip < stayR1 + slop
         || (!pistol && lat < stayR1 && along >= alongMin - slop && along <= alongMax1 + slop)
-        || (gripScale > 1.f && (inSupport || inUnder)),
+        || ((gripScale > 1.f || farSide > 0.f) && (inSupport || inUnder)),
         std::memory_order_release);
 
     // One light buzz in the support hand when it reaches the spot where a

@@ -16,6 +16,9 @@ namespace bmvr::grabzones
         // Each side of the box on its own, cm added to the zone's half size:
         // back, front, left, right, down, up.
         float ext[6] = { 0.f, 0.f, 0.f, 0.f, 0.f, 0.f };
+        // kSupport only: cm added on the gun hand's side alone (right, left-handed: left, the gun is mirrored).
+        // Takes the gun, but never a squeeze from the bolt / magazine (not in the 1x score).
+        float farSide = 0.f;
     };
     // Box test: 0 at the centre, 1 on its surface (each side with its own
     // half size: base * size + ext, cm -> units by cm).
