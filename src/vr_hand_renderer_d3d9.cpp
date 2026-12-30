@@ -1509,7 +1509,9 @@ bool VrHandRendererD3D9::DrawGhost(
         if (FAILED(r))
             hr = r;
     };
+    DWORD stencilMask = 0xFFu;
     auto stencilState = [&](D3DCMPFUNC func, DWORD ref, DWORD mask, DWORD writeMask, D3DSTENCILOP op) {
+        stencilMask = mask;
         device->SetRenderState(D3DRS_STENCILENABLE, TRUE);
         device->SetRenderState(D3DRS_STENCILFUNC, func);
         device->SetRenderState(D3DRS_STENCILREF, ref);
@@ -1521,7 +1523,8 @@ bool VrHandRendererD3D9::DrawGhost(
     };
     const DWORD rgb = D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE;
     // Depth-tested: what the gun (or a hand) covers is drawn at occludedDim.
-    const bool depthDim = params.occludedDim < 0.999f;
+    // Behind the off hand (its pixels marked with the VR-hand bit): not drawn.
+    const bool depthDim = params.occludedDim < 0.999f || params.behindHandMask;
     const float dim = std::clamp(params.occludedDim, 0.f, 1.f);
     auto depth = [&](bool on) {
         device->SetRenderState(D3DRS_ZENABLE, on ? TRUE : FALSE);
@@ -1540,8 +1543,10 @@ bool VrHandRendererD3D9::DrawGhost(
             pass(inflateCm, mode, strength, ringPlace);
             device->SetPixelShaderConstantF(6, kEverywhere, 1);
             depth(false);
-            if (dim > 0.f)
-                pass(inflateCm, mode, strength * dim, ringPlace);
+            if (params.behindHandMask)
+                device->SetRenderState(D3DRS_STENCILMASK, stencilMask | kVrHandOcclusionStencilBit);
+            pass(inflateCm, mode, strength * dim, ringPlace);
+            device->SetRenderState(D3DRS_STENCILMASK, stencilMask);
         }
         else
             pass(inflateCm, mode, strength, ringPlace);
@@ -1592,7 +1597,7 @@ bool VrHandRendererD3D9::DrawGhost(
         }
         // 6. Leave the stencil as it was found (bits zero).
         depth(false);
-        const HRESULT z = ZeroStencilBits(device, vp, kGhostBits);
+        const HRESULT z = ZeroStencilBits(device, vp, kGhostBits | (params.behindHandMask ? kVrHandOcclusionStencilBit : 0u));
         if (FAILED(z))
             hr = z;
     }

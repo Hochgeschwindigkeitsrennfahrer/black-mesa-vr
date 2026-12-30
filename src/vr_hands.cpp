@@ -2654,13 +2654,18 @@ bool BmVrGloves::DrawForEye(
 
     // Reload guide (vr_reload_ghost.h): the part the next manual-reload step
     // needs, as an orange hologram on the gun, from the bone matrices the
-    // viewmodel was drawn with this frame. Drawn before the gloves, so a
-    // glove in front of it (the hand bringing the magazine) covers it.
+    // viewmodel was drawn with this frame. It shines through the gun, not
+    // through the off hand (user 2026-12-30). The game draws that hand with
+    // the gun, so depth alone cannot tell them apart: the glove's own mesh
+    // at the same pose marks it (offHandMask, filled by the glove loop).
     // The guide switches on like an old bulb (a few flickers, then up to
     // full) and off like an old TV (squashed to a line, then a dot, a flash)
     // (user 2026-12-02).
-    if (g_Game && g_Game->m_VR && bmvr::g_VrReloadGuides)
+    struct { const Impl::Hand* hand = nullptr; VrHandMatrix4 world; int slot = 0; } offHandMask;
+    auto drawReloadGuide = [&]()
     {
+        if (!g_Game || !g_Game->m_VR || !bmvr::g_VrReloadGuides)
+            return;
         static int s_lastPart = -1;
         static std::vector<VrHandMatrixRows3x4> s_lastPal;
         static VrGhostParams s_lastGp;
@@ -2712,10 +2717,7 @@ bool BmVrGloves::DrawForEye(
             // Parts that go into the gun: what the gun (or a hand) covers
             // is dimmer (user 2026-11-30: half the crossbow magazine sits
             // inside the gun). Parts drawn over the gun's own (slide,
-            // handle, pump, pin) would flicker against it: their depth is
-            // taken a little nearer, less than a finger is thick, so a hand
-            // on them covers them (user 2026-12-30: the slide's light showed
-            // through the off hand, which the game draws before this).
+            // handle, pump, pin) are full everywhere but behind the hand.
             switch (gs.part)
             {
             // Magazines: only what sticks out of the gun lights up (user 2026-12-24), below the edge of the
@@ -2747,8 +2749,7 @@ bool BmVrGloves::DrawForEye(
             case ReloadGhost::kShotgunShell:
             case ReloadGhost::kRevolverLoader: gp.occludedDim = 0.45f; break;
             default:
-                // The desktop overlay has no scene depth to test against.
-                gp.occludedDim = overlayNoDepth || stereoEye == 0 ? 1.f : 0.f;
+                gp.occludedDim = 1.f;
                 gp.depthNearerCm = 0.5f;
                 break;
             }
@@ -2782,6 +2783,23 @@ bool BmVrGloves::DrawForEye(
         {
             const VrHandMatrix4 viewProj = VrHandMath::Multiply(projection, camera);
             std::string error;
+            if (offHandMask.hand && m_Impl->renderer.ClearViewmodelOcclusionStencil(device, error))
+            {
+                // Shrunk towards the eye: the same pixels, ~8 cm nearer at arm's length, so it wins from the hand the
+                // game drew (its skin is up to a few cm nearer than the glove's). Generous is fine: where the part itself
+                // is in front it is drawn depth-tested, mask or not. Only runs while a guide shows.
+                constexpr float kNearer = 0.8f;
+                VrHandMatrix4 near_ = VrHandMath::Identity();
+                for (int k = 0; k < 3; ++k)
+                {
+                    VrHandMath::Set(near_, k, k, kNearer);
+                    VrHandMath::Set(near_, k, 3, (&eyeOrigin.x)[k] * (1.f - kNearer));
+                }
+                const VrHandMatrix4 world = VrHandMath::Multiply(near_, offHandMask.world);
+                const VrHandMatrix4 wvp = VrHandMath::Multiply(viewProj, world);
+                gp.behindHandMask = m_Impl->renderer.Draw(device, offHandMask.slot, offHandMask.hand->asset, offHandMask.hand->palette,
+                    world, wvp, VrHandDrawPass::WorldVisibilityMask, Vector(1.f, 1.f, 1.f), eyeOrigin, 1.f, nullptr, error);
+            }
             if (!m_Impl->renderer.DrawGhost(device, VrHandRendererD3D9::kGhostMeshBase + drawPart, m_Impl->ghost[drawPart],
                     m_Impl->ghostPalette, viewProj, eyeOrigin, gp, error))
             {
@@ -2790,7 +2808,11 @@ bool BmVrGloves::DrawForEye(
                     Game::logMsg("Reload guide %s draw: %s", ReloadGhost::Def(drawPart).name, error.c_str());
             }
         }
-    }
+    };
+    // The desktop overlay has no scene depth: under the gloves there.
+    const bool guideUnderGloves = overlayNoDepth || stereoEye == 0;
+    if (guideUnderGloves)
+        drawReloadGuide();
 
     // Pickup highlight (vr_pickup.cpp): the item a Use hand points at, as a
     // reload-guide hologram over the item; what covers it shows dimmer. Fades
@@ -3870,6 +3892,12 @@ bool BmVrGloves::DrawForEye(
         {
             world = VrHandMath::Multiply(ControllerMirror(*origins[i], *angles[i]), world);
         }
+        if (!rightHand)
+        {
+            offHandMask.hand = &hand;
+            offHandMask.world = world;
+            offHandMask.slot = gpuBase + i;
+        }
         NoteHandOnController(i, hand.asset, hand.palette, &world, *origins[i], *angles[i], sourceUnitsPerMeter, scale);
         // HEVR: final rendered glove wrist (after rung, pin, reload, mirror).
         // Prefer visible glove over a possibly stale snapshot of a gun wrist.
@@ -4079,6 +4107,9 @@ bool BmVrGloves::DrawForEye(
             }
         }
     }
+
+    if (!guideUnderGloves)
+        drawReloadGuide();
 
     // Gun's own hands (viewmodel arms, forearm folded away): the HEV glove's
     // open cuff is capped with the same fan as the gloves', placed on the

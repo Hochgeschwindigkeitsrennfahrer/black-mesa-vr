@@ -49,6 +49,9 @@ struct VrGhostParams
     // That test as if the part were this much nearer the eye: for parts drawn
     // exactly over the gun's own, which would flicker.
     float depthNearerCm = 0.f;
+    // The off hand's pixels carry the VR-hand stencil bit (WorldVisibilityMask
+    // pass): what is covered there is not drawn at all.
+    bool behindHandMask = false;
     // Plane in the part's own frame (xyz . p + w > 0 = sticks out of the gun): the rest is always drawn at
     // occludedDim, also where the outline and glow reach past the gun's thin walls. xyz 0 = none.
     float outside[4] = { 0.f, 0.f, 0.f, 1.f };
