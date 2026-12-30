@@ -1,6 +1,6 @@
 # Black Mesa VR
 <a href="https://youtube.com/watch?v=SyoCSsr9ar4">
-  <img src="docs/images/overview-video.jpg" alt="Black Mesa VR overview video on YouTube" width="90%">
+  <img src="docs/images/overview-video.jpg" alt="Black Mesa VR: Hands-On Update Trailer on YouTube" width="90%">
 </a>
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/P5P56X4HH)
@@ -68,8 +68,15 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   face it exactly as the game normally wants. By default (General tab, **Ladders**: By hand) you climb hand
   over hand by the rungs, also on ladders that only appear later (ceiling hatches, fire escapes that drop down) or
   can break.
-- **Per-hand item holding and use.** You can also walk right up to loose crates, barrels and cans: your body no longer
-  pushes them away before your hands get there.
+- **Ammo, health and items by hand:** point your free hand at an item within reach and it lights up; pull the trigger and
+  it flies to your hand. Push health and batteries into your chest to use them, bring ammo to your ammo pouch, or push a
+  magazine, shell or rocket straight into its gun. You can also pull the ammo out of an MP5, Glock or shotgun that lies
+  around. Walking over items does not pick them up; for that, set **Picking up items** (Hands & Weapons > Hands) to
+  Walking over or Both.
+- **Dropped magazines (beta, off by default):** with **Ammo in dropped magazines** (Hands & Weapons > Betas) on Pick it up,
+  a magazine you drop keeps its rounds and lies there until you fetch it.
+- **An item or prop in each hand**, also with your gun out in the other hand. You can walk right up to loose crates,
+  barrels and cans: your body no longer pushes them away before your hands get there.
 - **Valves and power switches by hand (on by default):** grip a valve wheel and turn it with one or both hands,
   pull a power switch handle to throw it, or back again (General > Physical interactions). Long valves turn hand
   over hand. Breakers, freezer doors and crane
@@ -89,7 +96,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   hold it until you let go. From a distance the trigger takes the item or prop that glows. The hand with a gun keeps its
   trigger for firing. Handles set to Both keep the trigger as the Use button.
 - **Physical carrying:** a prop stays in your hand the way you grabbed it and turns with your hand; swing and open your
-  grip to throw it with your hand's speed; heavy props leave slower. Grab it with your free hand to pass it over.
+  grip to throw it with your hand's speed; heavy props leave slower, and big or heavy ones take both hands (orange outline). Grab it with your free hand to pass it over.
   Flares sit in your hand like a real one.
 - **Props react to you:** hands, guns and the crowbar push loose props, and a thrown supply crate breaks open.
 - **Gun, hands, HUD and laser locked together:** all drawn from one tracking sample for both eyes, so nothing jitters
@@ -145,7 +152,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   <img src="docs/images/panel-general.jpg" alt="VR settings: General tab" width="90%">
 
 - **Hands & Weapons:** gun interaction (manual reloads), gun feel (weight, recoil, spread), HUD, hands, flashlight,
-  weapon grip, aim marker and laser, weapon collision, ammo feedback, weapon auto-switch, pistols.
+  picking up items, weapon grip, aim marker and laser, betas (dropped magazines, weapon collision, two-handed aiming),
+  ammo feedback, weapon auto-switch, pistols.
 
   <img src="docs/images/panel-hands.jpg" alt="VR settings: Hands & Weapons tab" width="90%">
 
@@ -228,6 +236,9 @@ Shift in the game's addon list; the game restarts into it in VR. No extra instal
 bare hands for the whole campaign, and the weapon wheel and wrist HUD turn security-guard blue. Other addons
 (such as Azure Sheep: Reborn) start the same way but have had very little testing.
 
+**Classic Weapons Pack:** Juniez's Classic Weapons Pack from the Steam Workshop is supported: hands, manual reloads and
+the crossbow's scope fit its guns.
+
 ### Optional: the launcher (Windows)
 
 `BMVR-Launcher.exe` is optional and a separate download: `BMVR-Launcher-<version>.zip` on the release page, not part
@@ -306,6 +317,8 @@ text, one `Key=value` per line).
 - **Subtitle height and size do not apply while other titles are on screen** (e.g. the intro credits on the tram).
 - **Blue Shift is a heavier game than Black Mesa** and can run slower on the same PC: that is the game's own
   rendering. A lower `RenderScale.bshift` (above) helps.
+- **Not by hand yet, press Use on them:** the alarm on the lobby's front desk, and four round dials in Blue Shift (a lab
+  door in *Captive Freight*, two airlock doors and a crane in *Focal Point*).
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.
 
 **Reporting a bug:** [open an issue](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues/new/choose)

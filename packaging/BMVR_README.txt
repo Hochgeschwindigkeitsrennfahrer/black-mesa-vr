@@ -54,6 +54,7 @@ Full guide, screenshots and bug tracker:
 Blue Shift: subscribe to Black Mesa: Blue Shift on the Steam Workshop,
 start Black Mesa as usual and pick Blue Shift in the game's addon list; the
 game restarts into it in VR. No extra install or launch options.
+Juniez's Classic Weapons Pack (Steam Workshop) is supported too.
 
 Optional launcher (Windows, separate download BMVR-Launcher-<version>.zip on
 the release page, not in this zip): BMVR-Launcher.exe next to bms.exe checks the
@@ -92,7 +93,7 @@ items and props. The hand with a gun fires with its trigger.
 Items: push health and batteries into your chest to use them. Store ammo in
 your ammo pouch (left hip or left shoulder by default), or push a magazine straight into your
 gun. You can also pull ammo out of guns that lie around. Prefer to have items
-used at once? VR menu, Hands & Weapons: Pick up items by = Both.
+used at once? VR menu, Hands & Weapons: Picking up items = Both.
 
 Grab gestures: reach behind a shoulder, to a hip or (left hand) to your
 forehead and squeeze grip. By default the right hand draws the crowbar
