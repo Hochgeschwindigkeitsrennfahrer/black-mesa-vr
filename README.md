@@ -146,7 +146,7 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 
 ### The VR settings panel
 **Hold Triangle/Y** (about half a second) or click **VR SETTINGS** on the pause menu or the main menu. Six tabs:
-- **General:** turning and walk direction, physical ladders, valves, levers and buttons, physical crouching, view
+- **General:** turning and walk direction, physical ladders, valves, levers, buttons and doors, physical crouching, view
   (roomscale, recenter, cutscene cameras, trains, subtitles, usage hints), weapon menu, this panel.
 
   <img src="docs/images/panel-general.jpg" alt="VR settings: General tab" width="90%">
@@ -169,7 +169,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
 
   <img src="docs/images/panel-controls.png" alt="VR settings: Controls tab with PS VR2 Sense controller pictures" width="90%">
 
-- **Graphics:** foveated rendering, frame cap, MSAA, FXAA, reflections, bloom.
+- **Graphics:** Black Mesa's own video options with what they cost in VR, foveated rendering, frame cap, MSAA, FXAA,
+  reflections, bloom.
 
   <img src="docs/images/panel-graphics.jpg" alt="VR settings: Graphics tab" width="90%">
 
