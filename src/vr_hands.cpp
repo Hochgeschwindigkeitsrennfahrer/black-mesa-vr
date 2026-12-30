@@ -2712,7 +2712,10 @@ bool BmVrGloves::DrawForEye(
             // Parts that go into the gun: what the gun (or a hand) covers
             // is dimmer (user 2026-11-30: half the crossbow magazine sits
             // inside the gun). Parts drawn over the gun's own (slide,
-            // handle, pump, pin) are not depth-tested: they would flicker.
+            // handle, pump, pin) would flicker against it: their depth is
+            // taken a little nearer, less than a finger is thick, so a hand
+            // on them covers them (user 2026-12-30: the slide's light showed
+            // through the off hand, which the game draws before this).
             switch (gs.part)
             {
             // Magazines: only what sticks out of the gun lights up (user 2026-12-24), below the edge of the
@@ -2743,7 +2746,11 @@ bool BmVrGloves::DrawForEye(
             }
             case ReloadGhost::kShotgunShell:
             case ReloadGhost::kRevolverLoader: gp.occludedDim = 0.45f; break;
-            default: gp.occludedDim = 1.f; break;
+            default:
+                // The desktop overlay has no scene depth to test against.
+                gp.occludedDim = overlayNoDepth || stereoEye == 0 ? 1.f : 0.f;
+                gp.depthNearerCm = 0.5f;
+                break;
             }
             // Its middle (world): the mean of its vertices on its first bone.
             double cx = 0.0, cy = 0.0, cz = 0.0;

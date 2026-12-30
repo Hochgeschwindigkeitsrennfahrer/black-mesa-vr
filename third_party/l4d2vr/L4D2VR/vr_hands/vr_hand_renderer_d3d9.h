@@ -44,9 +44,11 @@ struct VrGhostParams
     float outlineCm = 0.12f;
     float glowCm = 0.45f;                // soft glow beyond the outline
     // Brightness where the gun (or a hand) is in front of the part: < 1
-    // depth-tests the guide against the scene; 1 = no depth test (parts
-    // drawn exactly over the gun's own, which would flicker).
+    // depth-tests the guide against the scene; 1 = no depth test.
     float occludedDim = 1.f;
+    // That test as if the part were this much nearer the eye: for parts drawn
+    // exactly over the gun's own, which would flicker.
+    float depthNearerCm = 0.f;
     // Plane in the part's own frame (xyz . p + w > 0 = sticks out of the gun): the rest is always drawn at
     // occludedDim, also where the outline and glow reach past the gun's thin walls. xyz 0 = none.
     float outside[4] = { 0.f, 0.f, 0.f, 1.f };

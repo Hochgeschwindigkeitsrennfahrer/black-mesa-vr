@@ -313,7 +313,7 @@ float4 main(PS_INPUT input) : COLOR0
     // pixels to their average, so nothing shimmers. No texture reads.
     const char* kGhostVertexShaderSource = R"HLSL(
 float4 gViewProjRows[4] : register(c0);
-float4 gInflate : register(c4);      // x = push along the welded normal (world units)
+float4 gInflate : register(c4);      // x = push along the welded normal, y = depth taken this much nearer the eye (world units)
 float4 gTape : register(c5);         // x = time (s), y = nearness, z = colour bleed side (0 none), w = glitch strength
 float4 gPart : register(c6);         // xyz = the part's long axis (its own frame), w = part units per cm
 float4 gBoneRows[192] : register(c8);
@@ -365,6 +365,13 @@ VS_OUTPUT main(VS_INPUT input)
     wp += sn * gInflate.x;
     float4 w = float4(wp, 1.0);
     o.position = float4(dot(w, gViewProjRows[0]), dot(w, gViewProjRows[1]), dot(w, gViewProjRows[2]), dot(w, gViewProjRows[3]));
+    // Only the depth, as if the part were nearer: in front of the gun's own copy of it, still behind a hand on it.
+    if (gInflate.y > 0.0 && o.position.w > gInflate.y * 2.0)
+    {
+        float nearW = o.position.w - gInflate.y;
+        float nearZ = o.position.z - dot(gViewProjRows[3].xyz, gViewProjRows[2].xyz) * gInflate.y;
+        o.position.z = max(nearZ, 0.0) / nearW * o.position.w;
+    }
     // The part's long axis on screen, for the scanlines across it (user
     // 2026-12-12: along the gun, not the view's rows).
     float3 ax = float3(dot(gPart.xyz, gBoneRows[row + 0].xyz), dot(gPart.xyz, gBoneRows[row + 1].xyz),
@@ -1464,7 +1471,7 @@ bool VrHandRendererD3D9::DrawGhost(
         device->SetVertexShaderConstantF(kBoneConstantStart, palette.front().v.data(), static_cast<UINT>(palette.size() * 3u));
     };
     auto pass = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
-        const float inflate[4] = { inflateCm * params.worldUnitsPerCm, 0.f, 0.f, 0.f };
+        const float inflate[4] = { inflateCm * params.worldUnitsPerCm, params.depthNearerCm * params.worldUnitsPerCm, 0.f, 0.f };
         device->SetVertexShaderConstantF(4, inflate, 1);
         // Tape glitch in the vertex shader: the time; blocks along the part;
         // nearness and the side for the colour bleed passes (modes 3 / 4).
@@ -1513,8 +1520,7 @@ bool VrHandRendererD3D9::DrawGhost(
         device->SetRenderState(D3DRS_STENCILPASS, op);
     };
     const DWORD rgb = D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE;
-    // Depth-tested where the part is not drawn over the gun's own: what the
-    // gun (or a hand) covers is drawn at occludedDim.
+    // Depth-tested: what the gun (or a hand) covers is drawn at occludedDim.
     const bool depthDim = params.occludedDim < 0.999f;
     const float dim = std::clamp(params.occludedDim, 0.f, 1.f);
     auto depth = [&](bool on) {
@@ -1534,7 +1540,8 @@ bool VrHandRendererD3D9::DrawGhost(
             pass(inflateCm, mode, strength, ringPlace);
             device->SetPixelShaderConstantF(6, kEverywhere, 1);
             depth(false);
-            pass(inflateCm, mode, strength * dim, ringPlace);
+            if (dim > 0.f)
+                pass(inflateCm, mode, strength * dim, ringPlace);
         }
         else
             pass(inflateCm, mode, strength, ringPlace);
