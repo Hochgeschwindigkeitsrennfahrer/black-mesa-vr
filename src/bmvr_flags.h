@@ -1467,6 +1467,18 @@ namespace bmvr
     // scale). Lower = guns/hands held at the face clip later (sights), at
     // some depth precision far away. Only ever lowers the game's value.
     extern float g_VrNearZ;
+    // Adaptive near clip (vr_near_clip.h, user 2026-12-30), instead of VrNearZ: NearClipMax with nothing near the face, down
+    // to NearClipMin as the held gun (its whole mesh) or a hand comes to the eyes. Off until tuned in the headset.
+    extern bool g_NearClipAdaptive;
+    extern float g_NearClipMin;
+    extern float g_NearClipMax;
+    extern float g_NearClipStartCm;
+    extern float g_NearClipFullCm;
+    extern float g_NearClipMarginCm;
+    extern float g_NearClipHandCm;
+    extern float g_NearClipReleaseSec;
+    extern float g_NearClipStep;
+    std::string NearClipStatusText();   // "Near clip now" row
     // Subtitles / closed captions (panel GENERAL > VIEW, saved): CaptionHeight
     // moves the head-locked caption layer up (+) / down (-) in degrees,
     // CaptionScale sizes it around the caption text. Both relative to a

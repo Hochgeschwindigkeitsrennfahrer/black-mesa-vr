@@ -744,6 +744,15 @@ namespace bmvr
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
+    bool g_NearClipAdaptive = false;
+    float g_NearClipMin = 1.f;
+    float g_NearClipMax = 7.f;
+    float g_NearClipStartCm = 35.f;
+    float g_NearClipFullCm = 10.f;
+    float g_NearClipMarginCm = 2.f;
+    float g_NearClipHandCm = 7.f;
+    float g_NearClipReleaseSec = 0.3f;
+    float g_NearClipStep = 0.25f;
     float g_CaptionHeightDeg = 0.f;
     float g_CaptionScale = 1.f;
     bool g_VrRecoil = true;          // Simulation preset (user 2026-12-08)
@@ -2609,6 +2618,24 @@ namespace bmvr
                 g_VrMagReload = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "VrGrenadePin") == 0)
                 g_VrGrenadePin = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "NearClipAdaptive") == 0)
+                g_NearClipAdaptive = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "NearClipMin") == 0)
+                g_NearClipMin = std::clamp(static_cast<float>(std::atof(val)), 1.f, 7.f);
+            else if (std::strcmp(n, "NearClipMax") == 0)
+                g_NearClipMax = std::clamp(static_cast<float>(std::atof(val)), 1.f, 7.f);
+            else if (std::strcmp(n, "NearClipStartCm") == 0)
+                g_NearClipStartCm = std::clamp(static_cast<float>(std::atof(val)), 5.f, 100.f);
+            else if (std::strcmp(n, "NearClipFullCm") == 0)
+                g_NearClipFullCm = std::clamp(static_cast<float>(std::atof(val)), 0.f, 60.f);
+            else if (std::strcmp(n, "NearClipMarginCm") == 0)
+                g_NearClipMarginCm = std::clamp(static_cast<float>(std::atof(val)), 0.f, 15.f);
+            else if (std::strcmp(n, "NearClipHandCm") == 0)
+                g_NearClipHandCm = std::clamp(static_cast<float>(std::atof(val)), 0.f, 20.f);
+            else if (std::strcmp(n, "NearClipReleaseSec") == 0)
+                g_NearClipReleaseSec = std::clamp(static_cast<float>(std::atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "NearClipStep") == 0)
+                g_NearClipStep = std::clamp(static_cast<float>(std::atof(val)), 0.f, 2.f);
             else if (std::strcmp(n, "VrNearZ") == 0)
                 g_VrNearZ = static_cast<float>(std::atof(val));
             else if (std::strcmp(n, "CaptionHeight") == 0)

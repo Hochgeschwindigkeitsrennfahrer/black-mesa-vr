@@ -1094,6 +1094,18 @@ namespace
             { "Laser beam speck size", RowKind::Number, "VrBeamWorldDustSize", nullptr, &bmvr::g_VrBeamWorldDustSize, 0.05f, 0.3f, 3.f, "%.2f" },
             { "Laser beam speck brightness", RowKind::Number, "VrBeamWorldDustLight", nullptr, &bmvr::g_VrBeamWorldDustLight, 0.05f, 0.f, 2.f, "%.2f" },
             { "Laser beam air speed", RowKind::Number, "VrBeamWorldDrift", nullptr, &bmvr::g_VrBeamWorldDrift, 0.05f, 0.f, 4.f, "%.2f" },
+            // Adaptive near clip (vr_near_clip.h, user 2026-12-30): while on, "Near clip" in General does nothing.
+            { "ADAPTIVE NEAR CLIP", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Near clip follows gun and hands", RowKind::Toggle, "NearClipAdaptive", &bmvr::g_NearClipAdaptive, nullptr, 0, 0, 0, nullptr },
+            { "Near clip now", RowKind::Info, nullptr, nullptr, nullptr, 0, 0, 0, "near_clip" },
+            { "Clip with gun far away", RowKind::Number, "NearClipMax", nullptr, &bmvr::g_NearClipMax, 0.5f, 1.f, 7.f, "%.1f" },
+            { "Clip with gun at the face", RowKind::Number, "NearClipMin", nullptr, &bmvr::g_NearClipMin, 0.25f, 1.f, 7.f, "%.2f" },
+            { "Clip: starts at", RowKind::Number, "NearClipStartCm", nullptr, &bmvr::g_NearClipStartCm, 1.f, 5.f, 100.f, "%.0f cm" },
+            { "Clip: lowest from", RowKind::Number, "NearClipFullCm", nullptr, &bmvr::g_NearClipFullCm, 1.f, 0.f, 60.f, "%.0f cm" },
+            { "Clip: safety margin", RowKind::Number, "NearClipMarginCm", nullptr, &bmvr::g_NearClipMarginCm, 0.5f, 0.f, 15.f, "%.1f cm" },
+            { "Clip: hand size (0 = gun only)", RowKind::Number, "NearClipHandCm", nullptr, &bmvr::g_NearClipHandCm, 1.f, 0.f, 20.f, "%.0f cm" },
+            { "Clip: time back up", RowKind::Number, "NearClipReleaseSec", nullptr, &bmvr::g_NearClipReleaseSec, 0.1f, 0.f, 2.f, "%.1f s" },
+            { "Clip: step size (0 = none)", RowKind::Number, "NearClipStep", nullptr, &bmvr::g_NearClipStep, 0.05f, 0.f, 2.f, "%.2f" },
             { "CROSSBOW SCOPE", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Raise distance", RowKind::Number, "ScopeRaiseMeters", nullptr, &bmvr::g_ScopeRaiseMeters, 0.02f, 0.1f, 0.6f, "%.2f m" },
             { "Zoom smoothing", RowKind::Number, "ScopeGunSmoothSec", nullptr, &bmvr::g_ScopeGunSmoothSec, 0.02f, 0.f, 0.5f, "%.2f s" },
@@ -3829,6 +3841,8 @@ namespace
             return bmvr::FoveationStatusText();
         if (r.fmt && std::strcmp(r.fmt, "smoothing") == 0)
             return bmvr::HeadsetSmoothingStatusText();
+        if (r.fmt && std::strcmp(r.fmt, "near_clip") == 0)
+            return bmvr::NearClipStatusText();
         if (r.fmt && std::strcmp(r.fmt, "game_video") == 0)
         {
             const int heavy = GameVideoCount(2), notes = GameVideoCount(1);
@@ -6823,7 +6837,7 @@ void VR::DrawSettingsPanel(IDirect3DDevice9* device, int stereoEye, UINT w, UINT
     }
     // The "Foveation now" and "Smoothing now" rows change on their own (eye tracking found / paused, game too slow).
     static std::string s_paintedFovStatus;
-    std::string fovStatus = bmvr::FoveationStatusText() + "|" + bmvr::HeadsetSmoothingStatusText();
+    std::string fovStatus = bmvr::FoveationStatusText() + "|" + bmvr::HeadsetSmoothingStatusText() + "|" + bmvr::NearClipStatusText();
     if (fovStatus != s_paintedFovStatus)
     {
         s_paintedFovStatus = std::move(fovStatus);

@@ -3840,6 +3840,47 @@ namespace
         }
     }
 
+    bool SehSampleGun(const unsigned char* hdr, const uint8_t* vvd, int body, std::vector<NearClip::Point>& out)
+    {
+        BMVR_TRY { return NearClip::SamplePoints(hdr, vvd, body, 1500, out); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+
+    // Adaptive near clip: the gun's shape as drawn (its vertices once per model and body, then on every frame's bones).
+    void NoteGunForNearClip(VR* vr, unsigned char* hdr, const char* modelName, int body, const float* bones, int nBones,
+        const Vector& o, const Vector& f, const Vector& r, const Vector& u)
+    {
+        struct Shape { int checksum = 0, body = -1; std::vector<NearClip::Point> points; };
+        static thread_local Shape s_shapes[8];
+        static thread_local int s_next = 0;
+        int checksum = 0;
+        BMVR_TRY { checksum = hdr ? *reinterpret_cast<int*>(hdr + 8) : 0; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { checksum = 0; }
+        if (!checksum)
+            return;
+        Shape* shape = nullptr;
+        for (Shape& s : s_shapes)
+            if (s.checksum == checksum && s.body == body)
+                shape = &s;
+        if (!shape)
+        {
+            uint8_t* vvd = SehCacheVertexData(hdr);
+            if (!vvd)
+                return;
+            shape = &s_shapes[s_next++ & 7];
+            shape->checksum = checksum;
+            shape->body = body;
+            const bool ok = SehSampleGun(hdr, vvd, body, shape->points);
+            if (!ok)
+                shape->points.clear();
+            static int s_log = 0;
+            if (s_log++ < 60)
+                Game::logMsg("Near clip: %s body %d, %s%u points", modelName ? modelName : "?", body, ok ? "" : "shape not readable, ",
+                    static_cast<unsigned>(shape->points.size()));
+        }
+        vr->NoteDrawnGunPoints(o, f, r, u, bones, nBones, shape->points, modelName);
+    }
+
     // Name and checksum of a "weapons/v_*" model, else false.
     bool SehViewmodelName(const void* studioHdr, char (&name)[65], uint32_t& checksum)
     {
@@ -16286,8 +16327,10 @@ namespace
         // Near clip (VrNearZ): BM's 7 units cut a gun held at the face for the
         // sights (user). Only lowers it; the gun shares this projection. The main
         // menu's map keeps the game's 7: no gun there, and steadier depth far away.
-        if (!vr->m_MenuWorld && bmvr::g_VrNearZ >= 1.f && bmvr::g_VrNearZ < view.zNear)
-            view.zNear = bmvr::g_VrNearZ;
+        // NearClipAdaptive: a value that follows the gun and the hands instead (VR::UpdateNearClip).
+        const float nearZ = vr->m_NearClipNow > 0.f ? vr->m_NearClipNow : bmvr::g_VrNearZ;
+        if (!vr->m_MenuWorld && nearZ >= 1.f && nearZ < view.zNear)
+            view.zNear = nearZ;
         // Crossbow with the scope picture at the eye: the lens and the tube
         // round it were cut away closer than 4 units.
         if (vr->m_ScopeNearClip && view.zNear > 1.f)
@@ -18127,6 +18170,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             if (s_hwndBlit == 0)
                 bmvr::BeginRisky(L"hmd_fb");
             m_VR->NoteEngineScopeFov(setup.fov);
+            m_VR->UpdateNearClip(setup.origin);
             CViewSetup leftEyeView = setup;
             CViewSetup rightEyeView = setup;
             NormalizeViewSetupForVREye(leftEyeView, m_VR, 1);
@@ -18185,6 +18229,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         }
         m_VR->NoteEngineScopeFov(setup.fov);
         m_VR->UpdateScopePip(setup.origin);
+        m_VR->UpdateNearClip(setup.origin);
         CViewSetup leftEyeView = setup;
         CViewSetup rightEyeView = setup;
         NormalizeViewSetupForVREye(leftEyeView, m_VR, 1);
@@ -22571,6 +22616,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         m_VR->NoteDrawnMuzzleLocal(Vector(d.Dot(gf), d.Dot(gr), d.Dot(gu)));
                     }
                 }
+                if (bmvr::g_NearClipAdaptive && m_VR->m_StereoEye != 2)
+                    NoteGunForNearClip(m_VR, hdr, modelName, info.body, &g_ScaledViewmodelBones[slot][0][0][0], nBones, o, gf, gr, gu);
                 if (m_VR->m_VmClass.crowbar)
                     NoteDrawnCrowbarBar(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                 if (gunRightHand || m_VR->m_VmClass.crowbar)

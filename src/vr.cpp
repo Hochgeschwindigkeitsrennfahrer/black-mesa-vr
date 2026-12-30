@@ -25446,6 +25446,135 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
     }
 }
 
+namespace
+{
+    std::mutex g_NearClipTextMutex;
+    std::string g_NearClipText;
+}
+
+std::string bmvr::NearClipStatusText()
+{
+    if (!g_NearClipAdaptive)
+        return "off";
+    std::lock_guard<std::mutex> lock(g_NearClipTextMutex);
+    return g_NearClipText;
+}
+
+void VR::NoteDrawnGunPoints(const Vector& o, const Vector& f, const Vector& r, const Vector& u, const float* bones, int nBones,
+    const std::vector<NearClip::Point>& points, const char* model)
+{
+    std::lock_guard<std::mutex> lock(m_NearGunMutex);
+    m_NearGun.clear();
+    for (const NearClip::Point& p : points)
+    {
+        if (p.bone < 0 || p.bone >= nBones)
+            continue;
+        const float* m = bones + p.bone * 12;
+        if (m[0] * m[0] + m[4] * m[4] + m[8] * m[8] < 1e-4f)   // folded away
+            continue;
+        const Vector d = Vector(m[0] * p.p[0] + m[1] * p.p[1] + m[2] * p.p[2] + m[3],
+            m[4] * p.p[0] + m[5] * p.p[1] + m[6] * p.p[2] + m[7],
+            m[8] * p.p[0] + m[9] * p.p[1] + m[10] * p.p[2] + m[11]) - o;
+        m_NearGun.push_back(Vector(d.Dot(f), d.Dot(r), d.Dot(u)));
+    }
+    m_NearGunModel = model ? model : "";
+    m_NearGunMs = GetTickCount();
+}
+
+void VR::UpdateNearClip(const Vector& setupOrigin)
+{
+    const DWORD now = GetTickCount();
+    if (!bmvr::g_NearClipAdaptive || m_MenuWorld)
+    {
+        m_NearClipNow = 0.f;
+        return;
+    }
+    Vector fwd, right, up;
+    GetViewBasis(&fwd, &right, &up);
+    const Vector eyes[2] = { GetViewOriginLeft(setupOrigin), GetViewOriginRight(setupOrigin) };
+    float tans[2][2];
+    for (int e = 0; e < 2; ++e)
+    {
+        float rect[4] = { -1.f, 1.f, -1.f, 1.f };
+        EyeRenderRect(e + 1, rect);
+        tans[e][0] = (std::max)(-rect[0], rect[1]);
+        tans[e][1] = (std::max)(-rect[2], rect[3]);
+    }
+    const auto depthOf = [&](const Vector& p) {
+        float best = 1e9f;
+        for (int e = 0; e < 2; ++e)
+        {
+            const Vector d = p - eyes[e];
+            best = (std::min)(best, NearClip::ViewDepth(d.Dot(fwd), d.Dot(right), d.Dot(up), tans[e][0], tans[e][1]));
+        }
+        return best;
+    };
+    // The gun as drawn in the last frame, on this frame's gun pose.
+    float gun = 1e9f;
+    std::string model;
+    {
+        Vector o, f, r, u;
+        std::lock_guard<std::mutex> lock(m_NearGunMutex);
+        if (m_NearGunMs != 0 && now - m_NearGunMs <= 250 && !m_NearGun.empty() && GunFrameNow(o, f, r, u))
+        {
+            o = o + (setupOrigin - BodyOrigin());
+            for (const Vector& p : m_NearGun)
+                gun = (std::min)(gun, depthOf(o + f * p.x + r * p.y + u * p.z));
+            model = m_NearGunModel;
+        }
+    }
+    // Hands: the controller's aim point and the fist behind it.
+    const float unitsPerCm = m_VRScale * 0.01f;
+    float hand = 1e9f;
+    if (bmvr::g_NearClipHandCm > 0.f)
+    {
+        const auto ball = [&](const Vector& at, const QAngle& ang) {
+            Vector ahead;
+            QAngle::AngleVectors(ang, &ahead, nullptr, nullptr);
+            for (float back : { 0.f, 10.f })
+                hand = (std::min)(hand, depthOf(at - ahead * (back * unitsPerCm)) - bmvr::g_NearClipHandCm * unitsPerCm);
+        };
+        if (m_ControllerPoseValid)
+            ball(GetRightControllerAbsPos(setupOrigin), GetRightControllerAbsAngle());
+        if (m_LeftControllerTrackingValid)
+            ball(GetLeftControllerAbsPos(setupOrigin), GetLeftControllerAbsAngle());
+    }
+    const float depth = (std::min)(gun, hand);
+    const float lo = bmvr::g_NearClipMin, hi = (std::max)(bmvr::g_NearClipMax, lo);
+    const float target = NearClip::Target(depth - bmvr::g_NearClipMarginCm * unitsPerCm, bmvr::g_NearClipStartCm * unitsPerCm,
+        bmvr::g_NearClipFullCm * unitsPerCm, lo, hi);
+    const float dt = m_NearClipMs ? (std::min)(static_cast<float>(now - m_NearClipMs) * 0.001f, 0.1f) : 0.f;
+    m_NearClipMs = now;
+    m_NearClipNow = NearClip::Follow(m_NearClipNow > 0.f ? m_NearClipNow : hi, target, dt, bmvr::g_NearClipReleaseSec,
+        bmvr::g_NearClipStep, lo, hi);
+
+    static DWORD s_textMs = 0;
+    if (now - s_textMs < 250)
+        return;
+    s_textMs = now;
+    char text[64]{};
+    const float gunCm = gun / unitsPerCm, handCm = hand / unitsPerCm;
+    if (depth > 1e8f)
+        _snprintf(text, sizeof(text) - 1, "%.2f", m_NearClipNow);
+    else
+        _snprintf(text, sizeof(text) - 1, "%.2f (%s at %.0f cm)", m_NearClipNow, gun <= hand ? "gun" : "hand", (std::min)(gunCm, handCm));
+    {
+        std::lock_guard<std::mutex> lock(g_NearClipTextMutex);
+        g_NearClipText = text;
+    }
+    static float s_logged = 0.f;
+    static std::string s_loggedModel;
+    static int s_log = 0;
+    if ((std::fabs(m_NearClipNow - s_logged) >= 1.f || model != s_loggedModel) && s_log < 400)
+    {
+        ++s_log;
+        s_logged = m_NearClipNow;
+        s_loggedModel = model;
+        Game::logMsg("Near clip %.2f (wanted %.2f): gun %s %.1f cm, hand %.1f cm from the eyes", m_NearClipNow, target,
+            model.empty() ? "none" : model.c_str(), gun > 1e8f ? -1.f : gunCm, hand > 1e8f ? -1.f : handCm);
+    }
+}
+
 bool VR::ScopePipWanted()
 {
     // In a menu the lens keeps its last picture.

@@ -6,6 +6,7 @@
 #include <Windows.h>
 #include "vr_virtual_stock.h"
 #include "vr_gun_pivot.h"
+#include "vr_near_clip.h"
 #include "openvr.h"
 #include "vector.h"
 #include "openxr_bridge_protocol.h"
@@ -2113,6 +2114,17 @@ public:
     bool m_ScopeNearClip = false;   // scope fade almost done: eye near plane down to 1 unit
     Vector m_ScopePipBody{};        // setup origin of the previous UpdateScopePip
     void UpdateScopePip(const Vector& setupOrigin);
+    // Adaptive near clip (vr_near_clip.h). NoteDrawnGunPoints: where the gun was drawn, bones as drawn, o/f/r/u = its frame
+    // (GunFrameNow). UpdateNearClip: once per stereo pair, before the eye views are set up.
+    float m_NearClipNow = 0.f;      // 0 = off
+    DWORD m_NearClipMs = 0;
+    std::mutex m_NearGunMutex;
+    std::vector<Vector> m_NearGun;  // in the gun's frame, units as drawn
+    std::string m_NearGunModel;
+    DWORD m_NearGunMs = 0;
+    void NoteDrawnGunPoints(const Vector& o, const Vector& f, const Vector& r, const Vector& u, const float* bones, int nBones,
+        const std::vector<NearClip::Point>& points, const char* model);
+    void UpdateNearClip(const Vector& setupOrigin);
     bool ScopePipWanted();
     bool ScopePipView(const Vector& setupOrigin, Vector& origin, QAngle& angles) const;
     bool QueueScopePipBind();
