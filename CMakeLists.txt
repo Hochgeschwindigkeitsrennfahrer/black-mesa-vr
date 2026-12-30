@@ -258,3 +258,10 @@ if(MSVC)
     COMPILE_DEFINITIONS "static_array=;ssize_t=intptr_t"
   )
 endif()
+
+# Reproducible build: the same commit gives the same bytes in any folder (docs/RELEASING.md). No build time in the
+# file (the PE time stamp becomes a hash of the contents) and no source path (it names the anonymous namespaces).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  target_compile_options(d3d9 PRIVATE /Brepro "/clang:-ffile-prefix-map=${ROOT}=.")
+  target_link_options(d3d9 PRIVATE /Brepro)
+endif()

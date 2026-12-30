@@ -299,8 +299,8 @@ static DWORD WINAPI InitBMVR(LPVOID param)
     }
 
     // First log line: lets a shared bmvr_log.txt name the exact build.
-    bmvr::Log("Black Mesa VR %s (commit %s %s, built %s %s)",
-        BMVR_RELEASE, BMVR_COMMIT, BMVR_COMMIT_DATE, __DATE__, __TIME__);
+    bmvr::Log("Black Mesa VR %s (commit %s %s, build %08X)",
+        BMVR_RELEASE, BMVR_COMMIT, BMVR_COMMIT_DATE, bmvr::BuildId());
     bmvr::InitFromDisk();
     bmvr::session::Start(BMVR_RELEASE, BMVR_COMMIT);   // bmvr_session.jsonl, for the launcher
     char path[MAX_PATH]{};

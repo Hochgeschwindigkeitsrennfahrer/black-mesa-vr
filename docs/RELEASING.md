@@ -82,6 +82,12 @@ that should ship needs a line there. Files not built from source: `packaging/ope
 OpenXR loader 1.1.60, x64) and `packaging/dxvk.conf`. `--compare` lists the files that differ from the previous
 zip: the DLLs, and only the other files you expect to have changed.
 
+**Reproducible (Linux build):** the same commit, `BMVR_RELEASE` and tool versions (LLVM, xwin's SDK, .NET SDK, Python's
+zlib) give the same DLL, helper, launcher and zips, byte for byte, in any folder. So test the stamped DLL itself and pass it as
+`--tested <that d3d9.dll>`: the script stops if the DLL for the zip is a different one. It prints the SHA-256 of every
+file. The log's first line ends in `build <8 digits>`, a hash of the DLL. Keep it that way: no `__DATE__` / `__TIME__`
+and no absolute paths in the code. A Visual Studio build works the same but gives different bytes each time.
+
 Before publishing, install the zip over a game copy and start it once: log header names the tag, offset checks pass,
 VR starts.
 

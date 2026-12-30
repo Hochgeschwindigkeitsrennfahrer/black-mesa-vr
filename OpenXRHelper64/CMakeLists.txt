@@ -47,3 +47,9 @@ target_link_libraries(OpenXRHelper64 PRIVATE
 set_target_properties(OpenXRHelper64 PROPERTIES
   WIN32_EXECUTABLE FALSE
 )
+
+# Reproducible build, as in the DLL's CMakeLists.txt.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  target_compile_options(OpenXRHelper64 PRIVATE /Brepro "/clang:-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.")
+  target_link_options(OpenXRHelper64 PRIVATE /Brepro)
+endif()

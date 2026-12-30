@@ -27,6 +27,9 @@ namespace bmvr
     void SetDllModule(HMODULE module);
     HMODULE DllModule();
     void InitFromDisk();
+    // This DLL's PE time stamp. The clang build makes it a hash of the contents (/Brepro), so every different build has
+    // its own, uncommitted ones too, and the same commit always the same. Never use __DATE__ / __TIME__ for this.
+    unsigned BuildId();
     void StartWatchdog();
     // Address-space monitor (src/bmvr_vamap.cpp): VA lines + VR/vamap-*.txt.
     void StartVaMonitor();

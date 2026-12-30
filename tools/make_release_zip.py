@@ -3,6 +3,7 @@
 
     python tools/make_release_zip.py <version> [--experimental] [--build DIR] [--helper-build DIR]
                                      [--launcher-build DIR | --no-launcher] [--out DIR] [--compare OLD.zip]
+                                     [--tested d3d9.dll]
 
 <version> is the Black Mesa buildid [.N], e.g. 26768221.6. The tag and zip are named
 stable-<version> (or experimental-beta-<version>), e.g. Black-Mesa-VR-stable-26768221.6.zip.
@@ -14,12 +15,14 @@ Build the DLL and the launcher with BMVR_RELEASE=<tag> set first, so they name t
 The script refuses a DLL that does not carry that tag and the HEAD commit, and refuses uncommitted changes.
 Repo files are taken from the HEAD commit (not the working tree), text files with CRLF line endings.
 Every file in the zip is listed in FILES below: a new file that should ship needs a line there.
+The same commit gives the same zip, byte for byte (docs/RELEASING.md): file times are the commit time, in UTC.
 Standard library only.
 """
 import argparse
 import hashlib
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -71,6 +74,7 @@ def main():
     ap.add_argument("--no-launcher", action="store_true", help="skip the launcher zip")
     ap.add_argument("--out", default="dist", help="output dir (default dist/, gitignored)")
     ap.add_argument("--compare", metavar="OLD_ZIP", help="list files that differ from a previous release zip")
+    ap.add_argument("--tested", metavar="DLL", help="the d3d9.dll that was tested: stop if the one for the zip differs")
     a = ap.parse_args()
 
     ver = a.version
@@ -79,7 +83,8 @@ def main():
     tag = ("experimental-beta-" if a.experimental else "stable-") + ver
     if git("status", "--porcelain", "--untracked-files=no"):
         die("uncommitted changes: the zip must match a commit")
-    head = git("rev-parse", "--short=7", "HEAD")
+    head = git("rev-parse", "HEAD")[:7]   # as cmake/bmvr_version.cmake
+    stamp = time.gmtime(int(git("log", "-1", "--format=%ct")))[:6]
 
     def build_file(spec):
         kind, name = spec.split(":", 1)
@@ -94,6 +99,8 @@ def main():
         die(f"d3d9.dll is not stamped '{tag}': rebuild with BMVR_RELEASE={tag} set")
     if head.encode() not in dll or (head + "-dirty").encode() in dll:
         die(f"d3d9.dll was not built from HEAD {head} (clean): rebuild")
+    if a.tested and Path(a.tested).read_bytes() != dll:
+        die(f"d3d9.dll is not the tested one ({a.tested}): test this build, or find out why it differs")
     if not a.no_launcher and tag.encode() not in build_file("launcher:BMVR-Launcher.exe"):
         die(f"BMVR-Launcher.exe is not stamped '{tag}': rebuild with BMVR_RELEASE={tag} set "
             "(or --no-launcher)")
@@ -117,7 +124,11 @@ def main():
     def write_zip(zpath, entries):
         with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
             for dst, data in sorted(entries):
-                z.writestr(f"{TOP}/{dst}", data)
+                zi = zipfile.ZipInfo(f"{TOP}/{dst}", date_time=stamp)
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zi.create_system = 3   # the same on Windows
+                zi.external_attr = 0o644 << 16
+                z.writestr(zi, data)
 
     out = Path(a.out) if Path(a.out).is_absolute() else ROOT / a.out
     out.mkdir(parents=True, exist_ok=True)
@@ -132,7 +143,12 @@ def main():
         assert "Black-Mesa-VR" not in lpath.name
         write_zip(lpath, collect(LAUNCHER_FILES))
         print(f"zip:    {lpath} (launcher, separate release asset)")
-    print(f"d3d9:   sha256 {hashlib.sha256(dll).hexdigest()[:16]}")
+    print("sha256:")
+    built = ["build:d3d9.dll", "helper:OpenXRHelper64.exe"] + ([] if a.no_launcher else ["launcher:BMVR-Launcher.exe"])
+    for spec in built:
+        print(f"  {hashlib.sha256(build_file(spec)).hexdigest()}  {spec.split(':', 1)[1]}")
+    for p in [zpath] + ([] if a.no_launcher else [lpath]):
+        print(f"  {hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}")
     if a.compare:
         new = {f"{TOP}/{d}": hashlib.sha256(b).digest() for d, b in entries}
         with zipfile.ZipFile(a.compare) as z:

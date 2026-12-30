@@ -25,6 +25,7 @@
 #include "bmvr_seh.h"
 
 extern "C" volatile int g_BmvrFlashlightMatrixFix;
+extern "C" IMAGE_DOS_HEADER __ImageBase;   // this DLL (from the linker)
 
 namespace bmvr
 {
@@ -3593,12 +3594,20 @@ namespace bmvr
         return id;
     }
 
+    unsigned BuildId()
+    {
+        const auto* base = reinterpret_cast<const unsigned char*>(&__ImageBase);
+        return reinterpret_cast<const IMAGE_NT_HEADERS*>(base + __ImageBase.e_lfanew)->FileHeader.TimeDateStamp;
+    }
+
     // Skip entries and crash flags record what died on one mod and game build. After either changes they say nothing
     // (a wrong-version install would disable features for good), so move them aside and start clean. Runs before the
     // skip file is read. A first run with no stamp counts as a change.
     static void ClearSkipsOnBuildChange()
     {
-        const std::string want = std::string("mod ") + BMVR_COMMIT + " " + __DATE__ + " " + __TIME__ + " game " + CurrentGameBuildId();
+        char build[16];
+        sprintf_s(build, "%08X", BuildId());
+        const std::string want = std::string("mod ") + BMVR_COMMIT + " " + build + " game " + CurrentGameBuildId();
         const std::wstring stampPath = GameDir() + L"\\bmvr_build_stamp.txt";
         std::string have;
         FILE* f = nullptr;
