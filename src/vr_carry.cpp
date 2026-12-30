@@ -42,6 +42,7 @@ namespace
 {
     using namespace ServerDataMap;
 
+    constexpr int kCollisionGroupDebris = 1;             // COLLISION_GROUP_DEBRIS
     constexpr int kCollisionGroupInteractiveDebris = 3;  // COLLISION_GROUP_INTERACTIVE_DEBRIS
     constexpr float kPalmGap = 1.f;          // pulled-in prop: its surface this far from the hand
     constexpr float kDrawMaxErr = 12.f;      // server prop this far off its target: drawn where the server has it
@@ -897,7 +898,8 @@ namespace
         int group = -1;
         if (ReadAt(hold.ent, g_PropF.group, group) && group != kCollisionGroupInteractiveDebris
             && SetCollisionGroup(hold.ent, kCollisionGroupInteractiveDebris))
-            hold.savedGroup = group;
+            hold.savedGroup = group == kCollisionGroupDebris ? -1 : group;   // debris stays interactive, as after the game's own
+            // pickup (CPlayerPickupController::Init): debris passes characters, so a thrown flare lit nobody (user 2026-12-30)
         else if (group == kCollisionGroupInteractiveDebris)
             VrPhys::RecheckCollisions(PropPhys(hold.ent));   // no change of group: vphysics would not ask again
         int visited = 0;

@@ -22,7 +22,9 @@ namespace bmvr::grabzones
             { "357", kSupport, { -10.0f, 1.5f, -2.5f, 0.65f } },
             { "357", kSupport2, { -3.0f, -1.0f, 1.2f, 0.65f } },
             { "crossbow", kBolt, { 0.0f, 0.0f, 0.0f, 0.50f } },
-            { "crossbow", kSupport, { -1.0f, 0.0f, 0.0f, 0.80f } },
+            // MP5, shotgun, crossbow: the spot is on the gun's left side and the box ended at the gun's middle or short of
+            // it (user 2026-12-30). The far side alone grows, to about 3.4 cm past the middle: the gun's right side.
+            { "crossbow", kSupport, { -1.0f, 0.0f, 0.0f, 0.80f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, 5.0f } },
             { "glock", kBolt, { 0.0f, 0.0f, 0.0f, 0.45f } },
             { "glock", kSupport, { -10.0f, 1.5f, -2.5f, 0.65f } },
             // Under the grip (user 2026-12-06, screenshots: the box sat under
@@ -34,6 +36,7 @@ namespace bmvr::grabzones
             // Charging handle at 60 % (user 2026-12-02: it took the squeeze
             // meant for the handguard grip far too often).
             { "mp5", kBolt, { 0.0f, 0.0f, 0.0f, 0.60f } },
+            { "mp5", kSupport, { 0.0f, 0.0f, 0.0f, 1.00f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, 3.0f } },
             // RPG: the glove on the front section under the tube, not the
             // box right ahead of the trigger hand (user 2026-12-06: hands too
             // close together, the zone already sits on the front). v_rpg idle
@@ -51,7 +54,7 @@ namespace bmvr::grabzones
             { "gluon", kSupport, { 0.0f, 0.0f, 0.0f, 1.00f, { 4.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f } } },
             { "shotgun", kBolt, { 0.0f, 0.0f, 0.0f, 0.70f } },
             { "shotgun", kMagIn, { 0.0f, 0.0f, 0.0f, 0.80f } },
-            { "shotgun", kSupport, { -5.0f, 0.0f, 0.0f, 1.00f } },
+            { "shotgun", kSupport, { -5.0f, 0.0f, 0.0f, 1.00f, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, 4.0f } },
         };
     }
 
