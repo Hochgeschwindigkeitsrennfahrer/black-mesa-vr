@@ -1808,7 +1808,7 @@ namespace
             std::string zones;
             auto addZone = [&](int z, const char* what) {
                 zones += zones.empty() ? "" : ", ";
-                zones += std::string(bmvr::GestureZoneName(z)) + " " + what;
+                zones += ByHandedness(bmvr::GestureZoneName(z)) + " " + what;
             };
             if (offHand)
             {
@@ -4954,7 +4954,7 @@ namespace
             }
             c.fill(24, kContentTop - 8, c.w - 24, l.closeTop - 8, RGB(10, 12, 15));
             c.fill(24, kContentTop - 8, c.w - 24, kContentTop - 4, kAmber);
-            const std::string title = choice ? std::string(pr.label) + ":  pick one"
+            const std::string title = choice ? RowLabelText(pr) + ":  pick one"
                 : std::string(pr.fmt[0] == 'L' ? "Left " : "Right ") + BindRowLabel(pr) + ":  pick an action";
             c.text(title.c_str(), PickerX0(), PickerTitleY(), c.w - PickerX0(), PickerTitleY() + 64, kAmber, 40, true, DT_LEFT);
             const int count = choice ? static_cast<int>(opts.size()) : bmvr::kBindActionCount;
