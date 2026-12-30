@@ -10496,6 +10496,33 @@ namespace
                 : (rig & MagReload::kRigNoBolt) ? ": no bolt / slide bone, nothing to rack" : "");
     }
 
+    // The .357's speed loader hangs 11 units under the gun in every clip but a reload. The manual reload hides it itself
+    // (Apply357Extras); this is for when that is off or does not have the gun (user 2026-12-30).
+    void HideParked357Loader(unsigned char* hdr, float* bones, int nBones)
+    {
+        if (!hdr || !bones || MagReload::g_Weapon.load(std::memory_order_relaxed) == MagReload::kWeapon357)
+            return;
+        static thread_local unsigned char* s_hdr = nullptr;
+        static thread_local int s_loader = -1;
+        if (s_hdr != hdr)
+        {
+            s_hdr = hdr;
+            s_loader = FindStudioBoneIndex(hdr, "speed_loader");
+        }
+        if (s_loader < 0 || s_loader >= nBones)
+            return;
+        int seq = -1;
+        void* vm = Hooks::m_Game ? Hooks::m_Game->GetViewModelEntity() : nullptr;
+        BMVR_TRY { if (vm) seq = *reinterpret_cast<int*>(static_cast<char*>(vm) + kViewmodelSequence); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { seq = -1; }
+        const char* label = seq >= 0 ? StudioSequenceLabel(hdr, seq) : nullptr;
+        if (label && std::strstr(label, "reload"))
+            return;
+        float* m = bones + s_loader * 12;
+        for (int r = 0; r < 3; ++r)
+            m[r * 4 + 0] = m[r * 4 + 1] = m[r * 4 + 2] = 0.f;
+    }
+
     void ApplyMagReloadBones(VR* vr, unsigned char* hdr, float* bones, int nBones,
         const Vector& gunOrigin, const QAngle& gunAng, float vmScale)
     {
@@ -10503,6 +10530,7 @@ namespace
         ReloadGhost::g_PackGun.store(ClassicPackHdr(hdr), std::memory_order_relaxed);
         NoteReloadRig(hdr, MagReload::g_Weapon.load(std::memory_order_relaxed));
         ApplyMagReloadBonesTracked(vr, hdr, bones, nBones, gunOrigin, gunAng, vmScale);
+        HideParked357Loader(hdr, bones, nBones);
         ApplyXbowCock(hdr, bones, nBones);
         // The handle's side by the model itself (XbowHandleFlipped(hdr)): also
         // the first frame of a draw, before g_Weapon says crossbow.
