@@ -29,6 +29,7 @@
 #include "vr_ladder_rungs.h"
 #include "vr_finger_fit.h"
 #include "vr_tram.h"
+#include "vr_hand_way.h"
 #include "vr_mounted_gun.h"
 #include "vr_mag_reload.h"
 #include <algorithm>
@@ -3179,6 +3180,193 @@ namespace
         int m_Count = 0;
     };
 
+    // An output's actions, in order. f(at, action): at = where it is.
+    template <typename F>
+    void ForEachAction(void* ent, const char* output, F f)
+    {
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        const int off = map ? FieldOf(map, output, kFieldCustom) : -1;
+        void* at = nullptr;
+        if (off <= 0 || !ReadBytes(ent, off + static_cast<int>(sizeof(Variant)), &at, 4))
+            return;
+        for (int n = 0; at && n < 32; ++n)
+        {
+            OutputAction a{};
+            if (!ReadBytes(static_cast<const char*>(at) - 4, 4, &a, sizeof(a)))   // (it takes no offset 0)
+                return;
+            f(at, a);
+            at = a.next;
+        }
+    }
+
+    // A wheel or lever that moves something back and forth, but turns it round at every new grip, whichever way the hand
+    // goes. Grip = start, let go = stop and turn round; two wirings: "SetSpeed" + "Reverse" on the func_tracktrain itself
+    // (bm_c2a4c, the bs_c2m0b cranes), or a logic_branch that is tested and toggled (bm_c1a4e; it has no edict, so it is
+    // known by these inputs only: true = forward, as there). In the hand its own turn says which way: more open = forward,
+    // what the first grip does in the flat game (user 2026-12-30).
+    struct TwoWayDrive
+    {
+        std::vector<int> trains;   // the func_tracktrains; empty = not such a wheel
+        bmvr::HandWay hand{ false };
+        int way = 0, last = 0;     // now; the last way it went (0 = not moved this grip)
+    };
+
+    // What an output's actions send, changed for as long as this lives (the game's event queue copies it at the firing).
+    class ActionsChanged
+    {
+    public:
+        ActionsChanged() = default;
+        ActionsChanged(const ActionsChanged&) = delete;
+        ActionsChanged& operator=(const ActionsChanged&) = delete;
+        ~ActionsChanged()
+        {
+            while (m_Count--)
+                Put(m_Was[m_Count].at, m_Was[m_Count].a);
+        }
+        void Mute(void* at, OutputAction a) { a.target = ""; Set(at, a); }
+        void Send(void* at, OutputAction a, const char* input, const char* param) { a.input = input; a.param = param; Set(at, a); }
+
+    private:
+        struct Was { void* at; OutputAction a; };
+        static void Put(void* at, const OutputAction& a)
+        {
+            const char* const now[3] = { a.target, a.input, a.param };   // not the counts: the game takes off what has fired
+            ServerDataMap::WriteAt(static_cast<char*>(at) - 4, 4, now);
+        }
+        void Set(void* at, const OutputAction& a)
+        {
+            OutputAction was{};
+            if (m_Count < kMax && ReadBytes(static_cast<const char*>(at) - 4, 4, &was, sizeof(was)))
+            {
+                m_Was[m_Count++] = { at, was };
+                Put(at, a);
+            }
+        }
+        static constexpr int kMax = 8;
+        Was m_Was[kMax]{};
+        int m_Count = 0;
+    };
+
+    bool Is(const char* s, const char* what) { return _stricmp(SafeString(s).c_str(), what) == 0; }
+
+    // The start the map gives at the grip, which the hand takes over.
+    bool IsMapStart(void* ent, const OutputAction& a)
+    {
+        const std::string target = SafeString(a.target);
+        return (Is(a.input, "SetSpeed") && OutputSends(ent, "m_OnUnpressed", target, "Reverse") && OutputSends(ent, "m_OnUnpressed", target, "Stop"))
+            || (Is(a.input, "Test") && OutputSends(ent, "m_OnUnpressed", target, "Toggle"));
+    }
+
+    TwoWayDrive ReadTwoWay(Game* game, void* ent, bool lever)
+    {
+        TwoWayDrive d;
+        d.hand = bmvr::HandWay{ lever };
+        bool wired = false;
+        ForEachAction(ent, "m_OnPressed", [&](void*, const OutputAction& a) { wired = wired || IsMapStart(ent, a); });
+        if (!wired)
+            return d;
+        std::vector<std::string> names;   // what the let-go stops
+        ForEachAction(ent, "m_OnUnpressed", [&](void*, const OutputAction& a) {
+            if (Is(a.input, "Stop"))
+                names.push_back(SafeString(a.target));
+        });
+        for (int i = 1; i < kMaxEdicts && !names.empty(); ++i)
+        {
+            void* e = game->ServerEntityByIndex(i);
+            const void* m = e ? DataMapOf(e) : nullptr;
+            const char* n = nullptr;
+            if (!m || !ServerDataMap::DataMapChainHas(m, "CFuncTrackTrain") || !ReadBytes(e, FieldOf(m, "m_iName", kFieldString), &n, 4))
+                continue;
+            for (const std::string& name : names)
+                if (Is(n, name.c_str()))
+                {
+                    d.trains.push_back(i);
+                    break;
+                }
+        }
+        return d;
+    }
+
+    // The grip's Use without the map's own start of the load.
+    void UseTwoWay(void* ent, void* player)
+    {
+        ActionsChanged change;
+        ForEachAction(ent, "m_OnPressed", [&](void* at, const OutputAction& a) {
+            if (IsMapStart(ent, a))
+                change.Mute(at, a);
+        });
+        SendUse(ent, player);
+    }
+
+    // Where the load is, for the log.
+    std::string LoadAt(Game* game, const TwoWayDrive& d)
+    {
+        void* train = d.trains.empty() ? nullptr : game->ServerEntityByIndex(d.trains[0]);
+        float at[3]{};
+        char text[64] = "?";
+        if (train && ReadBytes(train, FieldOf(DataMapOf(train), "m_vecAbsOrigin", kFieldPositionVector), at, 12))
+            std::snprintf(text, sizeof(text), "%.0f,%.0f,%.0f", at[0], at[1], at[2]);
+        return text;
+    }
+
+    // Stopped just short of its track's end, the train still "arrives" a moment later, and with its speed gone it always
+    // takes the far end and fires that: bm_c2a4c's wheel was locked with the load back at its start (headless
+    // 2026-12-30). So a stop on the way back takes the planned arrival with it. Not on the way forward: there it is the
+    // right end, and without it the map never hears that the load is there.
+    void StopTrain(void* train, void* player, bool goingBack)
+    {
+        SendInput(train, "Stop", player);
+        if (!goingBack)
+            return;
+        const int off = FieldOf(DataMapOf(train), "m_flMoveDoneTime", kFieldFloat);
+        static int s_logs = 0;
+        float at = 0.f;
+        if (!ReadBytes(train, off, &at, 4))
+        {
+            if (s_logs++ < 3)
+                Game::logMsg("Valve: m_flMoveDoneTime not found on the load: a stop near its track's end may end it");
+        }
+        else if (at > 0.f && ServerDataMap::WriteAt(train, off, -1.f) && s_logs++ < 20)
+            Game::logMsg("Valve: load stopped on its way back, planned arrival taken back");
+    }
+
+    void DriveTwoWay(Game* game, void* player, int index, TwoWayDrive& d, int way)
+    {
+        if (way == d.way)
+            return;
+        for (int t : d.trains)
+            if (void* train = game->ServerEntityByIndex(t))
+            {
+                if (d.way)
+                    StopTrain(train, player, d.way < 0);
+                if (way)
+                    SendInput(train, way > 0 ? "StartForward" : "StartBackward", player);
+            }
+        static int s_logs = 0;
+        if (s_logs++ < 60)
+            Game::logMsg("Valve: entity %d moves its load %s (at %s)", index, way > 0 ? "forward" : way < 0 ? "back" : "no more", LoadAt(game, d).c_str());
+        d.way = way;
+        if (way)
+            d.last = way;
+    }
+
+    // Before the let-go fires OnUnpressed: the map turns the load round for the next Use only if this grip has moved it.
+    void EndTwoWay(void* ent, const TwoWayDrive& d, ActionsChanged& change)
+    {
+        ForEachAction(ent, "m_OnUnpressed", [&](void* at, const OutputAction& a) {
+            const std::string target = SafeString(a.target);
+            if (Is(a.input, "Reverse") && !d.last && OutputSends(ent, "m_OnPressed", target, "SetSpeed"))
+                change.Mute(at, a);
+            else if (Is(a.input, "Toggle") && OutputSends(ent, "m_OnPressed", target, "Test"))
+            {
+                if (d.last)
+                    change.Send(at, a, "SetValue", d.last > 0 ? "0" : "1");
+                else
+                    change.Mute(at, a);
+            }
+        });
+    }
+
     // Is this a door the hands open (scan): known model, lever handle
     // (hardware 1), Use not ignored. A leaf of a double door (slavename /
     // master) counts since 2026-12-21: each leaf swings by itself, they
@@ -3398,6 +3586,7 @@ void VR::PhysicalValveServerTick(void* player)
         ULONGLONG lastTryMs = 0;
         float target = 0.f;
         bool floorLogged = false;  // "kept off the start" logged this grip
+        TwoWayDrive twoWay;
     };
     // A held wheel turned back to the start stops here (0.002 of its travel,
     // under half a degree on a 210-degree wheel); the release takes it to 0.
@@ -3476,7 +3665,11 @@ void VR::PhysicalValveServerTick(void* player)
             for (const Driven& d : s_driven)
                 if (void* ent = m_Game ? m_Game->ServerEntityByIndex(d.index) : nullptr)
                     if (d.held && g_Fields.ok && IsValveClass(DataMapOf(ent)))
+                    {
+                        TwoWayDrive t = d.twoWay;
+                        DriveTwoWay(m_Game, player, d.index, t, 0);
                         ClearLastUsed(ent);
+                    }
             s_driven.clear();
             s_valves.clear();
             s_rotWheels.clear();
@@ -4234,9 +4427,28 @@ void VR::PhysicalValveServerTick(void* player)
             d->target += d->target < 0.5f ? kHeldFloor : -kHeldFloor;
             SendSetPosition(ent, player, d->target);
         };
+        // The game's Use at the grip; a load that goes both ways waits for the hand's turn.
+        auto startUse = [&]() {
+            d->twoWay = throttle ? TwoWayDrive{} : ReadTwoWay(m_Game, ent, LeverChildOf(m_Game, ent, DataMapOf(ent)) != nullptr);
+            if (d->twoWay.trains.empty())
+                SendUse(ent, player);
+            else
+            {
+                UseTwoWay(ent, player);
+                if (s_logs++ < 40)
+                    Game::logMsg("Valve: entity %d: the hand's turn says which way its load goes (%d train(s), at %s)", index,
+                        static_cast<int>(d->twoWay.trains.size()), LoadAt(m_Game, d->twoWay).c_str());
+            }
+        };
         // ... and OnUnpressed fires when the use really ends. m_lastUsed: still set = the game has not fired it.
         auto endUse = [&]() {
             int lastUsed = 0;
+            ActionsChanged change;
+            if (!d->twoWay.trains.empty())
+            {
+                EndTwoWay(ent, d->twoWay, change);
+                DriveTwoWay(m_Game, player, index, d->twoWay, 0);
+            }
             if (ReadBytes(ent, g_Fields.lastUsed, &lastUsed, 4) && lastUsed != 0
                 && FireDoorOutput(ent, "m_OnUnpressed", player) && s_logs++ < 40)
                 Game::logMsg("Valve: entity %d use ends: OnUnpressed for the map", index);
@@ -4259,9 +4471,10 @@ void VR::PhysicalValveServerTick(void* player)
             d->tryDeg = 0.f;
             d->floorLogged = false;
             d->stuck = w.locked || w.disabled;
+            d->twoWay = TwoWayDrive{};
             if (!d->stuck)
             {
-                SendUse(ent, player);
+                startUse();
                 w = ReadWheel(ent);
                 WheelFromModel(m_Game, index, ent, playerPos, w);
                 d->stuck = w.locked || w.disabled;
@@ -4303,16 +4516,26 @@ void VR::PhysicalValveServerTick(void* player)
                 {
                     // Unlocked while held (a script): turns from here, a new Use as holding the key would be.
                     d->stuck = false;
-                    SendUse(ent, player);
+                    startUse();
                     w = ReadWheel(ent);
                     WheelFromModel(m_Game, index, ent, playerPos, w);
                     holdUse();
                 }
+                if (!d->twoWay.trains.empty())
+                    DriveTwoWay(m_Game, player, index, d->twoWay, d->twoWay.hand.Step(pendingIndex == index ? w.scale * pendingDeg : 0.f, now / 1000.0));
                 float want = 0.f;
                 const bool absolute = leverAt(index, want);
                 if (absolute || (pendingIndex == index && pendingDeg != 0.f))
                 {
                     float t = absolute ? w.scale * (want - w.startDeg) / w.moveDist : d->target + w.scale * pendingDeg / w.moveDist;
+                    // Its load can go on past the wheel's own end: a whole turn back looks the same.
+                    const float round = 360.f / w.moveDist;
+                    if (!absolute && !d->twoWay.trains.empty() && round < 0.9f && (t <= kHeldFloor || t >= 1.f))
+                    {
+                        t += t >= 1.f ? -round : round;
+                        if (s_logs++ < 40)
+                            Game::logMsg("Valve: entity %d at its own end, goes on a whole turn back (%.3f)", index, t);
+                    }
                     t = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
                     // Off the start, a held wheel stays off it until let go.
                     // Position 0 makes the target report fully closed (a
