@@ -718,6 +718,7 @@ public:
     // method sits after GetRenderBoundsWorldspace (slot 21, +0x54).
     static constexpr int kIClientRenderable_LookupAttachment = 0x90;
     static constexpr int kIClientRenderable_GetAttachmentVec = 0x98;
+    // Despite the name the box is relative to the entity's origin (map props, logged 2026-12-30).
     static constexpr int kIClientRenderable_GetRenderBoundsWorldspace = 21;
 
     // client.dll CTauBeam first-person Fire02 particle path (FUN_10234330).

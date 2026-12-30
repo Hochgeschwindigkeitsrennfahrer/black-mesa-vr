@@ -3325,20 +3325,46 @@ namespace
         return worldOnly;
     }
 
-    // DamReflectHelicoptersOnly, on the dam map only: props, soldiers and vehicles in the water's reflection cost half
-    // the frame rate there (90 -> 44 fps at the water tower, 2026-12-28) and nobody sees them in it; the Apache is seen.
-    // At any height, so nothing switches while the player falls or jumps in. The game fills the reflection view's list
-    // of props and characters, then all but the helicopters are taken out of it.
+    // DamReflectLargeOnly, on the dam map only: props, soldiers and vehicles in the water's reflection cost half the
+    // frame rate there (90 -> 44 fps at the water tower, 2026-12-28). What is seen in it is large: the cliff faces, the
+    // footbridge, the water tower's pillars and the guard rails are single props of 15 to 200 m, and the Apache. The game
+    // fills the reflection view's list of props and characters, then everything smaller than DamReflectMinM is taken out.
+    // Also what lies wholly under the surface (the canyon's cliffs below the dam): never in the reflection, but drawn.
+    // At any height, so nothing switches while the player falls or jumps in.
     using BuildViewRenderablesFn = void(__thiscall*)(void* view, int viewId);
     BuildViewRenderablesFn g_OrigBuildViewRenderables = nullptr;
-    bool g_ReflectHelicoptersOnly = false;   // main thread: for the reflection of the view being set up
+    bool g_ReflectLargeOnly = false;   // main thread: for the reflection of the view being set up
+    float g_ReflectSurfaceZ = 0.f;     // the water surface of that view
 
-    bool IsHelicopter(void* renderable)
+    bool ReflectsOnDam(void* renderable, float minUnits)
     {
-        // IClientRenderable slot 9 = GetModel (the function hooked here uses it the same way).
-        void* model = renderable ? reinterpret_cast<void*(__thiscall*)(void*)>((*static_cast<void***>(renderable))[9])(renderable) : nullptr;
-        const char* name = model ? Hooks::m_Game->m_ModelInfo->GetModelName(model) : nullptr;
-        return name && (std::strstr(name, "apache") || std::strstr(name, "osprey"));
+        if (!renderable)
+            return false;
+        void** vtbl = *static_cast<void***>(renderable);
+        // IClientRenderable slot 9 = GetModel (the function hooked here uses it the same way). None: smoke, sparks.
+        void* model = reinterpret_cast<void*(__thiscall*)(void*)>(vtbl[9])(renderable);
+        if (!model)
+            return false;
+        Vector lo{}, hi{};
+        reinterpret_cast<void(__thiscall*)(void*, Vector&, Vector&)>(vtbl[Offsets::kIClientRenderable_GetRenderBoundsWorldspace])(renderable, lo, hi);
+        // The box is relative to the prop's origin and not turned with it (logged 2026-12-30: map props have z -32..32 at
+        // 1280). Slots 1 and 2 = GetRenderOrigin, GetRenderAngles. A tilted prop: its top is at most the box's far corner.
+        const Vector& origin = reinterpret_cast<const Vector&(__thiscall*)(void*)>(vtbl[1])(renderable);
+        const QAngle& angles = reinterpret_cast<const QAngle&(__thiscall*)(void*)>(vtbl[2])(renderable);
+        float top = hi.z;
+        if (std::fabs(angles.x) > 0.1f || std::fabs(angles.z) > 0.1f)
+        {
+            const float fx = (std::max)(std::fabs(lo.x), std::fabs(hi.x)), fy = (std::max)(std::fabs(lo.y), std::fabs(hi.y)),
+                fz = (std::max)(std::fabs(lo.z), std::fabs(hi.z));
+            top = std::sqrt(fx * fx + fy * fy + fz * fz);
+        }
+        if (origin.z + top <= g_ReflectSurfaceZ)
+            return false;
+        const float x = hi.x - lo.x, y = hi.y - lo.y, z = hi.z - lo.z;
+        if (x * x + y * y + z * z >= minUnits * minUnits)
+            return true;
+        const char* name = Hooks::m_Game->m_ModelInfo->GetModelName(model);
+        return name && std::strstr(name, "apache");
     }
 
     void __fastcall BuildViewRenderablesHook(void* view, void* edx, int viewId)
@@ -3348,11 +3374,12 @@ namespace
         constexpr int kGroups = 15, kMaxEntries = 4096;
         constexpr size_t kEntrySize = 12, kFirstEntry = 8, kCounts = 0xB4008;
         constexpr int kViewReflection = 3;
-        if (!g_ReflectHelicoptersOnly || viewId != kViewReflection)
+        if (!g_ReflectLargeOnly || viewId != kViewReflection)
             return;
         char* list = *reinterpret_cast<char**>(static_cast<char*>(view) + 0x164);
         if (!list || !Hooks::m_Game || !Hooks::m_Game->m_ModelInfo)
             return;
+        const float minUnits = bmvr::g_DamReflectMinM * 39.37f;
         int before = 0, after = 0;
         for (int g = 0; g < kGroups; ++g)
         {
@@ -3364,7 +3391,7 @@ namespace
             for (int i = 0; i < count; ++i)
             {
                 const char* e = entries + i * kEntrySize;
-                if (!IsHelicopter(*reinterpret_cast<void* const*>(e)))
+                if (!ReflectsOnDam(*reinterpret_cast<void* const*>(e), minUnits))
                     continue;
                 if (kept != i)
                     std::memcpy(entries + kept * kEntrySize, e, kEntrySize);
@@ -3374,13 +3401,14 @@ namespace
             after += kept;
             count = kept;
         }
-        static int s_log, s_lastKept = -1;
-        if (after != s_lastKept && s_log < 20)
+        static int s_log;
+        static float s_lastMin = -1.f;
+        if (minUnits != s_lastMin && s_log < 20)
         {
             ++s_log;
-            Game::logMsg("Water reflection: %d of %d props and characters kept (helicopters)", after, before);
+            Game::logMsg("Water reflection: %d of %d props and characters kept (%.0f m and larger)", after, before, bmvr::g_DamReflectMinM);
+            s_lastMin = minUnits;
         }
-        s_lastKept = after;
     }
 
     // HiddenWaterNoReflection: the game sets up a reflection as soon as a map area with water may be in view, also when
@@ -3408,7 +3436,7 @@ namespace
     {
         (void)edx;
         g_OrigDetermineWaterInfo(self, fogVolume, info);
-        g_ReflectHelicoptersOnly = false;
+        g_ReflectLargeOnly = false;
         constexpr unsigned char kReflect = 0x2, kReflectEntities = 0x8;
         constexpr int kViewMain = 0;
         VR* vr = Hooks::m_VR;
@@ -3426,12 +3454,15 @@ namespace
             return;
         const float surfaceZ = *reinterpret_cast<const float*>(volume + 0x10);
         int forced = 0;
-        const bool dam = bmvr::g_DamReflectHelicoptersOnly && _stricmp(vr->m_CurrentMapName.c_str(), "bm_c2a5a") == 0;
+        const bool dam = bmvr::g_DamReflectLargeOnly && _stricmp(vr->m_CurrentMapName.c_str(), "bm_c2a5a") == 0;
         if ((dam || WaterReflectsWorldOnly(surfaceZ)) && Hooks::m_Game
             && Hooks::m_Game->GetConVarInt("r_waterforcereflectentities", forced) && forced != 0)
         {
             if (dam && g_OrigBuildViewRenderables)
-                g_ReflectHelicoptersOnly = true;
+            {
+                g_ReflectLargeOnly = true;
+                g_ReflectSurfaceZ = surfaceZ;
+            }
             else
                 *info &= static_cast<unsigned char>(~kReflectEntities);
         }
@@ -3456,11 +3487,11 @@ static void InstallWaterInfoHook(uintptr_t client)
     bool listOk = false;
     if (std::memcmp(list, kList, sizeof(kList)) == 0)
         listOk = HookOrNote(list, reinterpret_cast<void*>(&BuildViewRenderablesHook), &g_OrigBuildViewRenderables,
-            "Helicopters in water reflections");
+            "Large things in water reflections");
     else
-        Game::noteMissingOffset("Helicopters in water reflections");
+        Game::noteMissingOffset("Large things in water reflections");
     Game::logMsg("water reflection from high above: hook %s, world only above %.0f m; dam: %s", ok ? "on" : "FAILED",
-        bmvr::g_WaterReflectWorldAboveM, listOk ? "helicopters only" : "world only (list hook FAILED)");
+        bmvr::g_WaterReflectWorldAboveM, listOk ? "large things only" : "world only (list hook FAILED)");
 }
 
 // Bubbles far away (WaterBubblesMaxM). The game keeps every bubble of an env_bubbles alive and in the render lists at

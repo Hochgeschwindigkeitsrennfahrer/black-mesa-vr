@@ -1257,8 +1257,9 @@ namespace
             { "Sun shadows: once per frame", RowKind::Toggle, "SunShadowsOncePerFrame", &bmvr::g_SunShadowsOncePerFrame, nullptr, 0, 0, 0, nullptr },
             { "Cheaper graphics lock", RowKind::Toggle, "DeviceLockBias", &bmvr::g_DeviceLockBias, nullptr, 0, 0, 0, nullptr },
             { "No reflection for hidden water", RowKind::Toggle, "HiddenWaterNoReflection", &bmvr::g_HiddenWaterNoReflection, nullptr, 0, 0, 0, nullptr },
-            // bm_c2a5a only; the dam and the rocks are in the reflection either way.
-            { "Dam: only helicopters in reflections", RowKind::Toggle, "DamReflectHelicoptersOnly", &bmvr::g_DamReflectHelicoptersOnly, nullptr, 0, 0, 0, nullptr },
+            // bm_c2a5a only; helicopters are in the reflection whatever their size.
+            { "Dam: only large things in reflections", RowKind::Toggle, "DamReflectLargeOnly", &bmvr::g_DamReflectLargeOnly, nullptr, 0, 0, 0, nullptr },
+            { "Dam: large means from", RowKind::Number, "DamReflectMinM", nullptr, &bmvr::g_DamReflectMinM, 1.f, 0.f, 100.f, "%.0f m" },
             // One draw per bubble and view: ~2 ms a frame at the dam for bubbles nobody sees (2026-12-26). 0 = all.
             { "Start showing water bubbles from", RowKind::Number, "WaterBubblesMaxM", nullptr, &bmvr::g_WaterBubblesMaxM, 10.f, 0.f, 200.f, "%.0f m" },
             { "Post copies: swap, no copy", RowKind::Toggle, "PostCopySwap", &bmvr::g_PostCopySwap, nullptr, 0, 0, 0, nullptr },

@@ -564,7 +564,8 @@ namespace bmvr
     bool g_EyeUnderwaterWorld = true;
     bool g_WaterLineClipFix = true;
     float g_WaterReflectWorldAboveM = 90.f;
-    bool g_DamReflectHelicoptersOnly = true;
+    bool g_DamReflectLargeOnly = true;
+    float g_DamReflectMinM = 10.f;
     bool g_HiddenWaterNoReflection = true;
     float g_WaterBubblesMaxM = 90.f;
     bool g_HeadphoneMix = true;
@@ -2037,8 +2038,10 @@ namespace bmvr
                 if (v >= 16.f && v <= 4096.f)
                     g_XenFogNoiseSize = v;
             }
-            else if (std::strcmp(n, "DamReflectHelicoptersOnly") == 0)
-                g_DamReflectHelicoptersOnly = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "DamReflectLargeOnly") == 0)
+                g_DamReflectLargeOnly = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "DamReflectMinM") == 0)
+                g_DamReflectMinM = std::clamp(static_cast<float>(atof(val)), 0.f, 1000.f);
             else if (std::strcmp(n, "WaterReflectWorldAboveM") == 0)
                 g_WaterReflectWorldAboveM = std::clamp(static_cast<float>(atof(val)), 0.f, 1000.f);
             else if (std::strcmp(n, "HiddenWaterNoReflection") == 0)

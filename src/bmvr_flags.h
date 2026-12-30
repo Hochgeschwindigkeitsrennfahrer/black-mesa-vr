@@ -974,8 +974,10 @@ namespace bmvr
     // WaterReflectWorldAboveM (metres, 0 = off): from this high above a water surface its reflection draws the
     // world only, as r_waterforcereflectentities 0 would; closer by nothing changes. The game's cvar is only read.
     extern float g_WaterReflectWorldAboveM;
-    // The dam map (bm_c2a5a) only, at any height: of all props and characters only helicopters are in water reflections.
-    extern bool g_DamReflectHelicoptersOnly;
+    // The dam map (bm_c2a5a) only, at any height: of all props and characters only those from
+    // DamReflectMinM metres across (box diagonal) and helicopters are in water reflections.
+    extern bool g_DamReflectLargeOnly;
+    extern float g_DamReflectMinM;
     // HiddenWaterNoReflection: no reflection is drawn while the water that shows it is behind the world in both eyes.
     // The D3D9 layer tests every water draw against the eye's G-buffer depth (D3D9DeviceEx::BmvrWaterTest).
     extern bool g_HiddenWaterNoReflection;
