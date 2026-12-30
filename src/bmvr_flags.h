@@ -1467,6 +1467,8 @@ namespace bmvr
     // scale). Lower = guns/hands held at the face clip later (sights), at
     // some depth precision far away. Only ever lowers the game's value.
     extern float g_VrNearZ;
+    // Fake runtime only (key gunswitch): 1 = log the gun's drawn pose after a switch, 2 = also without the switch fixes.
+    extern int g_TestGunSwitch;
     // Adaptive near clip (vr_near_clip.h, user 2026-12-30), instead of VrNearZ: NearClipMax with nothing near the face, down
     // to NearClipMin as the held gun (its whole mesh) or a hand comes to the eyes.
     extern bool g_NearClipAdaptive;

@@ -1148,8 +1148,8 @@ public:
     // of the group is skipped. Static mesh table = engine+0x8E6224 (indexed by
     // the surface's material sort id, short at msurface+0x12).
     static inline uint32_t kEngineWorldBatchRva = 0x10B0F0; // beta 27526170 (was 0x10B0B0)
-    // client.dll, beta 26234270; found by their VPROF labels; bones and particles for the
-    // PerfLog only, the frame start also for the gun switch (hooks.cpp). Frame start (FRAME_RENDER_START work: bone cache
+    // PerfLog bone/particle diagnostics (client.dll, beta 26234270; found by their
+    // VPROF labels). Frame start (FRAME_RENDER_START work: bone cache
     // invalidation, threaded bone setup, ParticleMgr()->Simulate), cdecl, no args.
     static inline uint32_t kClientFrameStartRva = 0xF3870; // beta 27526170 (was 0xF3530)
     // engine.dll CEngineClient::SetAudioState(const AudioState_t&) (IVEngineClient

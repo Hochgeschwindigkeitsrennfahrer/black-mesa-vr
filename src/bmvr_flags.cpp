@@ -744,6 +744,7 @@ namespace bmvr
     float g_MotionSmoothingStrength = 0.5f;
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
+    int g_TestGunSwitch = 0;
     bool g_NearClipAdaptive = true;
     float g_NearClipMin = 2.5f;
     float g_NearClipMax = 7.f;

@@ -253,6 +253,7 @@ namespace
                 ss >> on;
                 bmvr::g_PerfLog = on != 0;
             }
+            else if (key == "gunswitch") ss >> bmvr::g_TestGunSwitch;
             else if (key == "lodbias")
             {
                 float v = 0.f;
