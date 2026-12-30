@@ -8,7 +8,8 @@ any gun angle, so the fit covers the vertices with capsules: a spine along the b
 uncovered part (grip, magazine, pump, stock) until <1% of the vertices stick out.
 
     python3 -I tools/gun_collision_shape.py DIR             # DIR holds models/weapons/v_*.mdl + .vvd
-    python3 -I tools/gun_collision_shape.py DIR --cpp       # kGunShapes table
+    python3 -I tools/gun_collision_shape.py DIR --cpp       # a first kGunShapes table (the shipped one is thinner, by hand)
+    python3 -I tools/gun_collision_shape.py DIR --check     # score the shipped kGunShapes against the meshes
     python3 -I tools/gun_collision_shape.py DIR --slices W  # x-slices of one weapon (fitting by eye)
     python3 -I tools/gun_collision_shape.py DIR --parts N   # capsules per gun (default 2: barrel + grip/magazine)
     python3 -I tools/gun_collision_shape.py DIR --crowbar   # check kCrowbarParts (vr_gun_collision.cpp) against the mesh
@@ -16,6 +17,7 @@ uncovered part (grip, magazine, pump, stock) until <1% of the vertices stick out
 The crowbar has thin parts written by hand instead, which follow its mesh (needs the .dx90.vtx too).
 """
 import os
+import re
 import struct
 import sys
 
@@ -346,10 +348,44 @@ def crowbar(root):
               ' hook pocket open: %.0f%%' % (name, len(caps), e[0] * 100, e[2], e[3], e[4], free * 100))
 
 
+def shipped():
+    """kGunShapes as it stands in src/vr_gun_collision.cpp: key -> capsules."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'vr_gun_collision.cpp')).read()
+    src = src[src.index('kGunShapes[] = {'):]
+    src = src[:src.index('\n    };')]
+    out = {}
+    for key, body in re.findall(r'\{ "(\w+)", \d+, \{(.*?)\n    \} \}', src, re.S):
+        v = [[float(x) for x in re.findall(r'-?[\d.]+(?=f)', ln)] for ln in body.strip().splitlines()]
+        out[key] = [(q[:3], q[3:6], q[6]) for q in v]
+    return out
+
+
+def check(root):
+    """Per gun: share of the surface inside (+0.75), the worst point out, and the air taken in beside the gun."""
+    rng = np.random.default_rng(2)
+    table = shipped()
+    for key, name in WEAPONS:
+        if key not in table:
+            continue
+        S = surface(*gun_mesh(Model(os.path.join(root, 'models', 'weapons', name + '.mdl'))), 20000)
+        ex = union_excess(S, table[key])
+        lo, hi = S.min(axis=0) - 8, S.max(axis=0) + 8
+        A = lo + (hi - lo) * rng.random((60000, 3))
+        A = A[union_excess(A, table[key]) < 0]
+        full, o = solid(S, h=0.5, close=1)
+        k = ((A - o) / 0.5).astype(int)
+        ok = ((k >= 0) & (k < full.shape)).all(axis=1)
+        air = (~ok | ~full[tuple(np.where(ok[:, None], k, 0).T)]).sum() * np.prod(hi - lo) / 60000
+        print('%-8s %d parts, %5.1f%% inside, worst %4.1f out, air %5.0f cubic units' % (
+            key, len(table[key]), (ex <= 0.75).mean() * 100, ex.max(), air))
+
+
 def main(argv):
     root = argv[1]
     if '--crowbar' in argv:
         return crowbar(root)
+    if '--check' in argv:
+        return check(root)
     cpp = '--cpp' in argv
     parts = int(argv[argv.index('--parts') + 1]) if '--parts' in argv else 2
     if '--slices' in argv:
