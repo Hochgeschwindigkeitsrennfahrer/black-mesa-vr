@@ -31086,7 +31086,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
     m_MagOutMax.store(def.maxClip, std::memory_order_relaxed);
     // Only what is in the chamber can be fired: no magazine in, or an empty one put in by hand over a chambered round.
     const auto noMagRounds = [&]() { return w.mag == kEmpty || w.mag == kInHand || (w.mag == kDry && w.chambered); };
-    m_MagOutGun.store(chamberWithoutMag && noMagRounds() ? activeHandle : 0, std::memory_order_release);
+    // The shotgun: always, what its tube has room for (user 2026-12-30: no shells to be had with 64 in reserve and a tube to fill).
+    m_MagOutGun.store((chamberWithoutMag && noMagRounds()) || def.tube ? activeHandle : 0, std::memory_order_release);
     // The seated magazine can be taken hold of and pulled out by hand (MP5,
     // Black Mesa crossbow: WeaponDef::tipSnapCm, the draw code's pull).
     const bool magPullable = def.tipSnapCm > 0.f && !def.singleShot;

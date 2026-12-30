@@ -1940,14 +1940,23 @@ int VR::CreditDroppedMagazine(void* player, void* item)
     if (MarkedStandIn(item) && !StandInOf(item))
         return 0;
     if (rounds <= 0 || !player || !gun || !ReadAt(gun, Offsets::kServerWeapon_PrimaryAmmoType, type) || type < 0 || type >= 32
-        || !ReadAt(player, Offsets::kServerPlayer_Ammo + type * 4, have) || have < 0
-        || !m_Game->WriteServerReserve(type, have + rounds))
+        || !ReadAt(player, Offsets::kServerPlayer_Ammo + type * 4, have) || have < 0)
+        return 0;
+    // Past a full reserve only by what the gun still takes out of it. All of it left 166 of 150 behind: the rounds of the
+    // magazine before are still in the gun's count, so the reload took 15 for a magazine of 30 (user's log 2026-12-30).
+    int most = 0, clip = -1, want = have + rounds;
+    if (AmmoRoom(player, type, &most) >= 0 && most > 0)
+    {
+        const int out = ReadAt(gun, Offsets::kServerWeapon_Clip1, clip) && clip >= 0 ? std::max(0, m_MagOutMax.load(std::memory_order_relaxed) - clip) : 0;
+        want = std::max(have, std::min(want, most + out));
+    }
+    if (!m_Game->WriteServerReserve(type, want))
         return 0;
     WriteAt(item, FindField(DataMapOf(item), "m_iHealth", kFieldInteger), kMagMark);   // empty until it is gone
     for (StandIn& s : m_StandIns)
         if (&s == StandInOf(item))
             s.spent = true;
-    Game::logMsg("Magazine item: %d rounds in it, reserve %d -> %d", rounds, have, have + rounds);
+    Game::logMsg("Magazine item: %d rounds in it, reserve %d -> %d (gun %d, most %d)", rounds, have, want, clip, most);
     return rounds;
 }
 
