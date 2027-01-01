@@ -13164,8 +13164,111 @@ void VR::SyncLadderUseOnly()
     s_map = m_CurrentMapName;
 }
 
+// Eye pairs finished on the material thread, for TickLoadEnd's timeline.
+static std::atomic<uint32_t> g_PairDoneCount{ 0 };
+static std::atomic<int64_t> g_PairDoneQpc[512];
+
+// The end of a load from a menu (game thread, every frame). Black Mesa's menu
+// unpauses the game behind the finished loading screen, waits for steady frames
+// and then fades the screen out over 0.6 s (ui/themes/default/main.qml,
+// onGameUIHidden); hidden again meanwhile it goes at once. So: hide it once the
+// eye pairs come on time. Also logs how even the frames were around it.
+void VR::TickLoadEnd()
+{
+    static std::vector<float> s_at;           // ms since the load ended, finished pairs
+    static unsigned s_epoch = 0;
+    static int64_t s_start = 0, s_lastPair = 0;
+    static uint32_t s_seen = 0;
+    static int s_steady = 0, s_tries = 0;
+    static float s_hideAt = -1.f, s_shownAt = -1.f;
+    static DWORD s_tryMs = 0;
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    const double msPer = 1000.0 / static_cast<double>(freq.QuadPart);
+    if (m_VrPhase == VrPhase::Loading || m_MenuWorld)
+    {
+        s_start = 0;
+        return;
+    }
+    if (s_epoch != m_LoadEpoch)
+    {
+        s_epoch = m_LoadEpoch;
+        s_start = m_LoadNotPlayedYet ? now.QuadPart : 0;   // straight into the game: no loading screen to close
+        s_lastPair = 0;
+        s_seen = g_PairDoneCount.load(std::memory_order_acquire);
+        s_steady = s_tries = 0;
+        s_hideAt = s_shownAt = -1.f;
+        s_at.clear();
+    }
+    if (!s_start)
+        return;
+    const float t = static_cast<float>((now.QuadPart - s_start) * msPer);
+    for (const uint32_t n = g_PairDoneCount.load(std::memory_order_acquire); s_seen != n; ++s_seen)
+    {
+        const int64_t q = g_PairDoneQpc[s_seen % 512].load(std::memory_order_relaxed);
+        s_steady = s_lastPair && (q - s_lastPair) * msPer <= 25.0 ? s_steady + 1 : 0;
+        s_lastPair = q;
+        if (s_at.size() < 1000)
+            s_at.push_back(static_cast<float>((q - s_start) * msPer));
+    }
+    if (s_shownAt < 0.f && m_VrPhase == VrPhase::Gameplay)
+        s_shownAt = t;
+    // Not paused = the screen's own hide has run (it unpauses) and nobody opened
+    // the pause menu since (that pauses). A hide that came too early is repeated.
+    if (bmvr::g_LoadEndSteadyPairs >= 1.f && m_LoadNotPlayedYet && m_VrPhase == VrPhase::Pause && bmvr::NewUiWindow()
+        && m_DirectEyeSubmit && s_steady >= static_cast<int>(bmvr::g_LoadEndSteadyPairs + 0.5f) && s_tries < 5
+        && GetTickCount() - s_tryMs > 100 && m_Game && !SehIsPaused(m_Game->m_EngineClient)
+        && m_PendingGameUi.load(std::memory_order_acquire) == 0)
+    {
+        ++s_tries;
+        s_tryMs = GetTickCount();
+        if (s_hideAt < 0.f)
+            s_hideAt = t;
+        m_Game->ClientCmd_Unrestricted("gameui_hide");
+    }
+    if (t < 4000.f)
+        return;
+    // Frames the player saw late: after the loading screen went.
+    int late = 0, pairs = 0;
+    float worst = 0.f, lost = 0.f;
+    for (size_t i = 1; i < s_at.size(); ++i)
+    {
+        if (s_shownAt < 0.f || s_at[i] < s_shownAt || s_at[i] > s_shownAt + 2000.f)
+            continue;
+        const float d = s_at[i] - s_at[i - 1];
+        ++pairs;
+        worst = (std::max)(worst, d);
+        if (d > 25.f)
+        {
+            ++late;
+            lost += d;
+        }
+    }
+    static int s_number = 0;
+    Game::logMsg("Load end #%d: first pair %.0f ms, screen closed by us at %.0f (%d tries), game shown at %.0f ms; 2 s after: %d pairs, %d over 25 ms (%.0f ms together), longest %.0f ms",
+        ++s_number, s_at.empty() ? -1.f : s_at[0], s_hideAt, s_tries, s_shownAt, pairs, late, lost, worst);
+    if (bmvr::g_FakeRuntime)
+    {
+        std::string line;
+        for (size_t i = 0; i < s_at.size(); ++i)
+        {
+            char b[24];
+            std::snprintf(b, sizeof(b), " %.0f", s_at[i]);
+            line += b;
+            if (line.size() > 900 || i + 1 == s_at.size())
+            {
+                Game::logMsg("Load end pairs:%s", line.c_str());
+                line.clear();
+            }
+        }
+    }
+    s_start = 0;
+}
+
 void VR::FlushPendingGameUi()
 {
+    TickLoadEnd();
     FlushPendingQuit();
     SyncLadderUseOnly();
     ExecVrConfigsOnce();
@@ -25442,6 +25545,13 @@ void VR::McBindPlaybackEye(int stereoEye, bool flushGpu)
 
 void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, const HandDrawSnap* hands)
 {
+    {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        const uint32_t n = g_PairDoneCount.load(std::memory_order_relaxed);
+        g_PairDoneQpc[n % 512].store(t.QuadPart, std::memory_order_relaxed);
+        g_PairDoneCount.store(n + 1, std::memory_order_release);
+    }
     m_McPairSinceLoad.store(true, std::memory_order_release);
     IDirect3DSurface9* left = m_D9LeftEyeSurface;
     IDirect3DSurface9* right = m_D9RightEyeSurface;

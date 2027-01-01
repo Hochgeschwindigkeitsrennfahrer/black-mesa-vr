@@ -2379,6 +2379,7 @@ public:
     void QueueVirtualKey(int vk);
     void QueueGameUiToggle(bool currentlyPaused);
     void FlushPendingGameUi();
+    void TickLoadEnd();
     void SyncLadderUseOnly();
     void FlushPanelEngineCommands();
     void RestoreGodRaySamples();   // Debug "God rays samples": game value back (level shutdown, quit)

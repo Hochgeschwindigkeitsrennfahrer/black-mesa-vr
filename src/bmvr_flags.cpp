@@ -620,6 +620,7 @@ namespace bmvr
     float g_GlowHideMs = 20.f;
     float g_GlowFadeMode = 1.f;
     bool g_LoadingCard = true;
+    float g_LoadEndSteadyPairs = 8.f;
     bool g_TitleLevel = true;
     bool g_TitleGlow = true;
     float g_BootHudInset = 125.f;

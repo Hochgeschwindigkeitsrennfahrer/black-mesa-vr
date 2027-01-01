@@ -579,6 +579,8 @@ namespace bmvr
               Kind::Float, 0.f, 1.f, nullptr, &g_GlowFadeMode },
             { "bmvr_loading_card", "VR: LOADING card on the eyes during in-game loads (0 = old frozen world; test switch)",
               Kind::Bool, 0.f, 1.f, &g_LoadingCard, nullptr },
+            { "bmvr_load_end_steady", "VR: the finished loading screen closes once this many frames in a row came on time (0 = Black Mesa's own fade, about a second)",
+              Kind::Float, 0.f, 120.f, nullptr, &g_LoadEndSteadyPairs },
             { "bmvr_post_copy_swap", "VR: post-process eye copies swap images instead of copying (same image, less GPU work; 0 = stock copies)",
               Kind::Bool, 0.f, 1.f, &g_PostCopySwap, nullptr },
             { "bmvr_shadows_once", "VR: light shadow maps rendered once per frame, the second eye reuses them (same image, less CPU/GPU; 0 = per eye)",

@@ -1164,6 +1164,9 @@ namespace bmvr
     // LOADING card on in-game loads (bmvr_loading_card, default on). Test switch
     // for the 2026-11-11 stuck-head-pose-after-load report.
     extern bool g_LoadingCard;
+    // Close the finished loading screen once this many eye pairs in a row came
+    // on time (VR::TickLoadEnd); 0 = wait for Black Mesa's own fade.
+    extern float g_LoadEndSteadyPairs;
     // TitleLevel (default true since 2026-11-17, no panel row): intro logo / chapter
     // titles placed level with the room at the head's yaw when they appear and
     // left there (like the pause menu) instead of head-locked (turning,
