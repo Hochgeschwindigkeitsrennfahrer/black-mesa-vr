@@ -321,9 +321,9 @@ text, one `Key=value` per line).
 - **Not by hand yet, press Use on them:** the alarm on the lobby's front desk, and four round dials in Blue Shift (a lab
   door in *Captive Freight*, two airlock doors and a crane in *Focal Point*).
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.
-- **Hands that look thin or deformed, even with no weapon out:** seen with mods that replace a weapon model. The VR
-  hands are borrowed from the game's weapon models and are made for Black Mesa's own. Remove the weapon mod and restart
-  the game (Juniez's Classic Weapons Pack is supported).
+- **Weapon mods with hands of their own:** a mod that replaces a weapon model may bring hands the VR poses do not fit. Black
+  Mesa's own hands are then shown for your free hand and with no weapon out (`bmvr_log.txt` names the model), so the
+  two hands may not match.
 
 **Reporting a bug:** [open an issue](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues/new/choose)
 and pick the form that fits. Attach `bmvr_log.txt` (next to `bms.exe`) and
