@@ -1522,6 +1522,7 @@ C_BaseEntity* VR::CarriedRpgEntity()
 
 void VR::EnterEmptyHands(const char* why)
 {
+    m_DrawWaitMs = 0;
     if (m_EmptyHands || !m_Game)
         return;
     Game::InventoryWeapon inv[kMaxMenuSlots]{};
@@ -1558,6 +1559,44 @@ void VR::QueueWeaponSelect(int entityIndex)
     m_SwitchTarget = entityIndex;
     m_SwitchQueuedTick = GetTickCount();
     m_PendingWeaponSelect.store(entityIndex, std::memory_order_release);
+}
+
+// Out of empty hands with another gun than the put-away one: the hands stay empty until the game has the new gun there, else
+// the old one showed for a moment (user 2027-01-01). entityIndex -1: the next / previous one, already queued.
+void VR::DrawWeapon(int entityIndex)
+{
+    if (entityIndex > 0)
+        QueueWeaponSelect(entityIndex);
+    m_DrawWaitMs = 0;
+    C_BaseEntity* active = m_Game ? m_Game->GetActiveWeaponEntity() : nullptr;
+    if (!m_EmptyHands || !active || (entityIndex > 0 && m_Game->GetClientEntity(entityIndex) == active))
+    {
+        m_EmptyHands = false;
+        return;
+    }
+    const char* vm = m_Game->GetEntityModelName(m_Game->GetViewModelEntity());
+    m_DrawWaitModel = vm ? vm : "";
+    m_DrawWaitFrom = active;
+    m_DrawWaitMs = (std::max)(GetTickCount(), static_cast<DWORD>(1));
+}
+
+void VR::UpdateDrawWait()
+{
+    if (!m_DrawWaitMs)
+        return;
+    if (!m_EmptyHands)   // drawn another way meanwhile
+    {
+        m_DrawWaitMs = 0;
+        return;
+    }
+    const char* vm = m_Game ? m_Game->GetEntityModelName(m_Game->GetViewModelEntity()) : nullptr;
+    const bool there = m_Game && m_Game->GetActiveWeaponEntity() != m_DrawWaitFrom && vm && m_DrawWaitModel != vm;
+    const DWORD ms = GetTickCount() - m_DrawWaitMs;
+    if (!there && ms < 500)   // the game did not take the switch: what it has
+        return;
+    m_DrawWaitMs = 0;
+    m_EmptyHands = false;
+    Game::logMsg("Weapon out of empty hands after %lu ms%s", ms, there ? "" : " (no switch came)");
 }
 
 void VR::QueueWeaponCycle(int dir)
@@ -1633,10 +1672,11 @@ void VR::ToggleEmptyHands()
     }
     else
     {
-        m_EmptyHands = false;
         const int prev = m_WeaponMenuPrevEntity;
         if (prev > 0 && m_Game->GetClientEntity(prev) != m_Game->GetActiveWeaponEntity())
-            QueueWeaponSelect(prev);
+            DrawWeapon(prev);
+        else
+            m_EmptyHands = false;
         Game::logMsg("Right-stick tap: weapon entity=%d", prev);
     }
     // No menu sound: the quick swap never opens the weapon menu.
@@ -1969,12 +2009,12 @@ void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
                 if (slot.emptyHand && slot.entityIndex <= 0)
                 {
                     m_EmptyHands = true;
+                    m_DrawWaitMs = 0;
                     Game::logMsg("Weapon menu holster");
                 }
                 else if (slot.entityIndex > 0)
                 {
-                    m_EmptyHands = false;
-                    QueueWeaponSelect(slot.entityIndex);
+                    DrawWeapon(slot.entityIndex);
                     m_WeaponMenuPrevEntity = slot.entityIndex;
                     m_WeaponMenuPrevKind = slot.kind;
                     Game::logMsg("Weapon menu hover-select entity=%d %s",

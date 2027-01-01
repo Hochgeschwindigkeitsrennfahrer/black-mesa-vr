@@ -8,6 +8,14 @@
 
 namespace NpcTouch
 {
+    // A box that is turned: middle, axes (unit), half sizes.
+    struct Box
+    {
+        Vector c, ax[3];
+        float h[3];
+    };
+    // Shortens an engine trace to this box if it is met first; true then. ent, hitbox: what the trace says it met.
+    bool ClipToBox(const Box& box, const Ray_t& ray, CGameTrace& tr, const void* ent, int hitbox);
     // The characters near the player this frame (entity index, client entity).
     void SetNear(const std::vector<std::pair<int, const void*>>& npcs);
     // Model draw: the skeleton the game made for one of them (hdr: its studiohdr_t, bones: one matrix3x4 each).

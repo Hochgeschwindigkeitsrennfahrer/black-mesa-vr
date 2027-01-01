@@ -27,6 +27,8 @@ namespace
     constexpr float kHandSmoothSec = 0.04f;
     constexpr float kSpeedUp = 260.f, kSlowDown = 1200.f;   // u/s^2: it has some weight
     constexpr float kLeast = 4.f;            // u/s: slower than this it stands
+    constexpr float kGapFollow = 10.f;       // 1/s: how hard the walk keeps that distance
+    constexpr float kWalkGapHu = 1.5f;       // walking, the body stays this much further from the cart than at the grab
     constexpr double kStandSec = 0.12;       // ... for this long, then it is stopped (its brake is heard)
     constexpr double kEndSec = 0.4;          // driven this long without moving: the end of its track
 
@@ -42,6 +44,7 @@ namespace
     float g_Want = 0.f;                      // u/s, from the hands
     bool g_Held = false;
     Vector g_TrainAt{};
+    float g_Walk = 0.f;                      // u/s, the stick's walk along the track
     float g_Sent = 0.f;                      // u/s, its speed in the game
 
     double Seconds()
@@ -226,14 +229,43 @@ void PushCart::Hands(const Vector* const at[2], const int bar[2], const bool fre
     else if (t - s_rolled > 0.3)
         s_rest = lead;
     g_Want = std::clamp(speed < 0.6f * g_Sent ? speed + (ahead - (lead - s_rest)) * kBrakeFollow : speed + ahead * kFollow, 0.f, g_MaxSpeed);
+    // Walking on: as fast as the walk, the hands kept on the bars.
+    if (g_Walk > 0.f)
+        g_Want = std::clamp(std::max(g_Want, g_Walk + ahead * kFollow), 0.f, g_MaxSpeed);
     static int s_logs = 0;
     static double s_logT = 0.0;
     if (g_Want > 0.f && t - s_logT > 0.25 && s_logs < 120)
     {
         ++s_logs;
         s_logT = t;
-        Game::logMsg("Cart: %d hand(s) %.1f units ahead of the bar at %.0f u/s, wanted %.0f u/s, drawn at (%.1f,%.1f)", n, ahead, speed, g_Want, g_Pose.origin.x, g_Pose.origin.y);
+        Game::logMsg("Cart: %d hand(s) %.1f units ahead of the bar at %.0f u/s, walk %.0f, wanted %.0f u/s, drawn at (%.1f,%.1f)", n, ahead, speed, g_Walk, g_Want, g_Pose.origin.x, g_Pose.origin.y);
     }
+}
+
+Vector PushCart::Walk(const Vector& wish, const Vector& body)
+{
+    static bool s_was = false;
+    static float s_gap = 0.f;
+    std::lock_guard<std::mutex> lock(g_Lock);
+    g_Walk = 0.f;
+    if (!g_Ok || !g_Held)
+    {
+        s_was = false;
+        return wish;
+    }
+    const float gap = (g_TrainAt - body).Dot(g_Pose.ahead);
+    if (!s_was)
+        s_gap = gap + kWalkGapHu;
+    s_was = true;
+    const float along = wish.Dot(g_Pose.ahead);
+    if (along < 20.f)
+    {
+        s_gap = gap + kWalkGapHu;   // stepped back or aside: from there
+        return wish;
+    }
+    g_Walk = std::min(along, g_MaxSpeed);
+    const float most = std::max(0.f, g_Sent + (gap - s_gap) * kGapFollow);
+    return along > most ? wish - g_Pose.ahead * (along - most) : wish;
 }
 
 void PushCart::ServerTick(Game* game, void* player, bool on)

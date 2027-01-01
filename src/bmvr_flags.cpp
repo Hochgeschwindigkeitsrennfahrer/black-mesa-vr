@@ -284,6 +284,7 @@ namespace bmvr
     float g_LastShotHaptic = 1.f;
     float g_DryFireHaptic = 2.f;
     bool g_LowHealthHaptic = true;
+    float g_ScreenShakeHaptics = 0.2f;   // subtle (user 2027-01-02); to be judged in the headset
     float g_HeartbeatStrength = 0.05f;   // the user's pick in the headset (2026-12-28); 0.40 drowned everything else
     float g_LastShotHapticStrength = 1.f;
     float g_DryFireHapticStrength = 0.8f;
@@ -748,8 +749,8 @@ namespace bmvr
     float g_ReloadGuideStrength = 1.f;
     float g_VrNearZ = 4.f;
     int g_TestGunSwitch = 0;
-    bool g_NearClipAdaptive = true;
-    float g_NearClipMin = 2.5f;
+    bool g_NearClipAdaptive = false;   // needs more work: it changes the scene too visibly (user 2027-01-02)
+    float g_NearClipMin = 1.f;         // user tuned in the headset 2027-01-01
     float g_NearClipMax = 7.f;
     float g_NearClipStartCm = 10.f;   // tuned in the headset, user 2026-12-30
     float g_NearClipFullCm = 5.f;
@@ -1785,6 +1786,8 @@ namespace bmvr
                 g_HapticScale[0] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
             else if (std::strcmp(n, "HapticScaleReload") == 0)
                 g_HapticScale[1] = std::clamp(static_cast<float>(atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "ScreenShakeHaptics") == 0)
+                g_ScreenShakeHaptics = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "HeartbeatStrength") == 0)
                 g_HeartbeatStrength = std::clamp(static_cast<float>(std::atof(val)), 0.f, 1.f);
             else if (std::strcmp(n, "HapticScaleWorld") == 0)
@@ -4387,6 +4390,10 @@ namespace bmvr
             const uint32_t h = static_cast<uint32_t>(rc.bottom - rc.top);
             if (w >= 640 && h >= 360)
                 packed = (static_cast<uint64_t>(w) << 32) | h;
+            // Minimised it has no size, but the game draws on at the old one: without it the window's depth buffer was no
+            // longer known as such and the eyes were drawn on it (user 2027-01-01). Not IsIconic: that one is hooked.
+            else if (GetWindowLongA(hwnd, GWL_STYLE) & WS_MINIMIZE)
+                packed = g_ClientSizePacked.load(std::memory_order_relaxed);
         }
         g_ClientSizePacked.store(packed, std::memory_order_relaxed);
         g_ClientSizeQpc.store(now ? now : 1, std::memory_order_release);

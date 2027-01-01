@@ -8575,6 +8575,7 @@ namespace
         int panel = 0;      // ... with a front of its own (vr_charger_front.h): 1 health, 2 HEV; 0 = none (a retro charger)
         bool smash = false; // breakable vent cover / grate: flat hand (or the held gun), quick move = TakeDamage (big too)
         bool glass = false; // ... a fire box's pane: as hard to break as a window (vr_glass_smash.cpp)
+        bool sunk = false;    // drawn behind the collision (buttonmodels::Model::sunk)
         bool passBox = false; // a zone at a drawn button: the hands pass the button's own (larger) Use box (VR::IsButtonBox)
         bool item = false;    // something to take (Calhoun's uniform, bs_c1m0a): the open hand reaches for it, no pointing finger
         bool recess = false;  // drawn button in a recess, front = +y (buttonmodels::Model::recess)
@@ -9894,8 +9895,7 @@ void VR::JammedCrowbarStep(void* player)
     {
         if (const int weapon = crowbar())
         {
-            m_EmptyHands = false;
-            QueueWeaponSelect(weapon);
+            DrawWeapon(weapon);
             Game::logMsg("Jammed crowbar: in the hand (weapon %d, %llu ms after the pull)", weapon, now - s_waitMs);
             s_waitMs = 0;
         }
@@ -10310,6 +10310,7 @@ void VR::PhysicalButtonServerTick(void* player)
         box.locked = btn.locked;
         box.big = bmvr::buttonmodels::kModels[at.model].slam;   // flat-hand slam, else the finger
         box.recess = bmvr::buttonmodels::kModels[at.model].recess;
+        box.sunk = bmvr::buttonmodels::kModels[at.model].sunk;
         box.passBox = true;   // the hands pass the button's own Use box (a whole console / the fire-door slab)
         infos.push_back(box);
         if (box.big)
@@ -10778,6 +10779,7 @@ void VR::PhysicalButtonStep()
                     continue;
                 stop[h].ms = now;
                 stop[h].normal = zone->top;
+                stop[h].sunk = zone->sunk;
                 stop[h].face = zone->topAt;
                 stop[h].tipLocal = flat ? palmSkin[h] : tipLocal[h];
                 if (zone->fist)

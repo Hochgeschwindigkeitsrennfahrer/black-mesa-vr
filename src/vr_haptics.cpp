@@ -94,6 +94,8 @@ namespace bmvr::haptics
             { "charger palm", Cat::World, 0.25f, 160.f, 25.f },
             { "charger tick", Cat::World, 0.25f, 200.f, 20.f },
             { "two-hand grab", Cat::World, 0.30f, 140.f, 25.f },
+            { "cart shake", Cat::World, 1.00f, 45.f, 110.f },     // callers scale by the shake
+            { "screen shake", Cat::World, 1.00f, 45.f, 110.f },   // scaled by g_ScreenShakeHaptics
             { "heart lub", Cat::World, 1.00f, 55.f, 60.f },      // in the background; scaled by g_HeartbeatStrength
             { "heart dub", Cat::World, 0.67f, 70.f, 45.f },
             // UI / input / zones
@@ -210,7 +212,7 @@ void VR::Buzz(Ev ev, vr::ETrackedControllerRole hand, float ampScale, float msSc
                 hand == vr::TrackedControllerRole_LeftHand ? "left" : "right", amp, hz, ms);
         }
     }
-    SendHaptic(hand, amp, hz, ms, s.name, ev == Ev::HeartLub || ev == Ev::HeartDub);
+    SendHaptic(hand, amp, hz, ms, s.name, ev == Ev::HeartLub || ev == Ev::HeartDub || ev == Ev::ScreenShake);
 }
 
 void VR::BuzzLater(DWORD delayMs, Ev ev, vr::ETrackedControllerRole hand, float ampScale, float msScale)

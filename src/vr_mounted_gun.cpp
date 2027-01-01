@@ -273,3 +273,51 @@ void MountedGun::ServerTick(Game* game, void* player, bool held)
     if (s_logs++ < 12)
         Game::logMsg("Mounted gun: entity %d turns with the hands (the map's limit: %.0f / %.0f deg/s)", index, s_yaw, s_pitch);
 }
+
+void MountedGun::FreeFromAbsentGunner(Game* game, void* player)
+{
+    using namespace ServerDataMap;
+    constexpr float kSameSpot = 40.f;    // the gun's brush to the pivot of the drawn one
+    constexpr float kAbsent = 200.f;     // a gunner this far from the gun is not at it
+    constexpr DWORD kEveryMs = 250;
+    static DWORD s_ms = 0;
+    const DWORD now = GetTickCount();
+    Pose p;
+    if (!game || !player || now - s_ms < kEveryMs || !Now(p))
+        return;
+    s_ms = now;
+    const auto originOf = [](void* ent, Vector& at) {
+        const void* map = ent ? DataMapOf(ent) : nullptr;
+        return map && ReadAt(ent, FindField(map, "m_vecAbsOrigin", kFieldPositionVector), at);
+    };
+    // The gun's brush: looked up once for each gun the player comes to.
+    static int s_prop = 0, s_brush = 0;
+    static void* s_gun = nullptr;
+    Vector at{}, his{};
+    if (s_prop != p.index || !s_gun || game->ServerEntityByIndex(s_brush) != s_gun)
+    {
+        s_prop = p.index;
+        s_gun = nullptr;
+        for (int i = 1; i < kMaxEdicts && !s_gun; ++i)
+        {
+            void* ent = game->ServerEntityByIndex(i);
+            if (!originOf(ent, at) || (at - p.pivot).LengthSqr() > kSameSpot * kSameSpot || !DataMapChainHas(DataMapOf(ent), "CFuncTank"))
+                continue;
+            s_gun = ent;
+            s_brush = i;
+        }
+    }
+    const int controller = s_gun ? FindField(DataMapOf(s_gun), "m_hController", kFieldEHandle) : -1;
+    uint32_t h = 0xFFFFFFFFu;
+    if (!ReadAt(s_gun, controller, h) || h == 0xFFFFFFFFu || !originOf(s_gun, at))
+        return;
+    const int who = static_cast<int>(h & Offsets::kEHandleEntryMask);
+    void* gunner = who > 0 ? game->ServerEntityByIndex(who) : nullptr;
+    if (!gunner || gunner == player || !originOf(gunner, his) || (his - at).LengthSqr() < kAbsent * kAbsent)
+        return;
+    const uint32_t none = 0xFFFFFFFFu;
+    const bool ok = WriteAt(s_gun, controller, none);
+    static int s_logs = 0;
+    if (s_logs++ < 12)
+        Game::logMsg("Mounted gun: entity %d was kept for entity %d, %.0f units away: %s", s_brush, who, (his - at).Length(), ok ? "free for the player" : "not changed");
+}

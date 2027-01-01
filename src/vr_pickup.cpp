@@ -2552,9 +2552,8 @@ void VR::NewWeaponStep()
     if (std::none_of(inv, inv + n, [&](const Game::InventoryWeapon& w) { return w.entityIndex == weapon; }))
         return;
     m_NewWeapon = 0;
-    m_EmptyHands = false;
     m_OffTriggerSpent = true;
-    QueueWeaponSelect(weapon);
+    DrawWeapon(weapon);
     Game::logMsg("New weapon %d picked up with an empty hand: into the hand, %lu ms later", weapon, ms);
 }
 

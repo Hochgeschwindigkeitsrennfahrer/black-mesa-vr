@@ -29,6 +29,7 @@
 // scan the pickup highlight uses.
 #include "bmvr_prof.h"
 #include "vr.h"
+#include "vr_ladder_rungs.h"
 #include "vr_npc_touch.h"
 #include "vr_hand_parts.h"
 #include "game.h"
@@ -644,6 +645,7 @@ const void* VR::LetGoPropInHand(int which)
 void VR::TraceRayProps(const Ray_t& ray, unsigned int mask, CTraceFilter* filter, CGameTrace* tr) const
 {
     m_Game->m_EngineTrace->TraceRay(ray, mask, filter, tr);
+    bmvr::staticprops::ClipToRacks(ray, *tr, m_Game->GetClientEntity(0));
     if (m_RagdollPropCount.load(std::memory_order_relaxed) <= 0 || !m_Game->m_EngineTraceServer
         || GetCurrentThreadId() != m_PushThreadId)
         return;

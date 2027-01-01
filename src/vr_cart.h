@@ -24,6 +24,10 @@ namespace PushCart
     // Each command, both hands: where that hand is (world), nullptr = not on a bar. `fresh`: it took hold just now.
     void Hands(const Vector* const at[2], const int bar[2], const bool fresh[2]);
 
+    // The stick's walk (world, u/s), before it goes to the game: walking on with a hand on a bar pushes, and the body keeps
+    // its distance instead of bumping into the cart. Returns the walk to send.
+    Vector Walk(const Vector& wish, const Vector& body);
+
     // Server half, each command. on = by hand: the trigger behind the cart stays off.
     void ServerTick(Game* game, void* player, bool on);
 

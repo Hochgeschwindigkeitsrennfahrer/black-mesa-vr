@@ -18177,6 +18177,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                 InvalidateBoneCache(tram);
             { BMVR_PROF("vr MountedGunFrame"); m_VR->MountedGunFrame(); }
             { BMVR_PROF("vr PushCart::Frame"); PushCart::Frame(m_Game, m_VR->IsGameplayEligible()); }
+            m_VR->UpdateScreenShake(setup.origin);
         }
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
@@ -19450,6 +19451,11 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         { BMVR_PROF("vr TramLever::HoldRider"); TramLever::HoldRider(m_Game, serverPlayer, (m_VR->HeldButtons() & IN_JUMP) != 0
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f); }
         { BMVR_PROF("vr TramLever::ServerTick"); TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever); }
+        if (serverPlayer && !m_VR->OnMountedGun() && (m_VR->HandAtMountedGun(0) || m_VR->HandAtMountedGun(1)))
+        {
+            BMVR_PROF("vr MountedGun::FreeFromAbsentGunner");
+            MountedGun::FreeFromAbsentGunner(m_Game, serverPlayer);
+        }
         { BMVR_PROF("vr MountedGun::ServerTick"); MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun()); }
         { BMVR_PROF("vr PushCart::ServerTick"); PushCart::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalCart); }
         { BMVR_PROF("vr HeavyPropServerTick"); m_VR->HeavyPropServerTick(serverPlayer); }
@@ -19751,7 +19757,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             const float moveYaw = m_VR->WalkYaw(hmdVa.y);
             QAngle::AngleVectors(QAngle(0.f, moveYaw, 0.f), &hmdF, &hmdR, &hmdU);
             QAngle::AngleVectors(QAngle(0.f, aim.y, 0.f), &cF, &cR, &cU);
-            const Vector wish = hmdF * analogF + hmdR * analogS;
+            const Vector wish = PushCart::Walk(hmdF * analogF + hmdR * analogS, m_VR->BodyOrigin());
             m_VR->NoteStickWish(wish);
             if (!m_VR->StoppedAtPlunger(wish))
             {

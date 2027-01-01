@@ -1,5 +1,6 @@
 // Ladder rungs from the map's static and dynamic ladder props, see vr_ladder_rungs.h.
 #include "vr_ladder_rungs.h"
+#include "vr_npc_touch.h"
 #include "vr_finger_fit.h"
 #include "game.h"
 #include "bmvr_seh.h"
@@ -366,6 +367,33 @@ namespace
     std::atomic<int> g_Misplaced[kMisplacedMax]{};
     std::atomic<int> g_MisplacedCount{ 0 };
 
+    // gunrack.mdl: 16 x 32 x 48, open at the front (+x). Its back, sides, top and bottom by its mesh. Not the shelf:
+    // that one is notched for the guns.
+    struct Rack { int prop; Vector at; NpcTouch::Box walls[5]; };
+    constexpr float kRackWalls[5][6] = {   // mins, maxs
+        { -8.f, -16.f, -24.f, -7.6f, 16.f, 24.f }, { -8.f, 14.9f, -24.f, 8.f, 16.f, 24.f }, { -8.f, -16.f, -24.f, 8.f, -14.9f, 24.f },
+        { -8.f, -16.f, 22.9f, 8.f, 16.f, 24.f }, { -8.f, -16.f, -24.f, 8.f, 16.f, -22.9f } };
+    constexpr float kRackRound = 30.f;       // from its middle to a corner
+    std::mutex g_RackLock;
+    std::vector<Rack> g_Racks;
+    std::atomic<int> g_RackCount{ 0 };
+
+    Rack RackAt(int prop, const Frame& fr)
+    {
+        Rack r{ prop, fr.o, {} };
+        for (int i = 0; i < 5; ++i)
+        {
+            const float* w = kRackWalls[i];
+            r.walls[i].c = fr.Point(Vector(w[0] + w[3], w[1] + w[4], w[2] + w[5]) * 0.5f);
+            r.walls[i].ax[0] = fr.f;
+            r.walls[i].ax[1] = fr.l;
+            r.walls[i].ax[2] = fr.u;
+            for (int k = 0; k < 3; ++k)
+                r.walls[i].h[k] = (w[k + 3] - w[k]) * 0.5f;
+        }
+        return r;
+    }
+
     // Static props with a button model (bmvr::staticprops::ButtonProps):
     // written at map load, read by the server's button scan.
     std::mutex g_ButtonPropsLock;
@@ -376,20 +404,24 @@ namespace
 
     // All 9 of the game's models with grate contents were checked (2026-12-23): the others are chain link
     // (metalfence01*, concfence01a_*) and a see-through Xen vein.
-    bool IsSolidLookingGrateModel(const char* path, size_t len)
+    std::string LowerPath(const char* path, size_t len)
     {
         std::string n(path, len);
         for (char& ch : n)
             ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        return n;
+    }
+
+    bool IsSolidLookingGrateModel(const char* path, size_t len)
+    {
+        const std::string n = LowerPath(path, len);
         return n.find("concfence01b_") != std::string::npos || n.find("interloper/vein_holder_lg.mdl") != std::string::npos;
     }
 
     // The path in lower case when the file name has "lever" (or a small door's name) in it, else empty.
     std::string LeverModelPath(const char* path, size_t len)
     {
-        std::string n(path, len);
-        for (char& ch : n)
-            ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        const std::string n = LowerPath(path, len);
         const size_t slash = n.find_last_of("/\\");
         for (const char* word : { "lever", "locker_cluster", "locker_door", "lockerdoor", "frig_door", "stall_door", "door_locked_01", "bs_gen_doorframe_locked" })
             if (n.find(word, slash == std::string::npos ? 0 : slash) != std::string::npos)
@@ -397,12 +429,12 @@ namespace
         return {};
     }
 
+    constexpr char kRackModel[] = "props_blackmesa/gunrack.mdl";
+
     bool IsMisplacedModel(const char* path, size_t len)
     {
-        std::string n(path, len);
-        for (char& ch : n)
-            ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
-        for (const char* model : { "faf_lever_cover.mdl", "faf_lever_handle.mdl", "props_blackmesa/gunrack.mdl" })
+        const std::string n = LowerPath(path, len);
+        for (const char* model : { "faf_lever_cover.mdl", "faf_lever_handle.mdl", kRackModel })
             if (n.find(model) != std::string::npos)
                 return true;
         return false;
@@ -415,19 +447,26 @@ namespace
         std::vector<bmvr::staticprops::ButtonProp> buttonProps;
         std::vector<bmvr::staticprops::LeverProp> leverProps;
         std::vector<int> solidGrates;
+        std::vector<Rack> racks;
         struct Publish   // every return below: the map's button and lever props (or none)
         {
             std::vector<bmvr::staticprops::ButtonProp>& v;
             std::vector<bmvr::staticprops::LeverProp>& l;
             std::vector<int>& g;
+            std::vector<Rack>& r;
             ~Publish()
             {
+                {
+                    std::lock_guard<std::mutex> lock(g_RackLock);
+                    g_Racks.swap(r);
+                    g_RackCount.store(static_cast<int>(g_Racks.size()), std::memory_order_release);
+                }
                 std::lock_guard<std::mutex> lock(g_ButtonPropsLock);
                 g_ButtonProps.swap(v);
                 g_LeverProps.swap(l);
                 g_SolidLookingGrates.swap(g);
             }
-        } publish{ buttonProps, leverProps, solidGrates };
+        } publish{ buttonProps, leverProps, solidGrates, racks };
         std::vector<char> d;
         int version = 0;
         if (!ReadStaticProps(map, d, version))
@@ -443,6 +482,7 @@ namespace
         // Which dictionary entries are ladder models.
         std::vector<int> modelOf(nDict, -1);
         std::vector<char> misplaced(nDict, 0);
+        std::vector<char> isRack(nDict, 0);
         std::vector<char> solidGrate(nDict, 0);
         std::vector<int> buttonOf(nDict, -1);
         std::vector<std::string> leverOf(nDict);
@@ -453,6 +493,7 @@ namespace
             const char* name = d.data() + p;
             modelOf[i] = LadderModelOf(name, strnlen(name, 128));
             misplaced[i] = IsMisplacedModel(name, strnlen(name, 128));
+            isRack[i] = misplaced[i] && LowerPath(name, strnlen(name, 128)).find(kRackModel) != std::string::npos;
             solidGrate[i] = IsSolidLookingGrateModel(name, strnlen(name, 128));
             buttonOf[i] = bmvr::buttonmodels::Of(name, strnlen(name, 128));
             leverOf[i] = LeverModelPath(name, strnlen(name, 128));
@@ -483,7 +524,11 @@ namespace
             if (!Get(d, o, origin) || !Get(d, o + 12, ang) || !Get(d, o + 24, type))
                 break;
             if (type < misplaced.size() && misplaced[type] && misplacedProps < kMisplacedMax)
+            {
                 g_Misplaced[misplacedProps++].store(i, std::memory_order_relaxed);
+                if (isRack[type])
+                    racks.push_back(RackAt(i, Frame::FromAngles(origin, ang)));
+            }
             if (type < solidGrate.size() && solidGrate[type])
                 solidGrates.push_back(i);
             if (type < buttonOf.size() && buttonOf[type] >= 0)
@@ -677,6 +722,23 @@ namespace bmvr::staticprops
         const auto vtbl = *static_cast<void* const* const*>(handleEntity);
         const unsigned int* handle = reinterpret_cast<tGetRefEHandle>(vtbl[2])(handleEntity);
         return handle && (*handle & 0xFFFFE000u) == 0x40000000u ? static_cast<int>(*handle & 0x1FFFu) : -1;
+    }
+
+    void ClipToRacks(const Ray_t& ray, CGameTrace& tr, const void* world)
+    {
+        if (!world || tr.startsolid || !g_RackCount.load(std::memory_order_acquire))
+            return;
+        const Vector mid = ray.m_Start + ray.m_Delta * 0.5f;
+        const float reach = kRackRound + ray.m_Delta.Length() * 0.5f + ray.m_Extents.Length();
+        std::lock_guard<std::mutex> lock(g_RackLock);
+        for (const Rack& r : g_Racks)
+        {
+            if ((r.at - mid).LengthSqr() > reach * reach)
+                continue;
+            for (const NpcTouch::Box& wall : r.walls)
+                if (NpcTouch::ClipToBox(wall, ray, tr, world, r.prop) && tr.startsolid)
+                    return;
+        }
     }
 
     bool IsMisplaced(const void* handleEntity)

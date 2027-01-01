@@ -31,6 +31,7 @@ namespace bmvr::buttonmodels
         bool face = false;         // pressed at the plane of `top`, not at the box's faces: a wide slope, whose box has a lot of
                                    // air over its low end
         bool fist = false;         // with slam: knocked on with a closed fist, lighter than a slam (kKnockSpeedCmS)
+        bool sunk = false;         // the collision stands in front of what is drawn: the hand at it passes, up to `top`
     };
     inline constexpr Model kModels[] = {
         // Vending machine soda button (prop_dynamic, 8 in a column, 2 u apart; drawn x +-1.92, y +-0.56, z +-0.73,
@@ -119,8 +120,11 @@ namespace bmvr::buttonmodels
         // Cabinet with the robot arm (bm_c1a0a; front = +y): the slanted keys along its top edge, and the plate with the lock.
         { "surgical_laser.mdl", { -12.5f, 11.5f, 42.7f }, { 6.2f, 16.5f, 47.2f }, false, false, { 0.f, 0.772f, 0.635f }, 40.2f, true, true },
         { "surgical_laser.mdl", { 6.2f, 13.5f, 42.5f }, { 12.6f, 16.6f, 47.f }, false, false, {}, 0.f, true },
-        // Dumpster with the scientist in it (bm_c1a1c; front = -y): the lid's half over him, knocked on.
-        { "dumpster.mdl", { -44.f, -36.f, 46.f }, { 0.f, 20.f, 75.f }, true, false, { 0.f, -0.342f, 0.94f }, 63.02f, false, true, true },
+        // Dumpster with the scientist in it (bm_c1a1c; front = -y): both halves of the lid (the other one is a prop of its own), knocked on.
+        { "dumpster.mdl", { -44.f, -36.f, 46.f }, { 44.f, 20.f, 79.f }, true, false, { 0.f, -0.342f, 0.94f }, 66.6f, false, true, true },
+        // Round elevator (bm_c1a0b, bm_c1a1a): the up / down plate on its wall, which is drawn 3 u behind its collision (user
+        // 2027-01-02: the hand stopped 7 cm in front of it).
+        { "elev01_am.mdl", { 56.5f, 43.5f, 55.f }, { 63.f, 50.f, 67.f }, false, false, { -0.686f, -0.728f, 0.f }, -74.3f, true, true, false, true },
         // Hand dryer's round button, 12 cm across (bm_c1a0a washroom, and as a wall button in Lambda Core); front = +y.
         { "hand_dryer_button.mdl", { -8.9f, 7.6f, -2.8f }, { -3.3f, 9.8f, 2.8f }, true, false, { 0.f, 1.f, 0.f }, 9.61f },
     };

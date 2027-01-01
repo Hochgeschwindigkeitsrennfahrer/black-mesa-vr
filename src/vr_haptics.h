@@ -45,6 +45,8 @@ namespace bmvr::haptics
         LeverBump,          // a Xen stick lever knocked over
         TramRub, TramNotch, TramStop,   // rail trams' speed lever: moving it, on a speed step, on stop
         ButtonPress, ButtonSlam, ChargerPalm, ChargerTick, TwoHandGrab,
+        CartShake,          // the sample cart's bars while the room shakes, over and over
+        ScreenShake,        // anywhere else the view shakes: in the background
         HeartLub, HeartDub,         // health in red (vr_heartbeat.h)
         // UI / input / body zones (hovers: "you are here")
         PanelOpen, PanelHover, PanelClick, PanelPick, PanelRepeat, PanelHold, PanelReset,

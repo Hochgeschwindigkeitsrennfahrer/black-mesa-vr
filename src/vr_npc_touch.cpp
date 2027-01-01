@@ -24,11 +24,7 @@ namespace
     constexpr float kOffSurface = 0.03125f;   // an engine trace ends this far off what it meets
     constexpr float kPushDeepest = 4.f;   // deeper in than this: it was let through, and stays so until it is out
 
-    struct Box
-    {
-        Vector c, ax[3];
-        float h[3];
-    };
+    using NpcTouch::Box;
     struct Npc
     {
         int index = 0;
@@ -241,6 +237,28 @@ bool NpcTouch::Has(const void* client)
     return false;
 }
 
+bool NpcTouch::ClipToBox(const Box& box, const Ray_t& ray, CGameTrace& tr, const void* ent, int hitbox)
+{
+    const Vector p = ray.m_Start, d = ray.m_Delta;
+    float at = 0.f;
+    Vector normal(0.f, 0.f, 0.f);
+    bool inside = false;
+    if (!Sweep(box, p, d, ray.m_Extents, at, normal, inside))
+        return false;
+    const float fraction = inside ? 0.f : std::max(0.f, at - kOffSurface / std::max(d.Length(), 0.001f));
+    if (!inside && fraction >= tr.fraction)
+        return false;
+    tr.startsolid = inside;
+    tr.fraction = fraction;
+    tr.endpos = p + ray.m_StartOffset + d * fraction;
+    tr.plane.normal = inside ? Vector(0.f, 0.f, 0.f) : normal;
+    tr.plane.dist = tr.endpos.Dot(tr.plane.normal);
+    tr.contents = CONTENTS_SOLID;
+    tr.m_pEnt = const_cast<void*>(ent);
+    tr.hitbox = hitbox;
+    return true;
+}
+
 void NpcTouch::Clip(const Ray_t& ray, CGameTrace& tr)
 {
     if (tr.startsolid || !g_Known.load(std::memory_order_relaxed))
@@ -253,7 +271,6 @@ void NpcTouch::Clip(const Ray_t& ray, CGameTrace& tr)
         hi[k] = std::max(p[k], p[k] + d[k]) + e[k];
     }
     const DWORD now = GetTickCount();
-    const float len = std::max(d.Length(), 0.001f);
     std::lock_guard<std::mutex> lock(g_Lock);
     for (const Npc& n : g_Npcs)
     {
@@ -261,23 +278,7 @@ void NpcTouch::Clip(const Ray_t& ray, CGameTrace& tr)
             continue;
         for (size_t i = 0; i < n.boxes.size(); ++i)
         {
-            float at = 0.f;
-            Vector normal(0.f, 0.f, 0.f);
-            bool inside = false;
-            if (!Sweep(n.boxes[i], p, d, e, at, normal, inside))
-                continue;
-            const float fraction = inside ? 0.f : std::max(0.f, at - kOffSurface / len);
-            if (!inside && fraction >= tr.fraction)
-                continue;
-            tr.startsolid = inside;
-            tr.fraction = fraction;
-            tr.endpos = p + ray.m_StartOffset + d * fraction;
-            tr.plane.normal = inside ? Vector(0.f, 0.f, 0.f) : normal;
-            tr.plane.dist = tr.endpos.Dot(tr.plane.normal);
-            tr.contents = CONTENTS_SOLID;
-            tr.m_pEnt = const_cast<void*>(n.client);
-            tr.hitbox = static_cast<int>(i);
-            if (inside)
+            if (ClipToBox(n.boxes[i], ray, tr, n.client, static_cast<int>(i)) && tr.startsolid)
                 return;
         }
     }

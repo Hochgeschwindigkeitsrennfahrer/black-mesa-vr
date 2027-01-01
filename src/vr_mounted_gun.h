@@ -34,6 +34,9 @@ namespace MountedGun
 
     // Server half, each tick: while the hands hold the gun it may turn as fast as they do.
     void ServerTick(Game* game, void* player, bool held);
+    // Server, while a hand is at its handles: a soldier the game put down for this gun but who is nowhere near it (asleep
+    // in another building, bm_c2a5h) no longer keeps the player off it.
+    void FreeFromAbsentGunner(Game* game, void* player);
 
     // Where the hands point the barrel (each command while they hold the gun), and what the game's gun aims at instead of
     // the point the player looks at. ServerAim false: not the gun the hands hold, the game's own point stays.

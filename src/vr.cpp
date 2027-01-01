@@ -4390,6 +4390,7 @@ void VR::OnLevelShutdown()
     m_FirstAttackSpikeLogs = 0;
     m_CompositorHandoffSlowCount = 0;
     m_EmptyHands = false;
+    m_DrawWaitMs = 0;
     m_GameUiVisible = false;
     m_GameUiActivateMs = 0;
     m_MenuLastVisibleMs = 0;
@@ -8736,13 +8737,13 @@ void VR::ProcessInput()
     if (!paused && !MenuGameplayBlocked() && !menuStick && nextHeld && !s_next)
     {
         QueueWeaponCycle(1);
-        m_EmptyHands = false;
+        DrawWeapon(-1);
         Game::logMsg("NextItem queued on CreateMove (weaponselect, not invnext)");
     }
     if (!paused && !MenuGameplayBlocked() && !menuStick && prevHeld && !s_prevItem)
     {
         QueueWeaponCycle(-1);
-        m_EmptyHands = false;
+        DrawWeapon(-1);
         Game::logMsg("PrevItem queued on CreateMove (weaponselect, not invprev)");
     }
     RefreshHeldWeaponState();
@@ -13318,7 +13319,7 @@ void VR::FlushPendingGameUi()
         char cmd[512];
         while (L4D2VR_FakeHelperPopCommand(cmd, sizeof(cmd)))
         {
-            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandleDoorCommand(cmd) || PushCart::HandleCommand(cmd) || HandlePropWatchCommand(cmd))
+            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandleDoorCommand(cmd) || PushCart::HandleCommand(cmd) || HandleShakeCommand(cmd) || HandlePropWatchCommand(cmd))
                 continue;
             const bool ok = m_Game->ClientCmd_Unrestricted(cmd);
             Game::logMsg("fakehelper cmd '%s' ok=%d", cmd, ok ? 1 : 0);
@@ -20455,6 +20456,7 @@ void VR::RefreshActiveWeaponModel()
 void VR::RefreshHeldWeaponState()
 {
     BMVR_PROF("vr RefreshHeldWeaponState");
+    UpdateDrawWait();
     bool held = false;
     const char* why = "";
     const bool empty = m_EmptyHands;
@@ -22734,8 +22736,7 @@ bool VR::UpdateShoulderGestures(bool paused)
         {
             if (inv[i].entityIndex <= 0 || !(matchesParts(inv[i].networkName, parts) || matchesParts(inv[i].modelName, parts)))
                 continue;
-            m_EmptyHands = false;
-            QueueWeaponSelect(inv[i].entityIndex);
+            DrawWeapon(inv[i].entityIndex);
             Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
             float along, lateral, height;
             ZoneCoords(GunHandPhysPosAbs(), along, lateral, height);

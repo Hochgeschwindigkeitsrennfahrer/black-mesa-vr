@@ -1493,6 +1493,8 @@ public:
     // RoomscaleLean: how far (units, <= want) the head may go from above the
     // body along dir before a head-sized box hits something solid.
     float RoomscaleLeanFree(const Vector& headWorld, const Vector& h, float want);
+    void UpdateScreenShake(const Vector& view);
+    bool HandleShakeCommand(const char* cmd);
     void NoteStickWish(const Vector& wish) { m_Roomscale.stickWish = wish; }
     // RoomscaleCloser: the change to the head offset (world) this frame: toward a low obstacle the stick pushes
     // at, or back while walking away. h = the head offset now, vel = the body's velocity.
@@ -1617,6 +1619,7 @@ public:
     {
         ULONGLONG ms = 0;                  // written then; 0 = not at one
         Vector face{}, normal{}, tipLocal{};   // as FingerRecess; tipLocal = the fingertip, or the palm's skin
+        bool sunk = false;                 // drawn behind the collision: no wall check for that hand
         // A palm on a button's own top: the palm lies along these from tipLocal (controller frame), the top is this big round centre.
         Vector along{}, across{}, centre{};
         float radius = 0.f;                // 0 = the one point only
@@ -3714,6 +3717,8 @@ private:
     void UpdateEmptyAutoSwitch();
     // Every weapon switch the mod queues for CreateMove goes through these two: the server holds
     // the old weapon until that command ran, and UpdateEmptyAutoSwitch waits for it meanwhile.
+    void DrawWeapon(int entityIndex);
+    void UpdateDrawWait();
     void QueueWeaponSelect(int entityIndex);
 public:
     // Frag, satchel, tripmine or snark in the player's inventory (entity index).
@@ -4133,6 +4138,9 @@ private:
     bool m_WeaponMenuOpenedThisHold = false;
     bool m_WeaponMenuLatched = false;
     bool m_EmptyHands = false;
+    unsigned long m_DrawWaitMs = 0;       // DrawWeapon: hands still empty until the new gun is there (GetTickCount, 0 = no)
+    C_BaseEntity* m_DrawWaitFrom = nullptr;
+    std::string m_DrawWaitModel;
     int m_SwitchTarget = 0;               // last queued switch: entity index, -1 = next / previous
     unsigned long m_SwitchQueuedTick = 0; // GetTickCount of it
     // Pickup stays on the hand that pressed Use until drop. Vanilla is a

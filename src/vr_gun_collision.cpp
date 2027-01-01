@@ -1818,6 +1818,31 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
                 start = true;
             }
         }
+        // A long gun through a door that shut on it: the arm is shorter than what sticks through (the shotgun stayed in the
+        // door, the MP5 came out; user 2027-01-01). Straight back, by up to its own length.
+        if (!start && !crowbar)
+        {
+            float length = 0.f;
+            for (int i = 0; i < shape.n; ++i)
+                length = std::max({ length, shape.a[i].Dot(rawDir), shape.b[i].Dot(rawDir) });
+            for (float k = 6.f; k < length + 4.f && !start; k += 3.f)
+            {
+                const Vector c = p0 - d0 * k;
+                if (poseHit(c, d0, nullptr) != 0 || ArmBlocked(chest, c + shape.palm, palmHalf))
+                    continue;
+                p0 = c;
+                start = true;
+                static int s_logs = 0;
+                if (s_logs++ < 20)
+                    Game::logMsg("Gun pulled back %.0f units out of what closed on it", k);
+            }
+            static DWORD s_stuckMs = 0;
+            if (!start && GetTickCount() - s_stuckMs > 5000)
+            {
+                s_stuckMs = GetTickCount();
+                Game::logMsg("Gun in something closed, no free place for it: drawn where the hand has it");
+            }
+        }
     }
     const Vector d0s = m_SolidPoseD;
     if (start && !crowbar)
@@ -2375,6 +2400,12 @@ void VR::UpdateFreeHandsSolid()
             normal = recess[hnd].normal;
             m_FreeHandProxy[hnd] = HandProxy{};
             m_FreeHandProxy[hnd].p = ctrl + normal * std::max(0.f, in);
+            m_HandProxyHit = nullptr;
+        }
+        else if (atButton && button[hnd].sunk)   // stops at what is drawn, below
+        {
+            m_FreeHandProxy[hnd] = HandProxy{};
+            m_FreeHandProxy[hnd].p = ctrl;
             m_HandProxyHit = nullptr;
         }
         else

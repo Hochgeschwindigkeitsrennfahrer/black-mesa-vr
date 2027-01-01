@@ -10,6 +10,7 @@
 // map load); those that move with a parent (a ladder on a ceiling hatch) are
 // read from the server only when a hand reaches a ladder (RefreshMovingRungs).
 #include "sdk.h"
+#include "trace.h"
 #include <string>
 #include <vector>
 
@@ -28,6 +29,9 @@ namespace bmvr::staticprops
     // True for such a prop's handle entity, as the engine gives it to a trace
     // filter of type TRACE_EVERYTHING_FILTER_PROPS. Any other entity: false.
     bool IsMisplaced(const void* handleEntity);
+    // The open gun rack's own walls, which its closed collision block cannot give (user 2027-01-01: hands and guns went
+    // through its sides): shortens a hand's, gun's or crowbar's engine trace to them. world: the world entity.
+    void ClipToRacks(const Ray_t& ray, CGameTrace& tr, const void* world);
     // Any static prop's index in the map's lump from its handle entity, as above; -1 = something else.
     int IndexOf(const void* handleEntity);
 
