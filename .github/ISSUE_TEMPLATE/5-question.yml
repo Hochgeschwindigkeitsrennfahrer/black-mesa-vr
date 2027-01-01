@@ -2,6 +2,17 @@ name: Question or something else
 description: Anything that isn't a bug report or a feature request.
 labels: [question]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **Antivirus warning on the download?** Please read [Antivirus warnings](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr#antivirus-warnings) first: it says how to check your file and how to report the detection to Microsoft.
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before you post
+      options:
+        - label: I searched the [existing issues](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues?q=is%3Aissue), closed ones too, and mine is not there yet.
+          required: true
   - type: textarea
     id: question
     attributes:

@@ -6,6 +6,13 @@ body:
     attributes:
       value: |
         Thanks for reporting! Please check the [known issues](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr#known-issues) first, and report **one problem per issue**.
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before you post
+      options:
+        - label: I searched the [existing issues](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues?q=is%3Aissue), closed ones too, and mine is not there yet.
+          required: true
   - type: textarea
     id: what
     attributes:
@@ -31,6 +38,14 @@ body:
         - Black Mesa
         - Blue Shift
         - Another addon (say which below)
+    validations:
+      required: true
+  - type: input
+    id: mods
+    attributes:
+      label: Weapon packs, addons and other mods
+      description: Everything you added to Black Mesa, from the Steam Workshop or by hand (`bms\custom`, `bms\models`), also if you think it is unrelated. Replaced weapon or hand models can deform the VR hands, even with no weapon out. Write "none" if you have none.
+      placeholder: none, or for example "Classic Weapons Pack (Workshop)"
     validations:
       required: true
   - type: input
@@ -103,8 +118,9 @@ body:
     attributes:
       label: What did you try?
       description: |
-        Settings you changed, other mods, and whether any of these make a difference:
+        Settings you changed, and whether any of these make a difference:
 
         - Graphics tab → Foveated rendering off (for flickering or missing objects)
         - SteamVR as the OpenXR runtime (if you use another one)
         - Steam Input off for Black Mesa (for button and stick problems)
+        - Weapon packs and model mods removed (for deformed hands, weapons or magazines)
