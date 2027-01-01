@@ -321,11 +321,31 @@ text, one `Key=value` per line).
 - **Not by hand yet, press Use on them:** the alarm on the lobby's front desk, and four round dials in Blue Shift (a lab
   door in *Captive Freight*, two airlock doors and a crane in *Focal Point*).
 - The first launch after an update recompiles shaders: expect some hitches in the first minutes.
+- **Hands that look thin or deformed, even with no weapon out:** seen with mods that replace a weapon model. The VR
+  hands are borrowed from the game's weapon models and are made for Black Mesa's own. Remove the weapon mod and restart
+  the game (Juniez's Classic Weapons Pack is supported).
 
 **Reporting a bug:** [open an issue](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues/new/choose)
 and pick the form that fits. Attach `bmvr_log.txt` (next to `bms.exe`) and
 `VR\openxr_helper64\openxr_helper64_from_game.log`. For visual problems, **Debug → Capture debug frame** while the
 problem is visible helps a lot.
+
+## Antivirus warnings
+
+Windows Defender sometimes flags the mod or the launcher, for example as `Trojan:Script/Wacatac.C!ml` or
+`Wacatac.H!ml`. The `!ml` means a machine-learning guess, not a match with known malware, so it can differ from PC to PC.
+We believe these are false positives: the mod replaces `d3d9.dll`, hooks into the game, and is not code-signed, which
+can look suspicious.
+
+- Only download from our [Releases page](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/releases), and check that the SHA-256 of
+  your file is the one shown there (PowerShell: `Get-FileHash <file>`). If it differs, delete the file.
+- Report the file to [Microsoft](https://www.microsoft.com/en-us/wdsi/filesubmission) as incorrectly detected. That is
+  what gets it fixed.
+- Please don't turn your antivirus off. The launcher is optional: the mod works without it. If you would rather not
+  run our files, you can read the source and build it yourself.
+
+Hash the same as on the Releases page? Then there is no need to open an issue: we can't change the detection from here.
+Please do open one if the hash differs.
 
 ## Credits
 

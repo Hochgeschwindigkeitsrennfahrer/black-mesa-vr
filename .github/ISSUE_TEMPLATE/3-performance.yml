@@ -11,6 +11,13 @@ body:
         - Turn MSAA off in VR settings → Graphics.
         - Set `RenderScale=0.8` in `VR\config.txt` (quit the game first). See [Recommended setup](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr#recommended-setup).
         - The first launch after an update recompiles shaders, so hitches in the first minutes are normal.
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before you post
+      options:
+        - label: I searched the [existing issues](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues?q=is%3Aissue), closed ones too, and mine is not there yet.
+          required: true
   - type: textarea
     id: what
     attributes:
@@ -38,6 +45,14 @@ body:
         - Black Mesa
         - Blue Shift
         - Another addon (say which below)
+    validations:
+      required: true
+  - type: input
+    id: mods
+    attributes:
+      label: Weapon packs, addons and other mods
+      description: Everything you added to Black Mesa, from the Steam Workshop or by hand (`bms\custom`, `bms\models`), also if you think it is unrelated. Replaced weapon or hand models can deform the VR hands, even with no weapon out. Write "none" if you have none.
+      placeholder: none, or for example "Classic Weapons Pack (Workshop)"
     validations:
       required: true
   - type: input

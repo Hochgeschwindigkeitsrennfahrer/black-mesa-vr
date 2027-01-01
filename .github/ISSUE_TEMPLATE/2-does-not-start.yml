@@ -21,11 +21,26 @@ body:
         - label: My headset's OpenXR runtime was running before I started the game.
           required: true
         - label: "On Linux: the game runs through Proton, not as a native build."
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before you post
+      options:
+        - label: I searched the [existing issues](https://github.com/Hochgeschwindigkeitsrennfahrer/black-mesa-vr/issues?q=is%3Aissue), closed ones too, and mine is not there yet.
+          required: true
   - type: textarea
     id: what
     attributes:
       label: What happens?
       description: What you see in the headset and on the desktop, how far it gets, and any error message. Did an earlier release work?
+    validations:
+      required: true
+  - type: input
+    id: mods
+    attributes:
+      label: Weapon packs, addons and other mods
+      description: Everything you added to Black Mesa, from the Steam Workshop or by hand (`bms\custom`, `bms\models`), also if you think it is unrelated. Replaced weapon or hand models can deform the VR hands, even with no weapon out. Write "none" if you have none.
+      placeholder: none, or for example "Classic Weapons Pack (Workshop)"
     validations:
       required: true
   - type: input
