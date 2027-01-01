@@ -18614,6 +18614,8 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                     m_VR->ColorTargetForStereoEye(2), 2, true, !glovesInBlit);
                 g_Cost.handsTicks += QpcNow() - t0;
             }
+            else if (m_VR->PauseUiActive())
+                m_VR->WarmHandsBehindMenu();
         }
         } // !mc right post-RV
         } // !rightFirst
@@ -19236,6 +19238,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     {
         PrepatchViewmodelHeaders();
         PreloadHandDonorModel();
+        // Loaded with the map, behind the loading screen: its first use (the
+        // first gameplay step, 0.5 s after the screen closed) cost a 50 ms frame.
+        m_VR->EnsurePhysicalCrowbarModel();
         PreloadGameBodyModel();
         WetBlood::Prepare(m_VR->m_HandMatPlain);
     }

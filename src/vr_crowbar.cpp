@@ -168,10 +168,14 @@ void VR::EnsurePhysicalCrowbarModel()
     if (m_PhysicalCrowbarLoadTries >= 180)
         return;
     ++m_PhysicalCrowbarLoadTries;
+    LARGE_INTEGER t0, t1, freq;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t0);
     m_PhysicalCrowbarModel = m_Game->FindOrLoadModel("models/weapons/vr_crowbar.mdl");
+    QueryPerformanceCounter(&t1);
     if (m_PhysicalCrowbarModel)
-        Game::logMsg("Physical crowbar loaded models/weapons/vr_crowbar.mdl tries=%d",
-            m_PhysicalCrowbarLoadTries);
+        Game::logMsg("Physical crowbar loaded models/weapons/vr_crowbar.mdl tries=%d, %.1f ms",
+            m_PhysicalCrowbarLoadTries, static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart));
     else if (m_PhysicalCrowbarLoadTries == 1 || m_PhysicalCrowbarLoadTries == 180)
         Game::logMsg("Physical crowbar model missing (try %d) — keep v_crowbar, HL2VR swing logic still runs",
             m_PhysicalCrowbarLoadTries);

@@ -336,6 +336,12 @@ namespace bmvr::prof
         Cell& c = g_Slots[id].cell[ThreadIndex()][Eye()];
         c.ticks.fetch_add(ticks, std::memory_order_relaxed);
         c.calls.fetch_add(1, std::memory_order_relaxed);
+        // A single long step (hitch): which one, and when.
+        static const long long s_slow = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f.QuadPart * 15 / 1000; }();
+        static std::atomic<int> s_slowLines{ 0 };
+        if (ticks > s_slow && s_slowLines.fetch_add(1, std::memory_order_relaxed) < 4000)
+            Game::logMsg("prof slow step: %s %.1f ms t%d ends at %.0f ms", SiteName(id), ticks * 15.0 / s_slow, ThreadIndex(),
+                Now() * 15.0 / s_slow);
         long long prev = c.maxTicks.load(std::memory_order_relaxed);
         while (ticks > prev && !c.maxTicks.compare_exchange_weak(prev, ticks, std::memory_order_relaxed)) {}
     }

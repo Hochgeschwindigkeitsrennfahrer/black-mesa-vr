@@ -13164,6 +13164,22 @@ void VR::SyncLadderUseOnly()
     s_map = m_CurrentMapName;
 }
 
+// The gloves and reload meshes are built from the game's files once per session
+// (0.3-0.4 s), at their first draw: a freeze just as the first level showed.
+// Built behind a menu or loading screen instead (the main menu, usually).
+void VR::WarmHandsBehindMenu()
+{
+    if (!bmvr::TryVrGloves() || !bmvr::g_VrHandsGlovesEnabled || g_VrGloves.AssetsReady() || g_VrGloves.Failed() || !g_D3DVR9)
+        return;
+    IDirect3DDevice9* device = nullptr;
+    if (FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
+        return;
+    const DWORD t0 = GetTickCount();
+    g_VrGloves.WarmupGpu(device);
+    device->Release();
+    Game::logMsg("VR gloves: built behind the menu in %lu ms", static_cast<unsigned long>(GetTickCount() - t0));
+}
+
 // Eye pairs finished on the material thread, for TickLoadEnd's timeline.
 static std::atomic<uint32_t> g_PairDoneCount{ 0 };
 static std::atomic<int64_t> g_PairDoneQpc[512];
@@ -13208,6 +13224,9 @@ void VR::TickLoadEnd()
     {
         const int64_t q = g_PairDoneQpc[s_seen % 512].load(std::memory_order_relaxed);
         s_steady = s_lastPair && (q - s_lastPair) * msPer <= 25.0 ? s_steady + 1 : 0;
+        if (bmvr::g_PerfLog && s_lastPair && (q - s_lastPair) * msPer > 25.0)
+            Game::logMsg("Load end: pair %.0f ms late at %.0f ms (clock %.0f ms)", (q - s_lastPair) * msPer,
+                (q - s_start) * msPer, q * msPer);
         s_lastPair = q;
         if (s_at.size() < 1000)
             s_at.push_back(static_cast<float>((q - s_start) * msPer));
@@ -25584,6 +25603,8 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
         DrawIndependentHandMarkers(right, 2, true, true);
         t_HandSnap = nullptr;
     }
+    else if (PauseUiActive())
+        WarmHandsBehindMenu();
 
     OpenXrPendingPublish pend{};
     if (pose && pose->valid)
