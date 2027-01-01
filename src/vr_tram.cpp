@@ -192,22 +192,7 @@ namespace
         if (!KindOf(model))
             return false;
         // Through the game's getters: the prop hangs on the tram, its own fields are relative to it.
-        const char* base = reinterpret_cast<const char*>(GetModuleHandleA("client.dll"));
-        using GetVecFn = const float*(__thiscall*)(void*);
-        float p[3]{}, a[3]{};
-        bool ok = false;
-        BMVR_TRY
-        {
-            void* org = Vfn(ent, Offsets::kC_BaseEntity_GetAbsOriginVt);
-            void* rot = Vfn(ent, Offsets::kC_BaseEntity_GetAbsAnglesVt);
-            if (org == base + Offsets::kClientGetAbsOriginRva && rot == base + Offsets::kClientGetAbsAnglesRva)
-            {
-                std::memcpy(p, reinterpret_cast<GetVecFn>(org)(ent), sizeof(p));
-                std::memcpy(a, reinterpret_cast<GetVecFn>(rot)(ent), sizeof(a));
-                ok = true;
-            }
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+        const bool ok = Game::GetEntityPlace(ent, o, ang);
         if (!ok)
         {
             static bool s_told = false;
@@ -219,8 +204,6 @@ namespace
             }
             return false;
         }
-        o = Vector(p[0], p[1], p[2]);
-        ang = QAngle(a[0], a[1], a[2]);
         QAngle::AngleVectors(ang, &f, &r, &u);
         return std::isfinite(o.x) && std::isfinite(o.y) && std::isfinite(o.z);
     }

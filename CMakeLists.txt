@@ -46,6 +46,7 @@ set(BMVR_SOURCES
   src/vr_sprite_face_patch.cpp
   src/vr_shotgun_bolt_patch.cpp
   src/vr_console_meter_patch.cpp
+  src/vr_close_layers.cpp
   src/vr_arm_clip.cpp
   src/vr_ladder_rungs.cpp
   src/vr_mirror_camera.cpp
@@ -53,6 +54,7 @@ set(BMVR_SOURCES
   src/vr_tram.cpp
   src/vr_yellow_tram_model.cpp
   src/vr_mounted_gun.cpp
+  src/vr_cart.cpp
   src/vr_test_session.cpp
   src/vr_carry.cpp
   src/vr_pickup_signal.cpp

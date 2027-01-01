@@ -31,6 +31,7 @@
 #include "vr_sprite_face.h"
 #include "vr_shotgun_bolt_patch.h"
 #include "vr_console_meter_patch.h"
+#include "vr_close_layers.h"
 #include "vr_arm_clip.h"
 #include "vr_pack_sequences.h"
 #include "vr.h"
@@ -38,6 +39,7 @@
 #include "offsets.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
+#include "vr_cart.h"
 #include "hevr_render.h"
 #include "vr_yellow_tram_model.h"
 #include "vr_w_mp5_mag.h"
@@ -4094,6 +4096,42 @@ namespace
         return true;
     }
 
+    // Labels and gauges off the surface behind them (src/vr_close_layers.h; same way).
+    const bmvr::LayerModel* SehFindLayerModel(const void* studioHdr)
+    {
+        BMVR_TRY { return bmvr::FindLayerModel(static_cast<const uint8_t*>(studioHdr)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    }
+    bool SehMoveLayers(const bmvr::LayerModel& m, uint8_t* vvd, float* old, const char** why)
+    {
+        BMVR_TRY { return bmvr::MoveLayers(m, vvd, old, why); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { *why = "fault moving them"; return false; }
+    }
+    void SehRestoreLayers(const bmvr::LayerModel& m, uint8_t* vvd, const float* old)
+    {
+        BMVR_TRY { bmvr::RestoreLayers(m, vvd, old); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    bool LoadLayerModel(void* ecx, void* studioHdr, void* vtx, void* hwData, bool& result)
+    {
+        const bmvr::LayerModel* m = SehFindLayerModel(studioHdr);
+        if (!m)
+            return false;
+        uint8_t* vvd = SehCacheVertexData(studioHdr);
+        std::vector<float> old(static_cast<size_t>(m->moved) * 3);
+        const char* why = "no vertex data";
+        if (!vvd || !SehMoveLayers(*m, vvd, old.data(), &why))
+        {
+            Game::logMsg("WARNING: labels of %s left as they are (%s); they can flicker from a distance. Please report this.", m->name, why);
+            return false;
+        }
+        result = g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
+        if (SehCacheVertexData(studioHdr) == vvd)
+            SehRestoreLayers(*m, vvd, old.data());
+        Game::logMsg("Close layers: %s: labels moved off the surface (%d vertices)", m->name, m->moved);
+        return true;
+    }
+
     // The yellow rail train with its lever on a bone of its own (src/vr_yellow_tram_model.h).
     // Header copies: two, so draws still queued with the last one stay good while the model loads again.
     alignas(16) uint8_t g_YellowHdr[2][bmvr::kYellowTramCopyBytes]{};
@@ -4265,6 +4303,8 @@ namespace
         if (studioHdr && vtx && hwData && LoadLabConsole(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadPinBoard(ecx, studioHdr, vtx, hwData, loaded))
+            return loaded;
+        if (studioHdr && vtx && hwData && LoadLayerModel(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadDroppedMp5(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
@@ -18105,6 +18145,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             if (C_BaseEntity* tram = m_VR->TramLeverFrame(true))
                 InvalidateBoneCache(tram);
             m_VR->MountedGunFrame();
+            PushCart::Frame(m_Game, m_VR->IsGameplayEligible());
         }
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
@@ -18683,6 +18724,8 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                     m_VR->ColorTargetForStereoEye(2), 2, true, !glovesInBlit);
                 g_Cost.handsTicks += QpcNow() - t0;
             }
+            else if (m_VR->PauseUiActive())
+                m_VR->WarmHandsBehindMenu();
         }
         } // !mc right post-RV
         } // !rightFirst
@@ -19305,6 +19348,9 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     {
         PrepatchViewmodelHeaders();
         PreloadHandDonorModel();
+        // Loaded with the map, behind the loading screen: its first use (the
+        // first gameplay step, 0.5 s after the screen closed) cost a 50 ms frame.
+        m_VR->EnsurePhysicalCrowbarModel();
         PreloadGameBodyModel();
         WetBlood::Prepare(m_VR->m_HandMatPlain);
     }
@@ -19374,6 +19420,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
         TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
         MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun());
+        PushCart::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalCart);
         m_VR->HeavyPropServerTick(serverPlayer);
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();
@@ -23902,6 +23949,7 @@ void __fastcall Hooks::dVGui_Paint(void* ecx, void* edx, int mode)
         m_VR->UpdateTitleHud();
         m_VR->UpdateScreenEffectNoDraw();
         m_VR->UpdateEnvmapScale();
+        m_VR->UpdateBareOverlays();
     }
     if (inGame && eligible && m_VR && m_VR->WantHudLayer()
         && !m_VR->Want2dMenuPanel())

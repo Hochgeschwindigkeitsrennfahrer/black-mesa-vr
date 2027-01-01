@@ -157,7 +157,8 @@ public:
     // func_50cal / func_tow itself is a brush with no model of its own).
     // Rescanned at most once a second.
     int CollectMountedGunProps(int* indexes, int maxProps);
-    bool GetEntityAbsOrigin(C_BaseEntity* entity, Vector& out);
+    bool GetEntityAbsOrigin(C_BaseEntity* entity, Vector& out);   // the field: of a thing riding on another only its place on that
+    static bool GetEntityPlace(C_BaseEntity* entity, Vector& origin, QAngle& angles);   // in the world, by the game's own getters
     // Client model precache index of a model path, -1 if the map does not use it.
     int ModelPrecacheIndex(const char* name);
     // Entity lump (BSP lump 0) of maps/<map>.bsp through the engine filesystem

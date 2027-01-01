@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "vr_close_layers.h"
 #include "vr_heavy_props.h"
 #include "hevr_gibs.h"
 #include "vr_bm_hands.h"
@@ -27,6 +28,7 @@
 #include "offsets.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
+#include "vr_cart.h"
 #include "MinHook.h"
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
@@ -4292,6 +4294,10 @@ void VR::UpdateVrPhase(bool inGame)
     if (prev == VrPhase::Loading && phase != VrPhase::Loading)
         m_PoseDiagUntilMs = now + 30000;   // pose diagnostic after every load
     m_PauseFromLoading = prev == VrPhase::Loading && phase == VrPhase::Pause;
+    if (phase == VrPhase::Loading)
+        m_LoadNotPlayedYet = true;
+    else if (phase == VrPhase::Gameplay)
+        m_LoadNotPlayedYet = false;
     // The window picture from before a level is no longer the one to show in a flat menu after it (the copy at Present waits for a new one).
     if (phase == VrPhase::Menu2D && (prev == VrPhase::Pause || prev == VrPhase::Gameplay))
         m_FrameCopyLatched = false;
@@ -13158,8 +13164,130 @@ void VR::SyncLadderUseOnly()
     s_map = m_CurrentMapName;
 }
 
+// The gloves and reload meshes are built from the game's files once per session
+// (0.3-0.4 s), at their first draw: a freeze just as the first level showed.
+// Built behind a menu or loading screen instead (the main menu, usually).
+void VR::WarmHandsBehindMenu()
+{
+    if (!bmvr::TryVrGloves() || !bmvr::g_VrHandsGlovesEnabled || g_VrGloves.AssetsReady() || g_VrGloves.Failed() || !g_D3DVR9)
+        return;
+    IDirect3DDevice9* device = nullptr;
+    if (FAILED(g_D3DVR9->GetD3DDevice(&device)) || !device)
+        return;
+    const DWORD t0 = GetTickCount();
+    g_VrGloves.WarmupGpu(device);
+    device->Release();
+    Game::logMsg("VR gloves: built behind the menu in %lu ms", static_cast<unsigned long>(GetTickCount() - t0));
+}
+
+// Eye pairs finished on the material thread, for TickLoadEnd's timeline.
+static std::atomic<uint32_t> g_PairDoneCount{ 0 };
+static std::atomic<int64_t> g_PairDoneQpc[512];
+
+// The end of a load from a menu (game thread, every frame). Black Mesa's menu
+// unpauses the game behind the finished loading screen, waits for steady frames
+// and then fades the screen out over 0.6 s (ui/themes/default/main.qml,
+// onGameUIHidden); hidden again meanwhile it goes at once. So: hide it once the
+// eye pairs come on time. Also logs how even the frames were around it.
+void VR::TickLoadEnd()
+{
+    static std::vector<float> s_at;           // ms since the load ended, finished pairs
+    static unsigned s_epoch = 0;
+    static int64_t s_start = 0, s_lastPair = 0;
+    static uint32_t s_seen = 0;
+    static int s_steady = 0, s_tries = 0;
+    static float s_hideAt = -1.f, s_shownAt = -1.f;
+    static DWORD s_tryMs = 0;
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    const double msPer = 1000.0 / static_cast<double>(freq.QuadPart);
+    if (m_VrPhase == VrPhase::Loading || m_MenuWorld)
+    {
+        s_start = 0;
+        return;
+    }
+    if (s_epoch != m_LoadEpoch)
+    {
+        s_epoch = m_LoadEpoch;
+        s_start = m_LoadNotPlayedYet ? now.QuadPart : 0;   // straight into the game: no loading screen to close
+        s_lastPair = 0;
+        s_seen = g_PairDoneCount.load(std::memory_order_acquire);
+        s_steady = s_tries = 0;
+        s_hideAt = s_shownAt = -1.f;
+        s_at.clear();
+    }
+    if (!s_start)
+        return;
+    const float t = static_cast<float>((now.QuadPart - s_start) * msPer);
+    for (const uint32_t n = g_PairDoneCount.load(std::memory_order_acquire); s_seen != n; ++s_seen)
+    {
+        const int64_t q = g_PairDoneQpc[s_seen % 512].load(std::memory_order_relaxed);
+        s_steady = s_lastPair && (q - s_lastPair) * msPer <= 25.0 ? s_steady + 1 : 0;
+        if (bmvr::g_PerfLog && s_lastPair && (q - s_lastPair) * msPer > 25.0)
+            Game::logMsg("Load end: pair %.0f ms late at %.0f ms (clock %.0f ms)", (q - s_lastPair) * msPer,
+                (q - s_start) * msPer, q * msPer);
+        s_lastPair = q;
+        if (s_at.size() < 1000)
+            s_at.push_back(static_cast<float>((q - s_start) * msPer));
+    }
+    if (s_shownAt < 0.f && m_VrPhase == VrPhase::Gameplay)
+        s_shownAt = t;
+    // Not paused = the screen's own hide has run (it unpauses) and nobody opened
+    // the pause menu since (that pauses). A hide that came too early is repeated.
+    if (bmvr::g_LoadEndSteadyPairs >= 1.f && m_LoadNotPlayedYet && m_VrPhase == VrPhase::Pause && bmvr::NewUiWindow()
+        && m_DirectEyeSubmit && s_steady >= static_cast<int>(bmvr::g_LoadEndSteadyPairs + 0.5f) && s_tries < 5
+        && GetTickCount() - s_tryMs > 100 && m_Game && !SehIsPaused(m_Game->m_EngineClient)
+        && m_PendingGameUi.load(std::memory_order_acquire) == 0)
+    {
+        ++s_tries;
+        s_tryMs = GetTickCount();
+        if (s_hideAt < 0.f)
+            s_hideAt = t;
+        m_Game->ClientCmd_Unrestricted("gameui_hide");
+    }
+    if (t < 4000.f)
+        return;
+    // Frames the player saw late: after the loading screen went.
+    int late = 0, pairs = 0;
+    float worst = 0.f, lost = 0.f;
+    for (size_t i = 1; i < s_at.size(); ++i)
+    {
+        if (s_shownAt < 0.f || s_at[i] < s_shownAt || s_at[i] > s_shownAt + 2000.f)
+            continue;
+        const float d = s_at[i] - s_at[i - 1];
+        ++pairs;
+        worst = (std::max)(worst, d);
+        if (d > 25.f)
+        {
+            ++late;
+            lost += d;
+        }
+    }
+    static int s_number = 0;
+    Game::logMsg("Load end #%d: first pair %.0f ms, screen closed by us at %.0f (%d tries), game shown at %.0f ms; 2 s after: %d pairs, %d over 25 ms (%.0f ms together), longest %.0f ms",
+        ++s_number, s_at.empty() ? -1.f : s_at[0], s_hideAt, s_tries, s_shownAt, pairs, late, lost, worst);
+    if (bmvr::g_FakeRuntime)
+    {
+        std::string line;
+        for (size_t i = 0; i < s_at.size(); ++i)
+        {
+            char b[24];
+            std::snprintf(b, sizeof(b), " %.0f", s_at[i]);
+            line += b;
+            if (line.size() > 900 || i + 1 == s_at.size())
+            {
+                Game::logMsg("Load end pairs:%s", line.c_str());
+                line.clear();
+            }
+        }
+    }
+    s_start = 0;
+}
+
 void VR::FlushPendingGameUi()
 {
+    TickLoadEnd();
     FlushPendingQuit();
     SyncLadderUseOnly();
     ExecVrConfigsOnce();
@@ -13173,7 +13301,7 @@ void VR::FlushPendingGameUi()
         char cmd[512];
         while (L4D2VR_FakeHelperPopCommand(cmd, sizeof(cmd)))
         {
-            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandleDoorCommand(cmd) || HandlePropWatchCommand(cmd))
+            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandleDoorCommand(cmd) || PushCart::HandleCommand(cmd) || HandlePropWatchCommand(cmd))
                 continue;
             const bool ok = m_Game->ClientCmd_Unrestricted(cmd);
             Game::logMsg("fakehelper cmd '%s' ok=%d", cmd, ok ? 1 : 0);
@@ -13638,20 +13766,21 @@ namespace
         }
     }
 
-    void SehSetNoDraw(IMaterial* m, bool on)
+    void SehSetFlag(IMaterial* m, int flag, bool on)
     {
         if (!BMVR_OFFSET_OK(kIMaterial_SetMaterialVarFlagVt))
             return;
         BMVR_TRY
         {
             using tSetFlag = void(__thiscall*)(IMaterial*, int, bool);
-            reinterpret_cast<tSetFlag>((*reinterpret_cast<void***>(m))[Offsets::kIMaterial_SetMaterialVarFlagVt])(
-                m, MATERIAL_VAR_NO_DRAW, on);
+            reinterpret_cast<tSetFlag>((*reinterpret_cast<void***>(m))[Offsets::kIMaterial_SetMaterialVarFlagVt])(m, flag, on);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
         }
     }
+
+    void SehSetNoDraw(IMaterial* m, bool on) { SehSetFlag(m, MATERIAL_VAR_NO_DRAW, on); }
 }
 
 // The game creates the screen-effect materials when an effect first starts,
@@ -13865,6 +13994,37 @@ namespace
         int tinted[3] = {};
         int changed = 0;
     };
+}
+
+// Stains and signs the maps lay on a wall whose material lacks $decal: no
+// depth offset, so from far away the wall shows through (vr_close_layers.h).
+// Once per map, and once more a little later for what loads late; the game's
+// own setter rebuilds the material's render state (queued when it must be).
+void VR::UpdateBareOverlays()
+{
+    if (!m_IsVREnabled || !m_Game || !m_Game->m_MaterialSystem || !BMVR_OFFSET_OK(kIMaterial_SetMaterialVarFlagVt))
+        return;
+    const unsigned long long now = GetTickCount64();
+    if (m_BareOverlayMap != m_CurrentMapName)
+    {
+        m_BareOverlayMap = m_CurrentMapName;
+        m_BareOverlayAgainMs = now + 5000;
+    }
+    else if (!m_BareOverlayAgainMs || now < m_BareOverlayAgainMs)
+        return;
+    else
+        m_BareOverlayAgainMs = 0;
+    struct Found { IMaterial* m[64]; int count; } found{};
+    const bool ok = SehWalkMaterials(m_Game->m_MaterialSystem, [](void* p, IMaterial* m, const char* name) {
+        auto& f = *static_cast<Found*>(p);
+        if (f.count < static_cast<int>(std::size(f.m)) && bmvr::IsBareOverlayMaterial(name))
+            f.m[f.count++] = m;
+    }, &found, nullptr);
+    for (int i = 0; i < found.count; ++i)
+        SehSetFlag(found.m[i], MATERIAL_VAR_DECAL, true);
+    if (found.count || !ok)
+        Game::logMsg("Wall stains and signs: depth offset on %d materials%s, %llu ms", found.count, ok ? "" : " (walk stopped early)",
+            GetTickCount64() - now);
 }
 
 // Cubemap reflection strength per material class, as one-time material
@@ -15612,7 +15772,16 @@ bool VR::PauseVrButtonShown() const
     // In-game pause and the main menu standing in its map (the VR panel needs
     // a map). Both UIs: it is stamped on the finished overlay (VGUI paint or
     // the QML layer).
-    return m_GameplayEligible && WantPauseWorldOverlay();
+    if (!m_GameplayEligible || !WantPauseWorldOverlay())
+        return false;
+    // A load from a menu ends loading -> menu2d -> pause -> gameplay: for
+    // 0.7-1.3 s the "pause" is Black Mesa's loading screen closing, and the
+    // button lit up on it (user 2027-01-01). Not for the main menu in its map
+    // (that menu stays). At most 3 s, in case the player really paused there.
+    if (m_LoadNotPlayedYet && !m_MenuWorld
+        && (m_VrPhase != VrPhase::Pause || GetTickCount() - m_VrPhaseSinceMs < 3000u))
+        return false;
+    return true;
 }
 
 bool VR::PauseVrButtonRect(int w, int h, RECT& r)
@@ -15637,8 +15806,18 @@ bool VR::PauseVrButtonRect(int w, int h, RECT& r)
 
 void VR::DrawPauseVrButtonOnSurface(IDirect3DDevice9* device, IDirect3DSurface9* surf)
 {
-    if (!device || !surf || !PauseVrButtonShown())
+    if (!device || !surf)
         return;
+    if (!PauseVrButtonShown())
+    {
+        static uint32_t s_heldEpoch = 0;
+        if (m_LoadNotPlayedYet && s_heldEpoch != m_LoadEpoch)
+        {
+            s_heldEpoch = m_LoadEpoch;
+            Game::logMsg("Pause VR button: left off the closing loading screen");
+        }
+        return;
+    }
     D3DSURFACE_DESC desc{};
     RECT r{};
     if (FAILED(surf->GetDesc(&desc)) || !PauseVrButtonRect(static_cast<int>(desc.Width), static_cast<int>(desc.Height), r))
@@ -17386,6 +17565,18 @@ bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
         return true;
     }
     const ValvePin& pin = m_ValvePin[h];
+    if (pin.valid && pin.cart)
+    {
+        PushCart::Pose c;
+        if (!PushCart::Now(c) || c.index != pin.index || pin.cartBar < 0 || pin.cartBar > 1)
+            return false;
+        p.index = c.index;
+        p.hinge = c.origin;
+        p.grip = c.handle[pin.cartBar];
+        p.out = Vector(0.f, 0.f, 1.f);
+        p.bar = h == 0 ? c.left * -1.f : c.left;   // palms down, thumbs toward each other
+        return true;
+    }
     if (!pin.valid || (!pin.door && !pin.leverDraw))
         return false;
     Vector hand{};
@@ -22930,7 +23121,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         Vector target = valve.world;
         // Door: on its handle as drawn this frame (client prediction).
         HeldDoorPose door;
-        if ((valve.door || valve.tram || valve.gun || valve.leverDraw) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
+        if ((valve.door || valve.tram || valve.gun || valve.cart || valve.leverDraw) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
             target = door.grip;
         Vector dv = target - handWorld;
         if (dv.LengthSqr() > 32.f * 32.f)
@@ -23064,7 +23255,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         Vector line = valve.tangent;
         const HeldDoorPose* drawn = nullptr;
         HeldDoorPose door;
-        if (valve.door || valve.tram || valve.gun || valve.leverDraw)
+        if (valve.door || valve.tram || valve.gun || valve.cart || valve.leverDraw)
         {
             const int h = physicalLeft ? 0 : 1;
             if (HeldDoorForDraw(h, door))
@@ -23094,7 +23285,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             Vector leaf;
             *wheelAxis = !valve.door ? valve.wheelAxis : HeldLeafFace(physicalLeft, leaf) ? Vector(0.f, 0.f, 0.f) : leverOut;
         }
-        if ((valve.tram || valve.gun) && eitherWay)
+        if ((valve.tram || valve.gun || valve.cart) && eitherWay)
             *eitherWay = false;   // one way round only: the bar runs toward the thumb
         // Lever (user 2026-12-07: fine at the bottom, the fist went into the
         // big power switch handle halfway and at the top): the fist's centre
@@ -23149,7 +23340,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // points the other way there: one tuning put the fist above the
             // handle on one face and below it on the other (user 2026-12-18).
             // Across = the way the handle presses down on both faces.
-            if ((valve.door && valve.doorSide == 1) || ((valve.tram || valve.gun) && !physicalLeft))
+            if ((valve.door && valve.doorSide == 1) || ((valve.tram || valve.gun || valve.cart) && !physicalLeft))
                 across *= -1.f;
             point += leverBar * (g.along * u) + leverOut * (g.barOut * u) + across * (g.barAcross * u);
             // Bar line direction (user 2026-12-08: the breaker handle's bar
@@ -25373,6 +25564,13 @@ void VR::McBindPlaybackEye(int stereoEye, bool flushGpu)
 
 void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, const HandDrawSnap* hands)
 {
+    {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        const uint32_t n = g_PairDoneCount.load(std::memory_order_relaxed);
+        g_PairDoneQpc[n % 512].store(t.QuadPart, std::memory_order_relaxed);
+        g_PairDoneCount.store(n + 1, std::memory_order_release);
+    }
     m_McPairSinceLoad.store(true, std::memory_order_release);
     IDirect3DSurface9* left = m_D9LeftEyeSurface;
     IDirect3DSurface9* right = m_D9RightEyeSurface;
@@ -25405,6 +25603,8 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
         DrawIndependentHandMarkers(right, 2, true, true);
         t_HandSnap = nullptr;
     }
+    else if (PauseUiActive())
+        WarmHandsBehindMenu();
 
     OpenXrPendingPublish pend{};
     if (pose && pose->valid)
