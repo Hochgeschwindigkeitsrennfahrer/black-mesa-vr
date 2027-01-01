@@ -1589,6 +1589,34 @@ int Game::CollectMountedGunProps(int* indexes, int maxProps)
     return n;
 }
 
+bool Game::GetEntityPlace(C_BaseEntity* entity, Vector& origin, QAngle& angles)
+{
+    if (!entity)
+        return false;
+    const char* base = reinterpret_cast<const char*>(GetModuleHandleA("client.dll"));
+    using GetVecFn = const float*(__thiscall*)(void*);
+    float p[3]{}, a[3]{};
+    bool ok = false;
+    BMVR_TRY
+    {
+        char* const* vt = *reinterpret_cast<char* const* const*>(entity);
+        char* org = vt[Offsets::kC_BaseEntity_GetAbsOriginVt / 4];
+        char* rot = vt[Offsets::kC_BaseEntity_GetAbsAnglesVt / 4];
+        if (org == base + Offsets::kClientGetAbsOriginRva && rot == base + Offsets::kClientGetAbsAnglesRva)
+        {
+            std::memcpy(p, reinterpret_cast<GetVecFn>(org)(entity), sizeof(p));
+            std::memcpy(a, reinterpret_cast<GetVecFn>(rot)(entity), sizeof(a));
+            ok = true;
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    if (!ok)
+        return false;
+    origin = Vector(p[0], p[1], p[2]);
+    angles = QAngle(a[0], a[1], a[2]);
+    return true;
+}
+
 bool Game::GetEntityAbsOrigin(C_BaseEntity* entity, Vector& out)
 {
     if (!entity)

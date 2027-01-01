@@ -919,6 +919,7 @@ namespace
             { "Trams hold you on slopes", RowKind::Toggle, "TramHoldRider", &bmvr::g_TramHoldRider, nullptr, 0, 0, 0, nullptr },
             { "Trams reverse smoothly in bends", RowKind::Toggle, "TramEaseTurn", &bmvr::g_TramEaseTurn, nullptr, 0, 0, 0, nullptr },
             { "Tram lever by hand", RowKind::Toggle, "PhysicalTramLever", &bmvr::g_PhysicalTramLever, nullptr, 0, 0, 0, nullptr },
+            { "Test chamber cart by hand", RowKind::Toggle, "PhysicalCart", &bmvr::g_PhysicalCart, nullptr, 0, 0, 0, nullptr },
             { "XEN LEVERS", RowKind::DevSection, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Xen lever: length", RowKind::Number, "XenLeverLength", nullptr, &bmvr::g_XenLeverLength, 0.05f, 1.00f, 1.80f, "%.2fx" },
             { "Xen lever: bump speed", RowKind::Number, "XenLeverBump", nullptr, &bmvr::g_XenLeverBumpCmS, 5.f, 5.f, 200.f, "%.0f cm/s" },
@@ -5771,7 +5772,7 @@ void VR::NoteTuneTargets()
         if (p.valid)
         {
             const bool xen = p.lever && !p.door && bmvr::IsXenLeverModel(p.model);
-            name = p.door ? "door" : p.tram ? "train lever" : p.gun ? "mounted gun" : xen ? "Xen lever"
+            name = p.door ? "door" : p.tram ? "train lever" : p.gun ? "mounted gun" : p.cart ? "cart" : xen ? "Xen lever"
                 : p.lever ? "lever" : "valve";
             section = p.door ? "DOORS" : xen ? "XEN LEVERS"
                 : p.lever ? "LEVER GRIP TUNING (SAVED PER LEVER MODEL)" : "VALVE GRIP TUNING (ALL WHEELS)";

@@ -1516,6 +1516,8 @@ namespace bmvr
     // 2026-12-08): lever handles pulled by hand.
     // With physical levers: the rail trams' speed lever too, orange and yellow (developer row, default on; vr_tram.cpp, 2026-12-22).
     extern bool g_PhysicalTramLever;
+    // With levers by hand: the test chamber's sample cart is pushed by its handlebars, not by walking into it (vr_cart.h).
+    extern bool g_PhysicalCart;
     // Rail trams tipping onto a slope keep a player who touches the console aboard (vr_tram.cpp HoldRider; stock Black
     // Mesa drives out from under them, to the rear railing). Developer row, default on (2026-12-22).
     extern bool g_TramHoldRider;

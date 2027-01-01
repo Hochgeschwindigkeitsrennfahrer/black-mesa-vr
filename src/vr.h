@@ -1804,6 +1804,8 @@ public:
         Vector leverAxis{}, leverLine{};   // world axis of the turn; the line the fist closes round now
         bool tram = false;         // a rail tram's speed lever (vr_tram.cpp; lever is set too): drawn from the tram as drawn
         bool gun = false;          // a mounted gun's handle (vr_mounted_gun.cpp; lever is set too): drawn from the gun as drawn
+        bool cart = false;         // a handlebar of the sample cart (vr_cart.cpp; lever is set too): drawn from the cart as drawn
+        int cartBar = -1;          // ... PushCart::Pose::handle index
         int gunHandle = -1;        // gun: MountedGun::Pose::handle index, -1 = held where it was taken (no handles on the model)
         Vector gunLocal{};         // gun, no handle: that point in the gun's frame
         bool gunMounted = false;   // gun: the game had the player on it during this hold
@@ -2859,6 +2861,7 @@ public:
     // only (kUseCapsCarry), so the pointed Use sends toggle as the game does.
     static bool ServerUseCaps(void* serverEnt, int& caps);
     struct PropBox { Vector origin{}, mins{}, maxs{}; QAngle angles{}; void* phys = nullptr; };
+    static void SendEntityInput(void* server, const char* input, float value, void* player);
     static bool SendEntityInput(void* server, const char* input, void* player);   // a map input with no value; false: it has none of that name
     static bool KitBox(void* serverEnt, PropBox& box);   // a health kit's own pose and box (its entity's say nothing)
     static bool ServerPropBox(void* serverEnt, PropBox& out);   // false: no physics prop (or a thrown grenade)

@@ -27,6 +27,7 @@
 #include "offsets.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
+#include "vr_cart.h"
 #include "MinHook.h"
 #include "d3d9_vr.h"
 #include "bmvr_glowtrace.h"
@@ -13173,7 +13174,7 @@ void VR::FlushPendingGameUi()
         char cmd[512];
         while (L4D2VR_FakeHelperPopCommand(cmd, sizeof(cmd)))
         {
-            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandleDoorCommand(cmd) || HandlePropWatchCommand(cmd))
+            if (HandleRestoreCommand(cmd) || HandleAimCommand(cmd) || HandleDoorCommand(cmd) || PushCart::HandleCommand(cmd) || HandlePropWatchCommand(cmd))
                 continue;
             const bool ok = m_Game->ClientCmd_Unrestricted(cmd);
             Game::logMsg("fakehelper cmd '%s' ok=%d", cmd, ok ? 1 : 0);
@@ -17386,6 +17387,18 @@ bool VR::HeldDoorForDraw(int h, HeldDoorPose& p) const
         return true;
     }
     const ValvePin& pin = m_ValvePin[h];
+    if (pin.valid && pin.cart)
+    {
+        PushCart::Pose c;
+        if (!PushCart::Now(c) || c.index != pin.index || pin.cartBar < 0 || pin.cartBar > 1)
+            return false;
+        p.index = c.index;
+        p.hinge = c.origin;
+        p.grip = c.handle[pin.cartBar];
+        p.out = Vector(0.f, 0.f, 1.f);
+        p.bar = h == 0 ? c.left * -1.f : c.left;   // palms down, thumbs toward each other
+        return true;
+    }
     if (!pin.valid || (!pin.door && !pin.leverDraw))
         return false;
     Vector hand{};
@@ -22930,7 +22943,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         Vector target = valve.world;
         // Door: on its handle as drawn this frame (client prediction).
         HeldDoorPose door;
-        if ((valve.door || valve.tram || valve.gun || valve.leverDraw) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
+        if ((valve.door || valve.tram || valve.gun || valve.cart || valve.leverDraw) && HeldDoorForDraw(physicalLeft ? 0 : 1, door))
             target = door.grip;
         Vector dv = target - handWorld;
         if (dv.LengthSqr() > 32.f * 32.f)
@@ -23064,7 +23077,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
         Vector line = valve.tangent;
         const HeldDoorPose* drawn = nullptr;
         HeldDoorPose door;
-        if (valve.door || valve.tram || valve.gun || valve.leverDraw)
+        if (valve.door || valve.tram || valve.gun || valve.cart || valve.leverDraw)
         {
             const int h = physicalLeft ? 0 : 1;
             if (HeldDoorForDraw(h, door))
@@ -23094,7 +23107,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             Vector leaf;
             *wheelAxis = !valve.door ? valve.wheelAxis : HeldLeafFace(physicalLeft, leaf) ? Vector(0.f, 0.f, 0.f) : leverOut;
         }
-        if ((valve.tram || valve.gun) && eitherWay)
+        if ((valve.tram || valve.gun || valve.cart) && eitherWay)
             *eitherWay = false;   // one way round only: the bar runs toward the thumb
         // Lever (user 2026-12-07: fine at the bottom, the fist went into the
         // big power switch handle halfway and at the top): the fist's centre
@@ -23149,7 +23162,7 @@ bool VR::LadderRungGrip(bool physicalLeft, Vector& point, Vector& axis, float* c
             // points the other way there: one tuning put the fist above the
             // handle on one face and below it on the other (user 2026-12-18).
             // Across = the way the handle presses down on both faces.
-            if ((valve.door && valve.doorSide == 1) || ((valve.tram || valve.gun) && !physicalLeft))
+            if ((valve.door && valve.doorSide == 1) || ((valve.tram || valve.gun || valve.cart) && !physicalLeft))
                 across *= -1.f;
             point += leverBar * (g.along * u) + leverOut * (g.barOut * u) + across * (g.barAcross * u);
             // Bar line direction (user 2026-12-08: the breaker handle's bar

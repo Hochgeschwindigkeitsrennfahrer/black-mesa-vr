@@ -37,6 +37,7 @@
 #include "offsets.h"
 #include "vr_tram.h"
 #include "vr_mounted_gun.h"
+#include "vr_cart.h"
 #include "hevr_render.h"
 #include "vr_yellow_tram_model.h"
 #include "vr_w_mp5_mag.h"
@@ -17995,6 +17996,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             if (C_BaseEntity* tram = m_VR->TramLeverFrame(true))
                 InvalidateBoneCache(tram);
             m_VR->MountedGunFrame();
+            PushCart::Frame(m_Game, m_VR->IsGameplayEligible());
         }
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
@@ -19264,6 +19266,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
             || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
         TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
         MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun());
+        PushCart::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalCart);
         m_VR->HeavyPropServerTick(serverPlayer);
         m_VR->PhysicalCarryServerTick(serverPlayer);
         m_VR->PhysicalButtonStep();

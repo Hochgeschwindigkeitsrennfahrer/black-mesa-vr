@@ -797,6 +797,7 @@ namespace bmvr
     float g_DoorBarKick = 1.5f, g_DoorThrow = 1.5f, g_DoorHandSmash = 1.5f;
     bool g_TramHoldRider = true;        // stock bug, flat too (user 2026-12-22)
     bool g_TramEaseTurn = true;         // stock snap (user 2026-12-23: view jitter working the lever in a bend)
+    bool g_PhysicalCart = true;         // developer row
     bool g_PhysicalTramLever = true;    // developer row, on for the headset check (new 2026-12-22)
     bool g_ThrowByWeight = true;       // A/B (user 2026-12-15: heavy props flew like cans)
     bool g_ThrowBreaksCrates = true;
@@ -2347,6 +2348,8 @@ namespace bmvr
                 g_TramEaseTurn = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalMountedGuns") == 0)
                 ;   // retired 2026-12-23: mounted guns are always held by their handles
+            else if (std::strcmp(n, "PhysicalCart") == 0)
+                g_PhysicalCart = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalTramLever") == 0)
                 g_PhysicalTramLever = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PhysicalXenLevers") == 0 || std::strcmp(n, "XenLeversBy") == 0)

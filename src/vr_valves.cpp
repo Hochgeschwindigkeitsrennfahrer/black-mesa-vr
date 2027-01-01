@@ -31,6 +31,7 @@
 #include "vr_tram.h"
 #include "vr_hand_way.h"
 #include "vr_mounted_gun.h"
+#include "vr_cart.h"
 #include "vr_mag_reload.h"
 #include <algorithm>
 #include <chrono>
@@ -121,6 +122,7 @@ namespace
         bool doorStuck = false;  // door: held, but moving by itself / locked at the grab (the hand only holds)
         bool tram = false;       // a rail tram's speed lever (vr_tram.cpp)
         bool gun = false;        // a mounted gun by its handles (vr_mounted_gun.cpp)
+        bool cart = false;       // the sample cart by its handlebars (vr_cart.cpp)
         bool slide = false;      // a handle pushed straight along axis (HandCtl; lever is set too)
         bool latch = false;      // ... a door's or locker's latch
         float travel = 0.f;      // slide: this far (u) for pos 0..1; twist console: this much wrist (deg)
@@ -1429,6 +1431,18 @@ namespace
     float LeverProgress(const Lever& l) { return l.back ? 1.f - l.f : l.f; }
     // Pivot resting where this pull started (closed, or thrown for a pull back).
     bool LeverAtStart(const Lever& l, const LeverRead& r) { return r.toggle == (l.back ? kTsAtTop : kTsAtBottom); }
+}
+
+void VR::SendEntityInput(void* server, const char* input, float value, void* player)
+{
+    BMVR_TRY
+    {
+        Variant v{ { 0, 0, 0 }, 0xFFFFFFFFu, kFieldFloat };
+        std::memcpy(&v.v[0], &value, sizeof(value));
+        if (BMVR_OFFSET_OK(kServerEntity_AcceptInputVtOff))
+            reinterpret_cast<tAcceptInput>(Vfn(server, Offsets::kServerEntity_AcceptInputVtOff))(server, input, player, player, v, 0);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 bool VR::SendEntityInput(void* server, const char* input, void* player) { return SendInputOk(server, input, player); }
@@ -5915,6 +5929,10 @@ void VR::PhysicalValveStep()
         TramLever::Release(0);
         TramLever::Release(1);
         m_GunPins.store(0, std::memory_order_release);
+        const Vector* none[2] = {};
+        const int noBar[2] = { -1, -1 };
+        const bool notNew[2] = {};
+        PushCart::Hands(none, noBar, notNew);
     };
     if (!m_Game)
     {
@@ -5966,6 +5984,24 @@ void VR::PhysicalValveStep()
         vi.radius = 25.f;
         infos.push_back(vi);
     }
+    PushCart::Pose cartPose;
+    if (PushCart::Now(cartPose))
+    {
+        ValveInfo vi;
+        vi.index = cartPose.index;
+        vi.cart = vi.lever = true;
+        vi.model = kYellowTramTuneIndex;   // the same kind of round bar, held the same way
+        vi.origin = cartPose.origin;
+        vi.axis = Vector(0.f, 0.f, 1.f);
+        vi.grip = (cartPose.handle[0] + cartPose.handle[1]) * 0.5f;
+        vi.bar = cartPose.left;
+        vi.hF = cartPose.ahead;
+        vi.hR = cartPose.left * -1.f;
+        vi.hU = vi.axis;
+        vi.radius = 48.f;
+        infos.push_back(vi);
+    }
+    bool cartTaken[2] = {};
 
     const Vector body = BodyOrigin();
     // Which side of a wheel the player is on goes by the eyes: the body
@@ -6068,6 +6104,10 @@ void VR::PhysicalValveStep()
     auto gunNear = [&](int h, int& handle, Vector& local) {
         const ValvePin& other = m_ValvePin[1 - h];
         return gunPose.Reach(world[h], other.valid && other.gun ? other.gunHandle : -1, handle, local);
+    };
+    auto cartNear = [&](int h, int& bar) {
+        const ValvePin& other = m_ValvePin[1 - h];
+        return cartPose.Reach(world[h], other.valid && other.cart ? other.cartBar : -1, bar);
     };
     // How far a hand is from a lever's handle: its grip point; a Xen stick is
     // held anywhere on its red handle (along: where, from the grip point).
@@ -6256,6 +6296,14 @@ void VR::PhysicalValveStep()
                     pin.leverOut = gunPose.back;
                     pin.leverBar = gunPose.up;
                 }
+                else if (v->cart)
+                {
+                    // Drawn from the cart of each frame, as the tram's lever.
+                    pin.rim = cartPose.handle[pin.cartBar == 1 ? 1 : 0];
+                    pin.pivot = v->origin;
+                    pin.leverOut = Vector(0.f, 0.f, 1.f);
+                    pin.leverBar = h == 0 ? cartPose.left * -1.f : cartPose.left;
+                }
                 // (On a moving parent the game draws the pivot behind the server's place: not from here.)
                 else if (pin.leverDraw && v->chain.ok && (v->chain.pivot - pin.chain.pivot).LengthSqr() < 0.05f * 0.05f)
                 {
@@ -6323,7 +6371,7 @@ void VR::PhysicalValveStep()
                 pin.front = front;
                 const float off = v->tram ? TramLever::HandDist(h) : (world[h] - pin.world).Length();
                 pin.maxOff = std::max(pin.maxOff, off);
-                if (off > (v->gun ? kGunReleaseHu : kReleaseHu))
+                if (off > (v->gun || v->cart ? kGunReleaseHu : kReleaseHu))
                     why = "hand pulled off";
             }
             if (why)
@@ -6422,7 +6470,7 @@ void VR::PhysicalValveStep()
                         Buzz(bmvr::haptics::Ev::ValveTick, role(h));
                     pin.slideAt = to;
                 }
-                else if ((radius > 1.f || pin.knob) && !v->door && !v->tram && !v->gun)   // doors: their own swing above (sent absolute)
+                else if ((radius > 1.f || pin.knob) && !v->door && !v->tram && !v->gun && !v->cart)   // doors: their own swing above (sent absolute)
                 {
                     if (pin.knob)
                     {
@@ -6492,7 +6540,7 @@ void VR::PhysicalValveStep()
         // Touch / grab.
         bool touch = false;
         const ValveInfo* at = nullptr;
-        int gunHandle = -1;
+        int gunHandle = -1, cartBar = -1;
         Vector gunLocal{};
         // A mounted gun takes a hand with a weapon out too (the game puts the
         // weapon away for it), but not one supporting it or a carried prop.
@@ -6507,7 +6555,7 @@ void VR::PhysicalValveStep()
                     continue;
                 if (m_ValvePin[1 - h].valid && m_ValvePin[1 - h].index == v.index && OneHandOnly(v))
                     continue;
-                if (!(v.gun ? gunNear(h, gunHandle, gunLocal) : v.tram ? TramLever::HandDist(h) < kLeverGrabHu : touching(v, world[h])))
+                if (!(v.gun ? gunNear(h, gunHandle, gunLocal) : v.cart ? cartNear(h, cartBar) : v.tram ? TramLever::HandDist(h) < kLeverGrabHu : touching(v, world[h])))
                     continue;
                 float d = 0.f;
                 if (v.door)
@@ -6625,6 +6673,11 @@ void VR::PhysicalValveStep()
                 pin.door = at->door;
                 pin.tram = at->tram;
                 pin.gun = at->gun;
+                pin.cart = at->cart;
+                pin.cartBar = cartBar;
+                cartTaken[h] = at->cart;
+                if (at->cart)
+                    pin.offset = cartPose.handle[cartBar] - at->origin;
                 if (at->gun)
                 {
                     pin.gunHandle = gunHandle;
@@ -6681,7 +6734,7 @@ void VR::PhysicalValveStep()
                     }
                     pin.leverLine = at->bar;
                     pin.leverLag = 0.f;
-                    leverDist(*at, world[h], pin.leverAlong);
+                    leverDist(*at, world[h], pin.leverAlong);   // (a Xen stick's only)
                     pin.offset = pin.offset + at->bar * pin.leverAlong;
                     if (at->chain.ok)
                     {
@@ -6743,6 +6796,18 @@ void VR::PhysicalValveStep()
 
     m_GunPins.store((m_ValvePin[0].valid && m_ValvePin[0].gun ? 1 : 0) | (m_ValvePin[1].valid && m_ValvePin[1].gun ? 2 : 0),
         std::memory_order_release);
+
+    {
+        const Vector* at[2] = {};
+        int bar[2] = { -1, -1 };
+        for (int h = 0; h < 2; ++h)
+            if (m_ValvePin[h].valid && m_ValvePin[h].cart)
+            {
+                at[h] = &world[h];
+                bar[h] = m_ValvePin[h].cartBar;
+            }
+        PushCart::Hands(at, bar, cartTaken);
+    }
 
     // One turn per valve and tick; both hands on it = their average.
     int index = 0;
@@ -7991,12 +8056,23 @@ bool VR::GloveHandle(bool physicalLeft, FingerFit::Handle& out) const
     };
     Vector grip = pin.rim, f = pin.hF, r = pin.hR, u = pin.hU;
     HeldDoorPose drawn;
-    if (pin.tram || pin.leverDraw)
+    if (pin.tram || pin.cart || pin.leverDraw)
     {
         HeldDoorPose& now = drawn;
         if (!HeldDoorForDraw(h, now))
             return false;
         grip = now.grip;
+        if (pin.cart)
+        {
+            // A round bar 2.1 u thick (crystal_cart), no post: each hand has its own.
+            out.section = FingerFit::kYellowTramBar;
+            out.sx = out.sy = 0.92f;
+            out.ex = FingerFit::Unit(v3(now.out));
+            out.ez = FingerFit::Unit(v3(now.bar));
+            out.ey = FingerFit::Cross(out.ez, out.ex);
+            out.o = v3(grip);
+            return true;
+        }
         if (pin.tram)
         {
             const bool yellow = pin.model == kYellowTramTuneIndex;
@@ -8215,6 +8291,8 @@ bool VR::HandAtPhysicalValve(int hand, const Vector& world) const
     if (bmvr::LeversByHand() && bmvr::g_PhysicalTramLever && TramLever::HandDist(hand) < 16.f)
         return true;
     if (MountedGun::Pose g; MountedGun::Now(g) && g.Near(world, 16.f))
+        return true;
+    if (PushCart::Pose c; PushCart::Now(c) && ((world - c.handle[0]).LengthSqr() < 16.f * 16.f || (world - c.handle[1]).LengthSqr() < 16.f * 16.f))
         return true;
     std::lock_guard<std::mutex> lock(g_Shared.lock);
     for (const ValveInfo& v : g_Shared.infos)
