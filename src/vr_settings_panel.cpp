@@ -11,6 +11,7 @@
 // Threads: UpdateSettingsPanel (ProcessInput) and DrawSettingsPanel (hand
 // overlay) both run on the render thread; the game thread only reads the flags.
 
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "vr_grab_zones.h"
 #include "game.h"
@@ -5852,6 +5853,7 @@ void VR::SwitchSettingsTab(int t)
 
 void VR::UpdateSettingsPanel()
 {
+    BMVR_PROF("vr UpdateSettingsPanel");
     // Test aids (bm-scenario "paneltab" / "panelclick"): a closed panel opens
     // first (user 2026-12-05: they are only used for that). The files stay
     // until the panel is open, then are read below.

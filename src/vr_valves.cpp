@@ -13,6 +13,7 @@
 // fire as with Use. Approach after HL2VR (CMomentaryRotButton::StartHandGrab /
 // HandMoveThink / GetGrabDirection, server buttons.cpp); BM's class is not
 // changed, so its fields are read by name from its datamap.
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "vr_heavy_props.h"
 #include "game.h"
@@ -7550,6 +7551,7 @@ bool VR::DrawHandWorld(int h, Vector& out) const
 
 C_BaseEntity* VR::TramLeverFrame(bool newPoses)
 {
+    BMVR_PROF("vr TramLeverFrame");
     if (!m_Game || !bmvr::LeversByHand() || !bmvr::g_PhysicalTramLever)
         return nullptr;
     Vector hand[2]{};

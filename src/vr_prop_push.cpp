@@ -27,6 +27,7 @@
 // heavier than kMaxPushMassKg (or frozen) is pushed.
 // Items lying around (vr_pickup.cpp) are props too. Also the nearby-entity
 // scan the pickup highlight uses.
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "vr_npc_touch.h"
 #include "vr_hand_parts.h"
@@ -370,6 +371,7 @@ namespace
 
 void VR::RefreshNearbyEntities(const Vector& body)
 {
+    BMVR_PROF("vr RefreshNearbyEntities");
     LARGE_INTEGER now{}, freq{};
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&freq);
@@ -1275,6 +1277,7 @@ bool VR::CollisionDebugDue(DWORD& lastMs) const
 
 void VR::TickPropWatch()
 {
+    BMVR_PROF("vr TickPropWatch");
     const DWORD now = GetTickCount();
     if (!g_PropWatchUntil || static_cast<LONG>(now - g_PropWatchNext) < 0)
         return;

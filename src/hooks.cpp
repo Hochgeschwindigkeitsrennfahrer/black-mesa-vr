@@ -86,10 +86,11 @@ static bool HookOrNote(void* fn, void* detour, Fn* orig, const char* what, bool 
 // Fast "Sine" material proxies = the flicker of monitors and TVs (vr_screen_flicker.h). Runs only when
 // a material with that proxy is bound. The proxy itself is never written: the game's code gets a copy.
 using SineProxyOnBindFn = void(__thiscall*)(const void* proxy, void* entity);
-static SineProxyOnBindFn g_OrigSineProxyOnBind = nullptr;
+static bmvr::prof::GameFn<SineProxyOnBindFn> g_OrigSineProxyOnBind;
 
 static void __fastcall SineProxyOnBindSoft(void* ecx, void* edx, void* entity)
 {
+    BMVR_PROF("hook SineProxyOnBindSoft");
     (void)edx;
     bmvr::SineProxy copy = *static_cast<const bmvr::SineProxy*>(ecx);
     const bool soft = bmvr::SoftenSineProxy(copy, bmvr::g_ScreenFlicker);
@@ -166,10 +167,11 @@ static thread_local bool t_GlowTraceHaveRaw = false;
 // Glow hold (GlowHold / bmvr_glow_hold): per query (= per glow, eye and view)
 // keep the brightest recent value while the game's value dips, then fade.
 using PixelVisQueryFractionFn = float(__thiscall*)(void* query, float fadeTimeInv);
-static PixelVisQueryFractionFn g_OrigPixelVisQueryFraction = nullptr;
+static bmvr::prof::GameFn<PixelVisQueryFractionFn> g_OrigPixelVisQueryFraction;
 
 static float __fastcall PixelVisQueryFractionHold(void* ecx, void* edx, float fadeTimeInv)
 {
+    BMVR_PROF("hook PixelVisQueryFractionHold");
     (void)edx;
     const float raw = g_OrigPixelVisQueryFraction(ecx, fadeTimeInv);
     if (bmvr::glowtrace::Active())
@@ -218,7 +220,7 @@ static float __fastcall PixelVisQueryFractionHold(void* ecx, void* edx, float fa
 // the length of the writer call the context's ReadPixels returns the left eye.
 // Sizes come from the game's call, so any window resolution works.
 using SaveShotWriterFn = void(__thiscall*)(void* view, const char* name, int w, int h, bool pow2, bool vtf);
-static SaveShotWriterFn g_OrigSaveShotWriter = nullptr;
+static bmvr::prof::GameFn<SaveShotWriterFn> g_OrigSaveShotWriter;
 static volatile unsigned char* g_SaveShotNow = nullptr;
 
 using SaveShotReadPixelsFn = void(__thiscall*)(void* ctx, int x, int y, int w, int h, unsigned char* data, int format);
@@ -229,6 +231,7 @@ static constexpr int kImageFormatRgb888 = 2;
 
 static void __fastcall SaveShotReadPixels(void* ecx, void* edx, int x, int y, int w, int h, unsigned char* data, int format)
 {
+    BMVR_PROF("hook SaveShotReadPixels");
     (void)edx;
     if (GetCurrentThreadId() == g_SaveShotThread && format == kImageFormatRgb888 && x == 0 && y == 0
         && Hooks::m_VR && Hooks::m_VR->FillSaveThumbnail(data, w, h))
@@ -251,6 +254,7 @@ static bool PatchSaveShotReadPixels(void** slot, void* fn)
 
 static void __fastcall SaveShotWriter(void* ecx, void* edx, const char* name, int w, int h, bool pow2, bool vtf)
 {
+    BMVR_PROF("hook SaveShotWriter");
     (void)edx;
     const char* shown = name ? name : "?";
     void* materials = (Hooks::m_VR && Hooks::m_Game && g_SaveShotNow && *g_SaveShotNow != 0
@@ -303,7 +307,7 @@ static void __fastcall SaveShotWriter(void* ecx, void* edx, const char* name, in
 // since that eye's previous call for the same glow. Hooks
 // CPixelVisibilitySystem::GetFractionVisible (thiscall, ret 8).
 using PixelVisFractionFn = float(__thiscall*)(void* sys, const void* params, void* handle);
-static PixelVisFractionFn g_OrigPixelVisFraction = nullptr;
+static bmvr::prof::GameFn<PixelVisFractionFn> g_OrigPixelVisFraction;
 static int g_PixelVisCreates[2];
 
 static bool g_PixelVisStatsOn = false;
@@ -398,6 +402,7 @@ static const void* ScaledPixelVisParams(const void* params, PixelVisParamsCopy& 
 
 static float __fastcall PixelVisFractionStats(void* ecx, void* edx, const void* params, void* handle)
 {
+    BMVR_PROF("hook PixelVisFraction");
     (void)edx;
     PixelVisParamsCopy scaled;
     params = ScaledPixelVisParams(params, scaled);
@@ -501,10 +506,11 @@ static float __fastcall PixelVisFractionStats(void* ecx, void* edx, const void* 
 // (thiscall, ret 8); counts the creations per view id (a glow's query being
 // thrown away and restarted at brightness 0).
 using PixelVisQueryForViewFn = unsigned(__thiscall*)(void* sys, void* set, unsigned viewId);
-static PixelVisQueryForViewFn g_OrigPixelVisQueryForView = nullptr;
+static bmvr::prof::GameFn<PixelVisQueryForViewFn> g_OrigPixelVisQueryForView;
 
 static unsigned __fastcall PixelVisQueryForViewStats(void* ecx, void* edx, void* set, unsigned viewId)
 {
+    BMVR_PROF("hook PixelVisQueryForView");
     (void)edx;
     // Same list walk as the original: the set's query list holds one query per view id.
     const auto* sys = static_cast<const unsigned char*>(ecx);
@@ -532,9 +538,9 @@ static unsigned __fastcall PixelVisQueryForViewStats(void* ecx, void* edx, void*
 // helper hands the layout coordinates relative to the eye's view axis; the quad
 // draw shifts them back.
 using FlareWorldToScreenFn = void(__cdecl*)(const float* world, const float* size, float* out);
-static FlareWorldToScreenFn g_OrigFlareWorldToScreen = nullptr;
+static bmvr::prof::GameFn<FlareWorldToScreenFn> g_OrigFlareWorldToScreen;
 using FlareDrawQuadFn = void(__thiscall*)(void* flare, void* material, int x, int y, int w, int h, void* color, float angle);
-static FlareDrawQuadFn g_OrigFlareDrawQuad = nullptr;
+static bmvr::prof::GameFn<FlareDrawQuadFn> g_OrigFlareDrawQuad;
 static void* const* g_FlareMaterials = nullptr;
 
 // Screen-space quads (DrawScreenSpaceRectangle: underwater warp + post chain; the lens flare quad
@@ -854,6 +860,7 @@ static bool FlareSunWarp(const float* world, const float* view, const float* pro
 
 static void __cdecl FlareWorldToScreenHook(const float* world, const float* size, float* out)
 {
+    BMVR_PROF("hook FlareWorldToScreen");
     g_OrigFlareWorldToScreen(world, size, out);
     g_FlareAxisShiftX = 0.f;
     g_FlareAxisShiftY = 0.f;
@@ -923,10 +930,11 @@ static void __cdecl FlareWorldToScreenHook(const float* world, const float* size
 // Element types 1 and 4 sit on the line from the light through the middle, at a
 // set fraction: 0 is on the light. The other types are always on the light.
 using FlareElementFn = void(__thiscall*)(void* flare, float scale, float x, float y, float z, const unsigned char* element, float* size);
-static FlareElementFn g_OrigFlareElement = nullptr;
+static bmvr::prof::GameFn<FlareElementFn> g_OrigFlareElement;
 
 static void __fastcall FlareElementHook(void* ecx, void* edx, float scale, float x, float y, float z, const unsigned char* element, float* size)
 {
+    BMVR_PROF("hook FlareElement");
     (void)edx;
     const int type = *reinterpret_cast<const int*>(element);
     const float along = *reinterpret_cast<const float*>(element + 0x30);
@@ -940,6 +948,7 @@ static void __fastcall FlareElementHook(void* ecx, void* edx, float scale, float
 
 static void __fastcall FlareDrawQuadHook(void* ecx, void* edx, void* material, int x, int y, int w, int h, void* color, float angle)
 {
+    BMVR_PROF("hook FlareDrawQuad");
     (void)edx;
     // Layers placed away from the light (see FlareElementHook) wash out the view
     // in a headset: the large square ones most, the rest as moving ghosts.
@@ -1031,10 +1040,11 @@ static void __fastcall FlareDrawQuadHook(void* ecx, void* edx, void* material, i
 // Same switch: how visible the flare is for each eye. Below the draw threshold
 // the position above is never computed, so this also covers hidden flares.
 using FlareFractionFn = float(__thiscall*)(void* flare, void* leaf, const float* pos);
-static FlareFractionFn g_OrigFlareFraction = nullptr;
+static bmvr::prof::GameFn<FlareFractionFn> g_OrigFlareFraction;
 
 static float __fastcall FlareFractionLog(void* ecx, void* edx, void* leaf, const float* pos)
 {
+    BMVR_PROF("hook FlareFractionLog");
     (void)edx;
     const float f = g_OrigFlareFraction(ecx, leaf, pos);
     if (!FlareLogActive())
@@ -1143,7 +1153,7 @@ static void InstallFlareHooks(uintptr_t client)
 // 5 s one line per key that drew anything, plus the player's view position;
 // a call at the limit is logged at once (at most once per 2 s).
 using EngineWorldBatchFn = void(__cdecl*)(void* ctx, void* list, int group, int mode);
-static EngineWorldBatchFn g_OrigEngineWorldBatch = nullptr;
+static bmvr::prof::GameFn<EngineWorldBatchFn> g_OrigEngineWorldBatch;
 static uintptr_t g_EngineBase = 0;
 
 struct WorldBatchCount { int groups = 0, batches = 0, dyn = 0, distinct = 0; unsigned tris = 0; };
@@ -1195,6 +1205,7 @@ static bool CountWorldBatches(void* list, int group, WorldBatchCount& c)
 
 static void __cdecl EngineWorldBatchStats(void* ctx, void* list, int group, int mode)
 {
+    BMVR_PROF("hook EngineWorldBatch");
     WorldBatchCount c;
     const bool ok = CountWorldBatches(list, group, c);
     struct Agg { int calls = 0, over = 0, maxGroups = 0, maxBatches = 0, maxDistinct = 0, maxDyn = 0; long long groups = 0, batches = 0, tris = 0; };
@@ -1299,7 +1310,7 @@ namespace
     }
 
     using ClientFrameStartFn = void(__cdecl*)();
-    ClientFrameStartFn g_OrigClientFrameStart = nullptr;
+    bmvr::prof::GameFn<ClientFrameStartFn> g_OrigClientFrameStart;
     void __cdecl ClientFrameStartProf()
     {
         g_ClientFrameSeq.fetch_add(1, std::memory_order_relaxed);
@@ -1308,7 +1319,7 @@ namespace
     }
 
     using SetupBonesFn = bool(__thiscall*)(void* self, void* out, int maxBones, int mask, float time);
-    SetupBonesFn g_OrigSetupBones = nullptr;
+    bmvr::prof::GameFn<SetupBonesFn> g_OrigSetupBones;
     bool __fastcall SetupBonesProf(void* ecx, void* edx, void* out, int maxBones, int mask, float time)
     {
         (void)edx;
@@ -1317,7 +1328,7 @@ namespace
     }
 
     using BuildTransformationsFn = void(__thiscall*)(void* self, void* hdr, void* pos, void* q, const void* cam, int mask, void* computed);
-    BuildTransformationsFn g_OrigBuildTransformations = nullptr;
+    bmvr::prof::GameFn<BuildTransformationsFn> g_OrigBuildTransformations;
     void __fastcall BuildTransformationsProf(void* ecx, void* edx, void* hdr, void* pos, void* q, const void* cam, int mask, void* computed)
     {
         (void)edx;
@@ -1328,7 +1339,7 @@ namespace
     }
 
     using ParticleCollectionSimulateFn = void(__thiscall*)(void* self, float dt, bool flag);
-    ParticleCollectionSimulateFn g_OrigParticleCollectionSimulate = nullptr;
+    bmvr::prof::GameFn<ParticleCollectionSimulateFn> g_OrigParticleCollectionSimulate;
     void __fastcall ParticleCollectionSimulateProf(void* ecx, void* edx, float dt, bool flag)
     {
         (void)edx;
@@ -1348,9 +1359,10 @@ namespace
     // (RenderView) moved its origin after the bones were cached, so the model
     // was drawn at the interpolated server pose, ~cl_interp behind the hand.
     using ParticleMgrSimulateFn = void(__thiscall*)(void* self, float dt);
-    ParticleMgrSimulateFn g_OrigParticleMgrSimulate = nullptr;
+    bmvr::prof::GameFn<ParticleMgrSimulateFn> g_OrigParticleMgrSimulate;
     void __fastcall ParticleMgrSimulateHook(void* ecx, void* edx, float dt)
     {
+        BMVR_PROF("hook ParticleMgrSimulate");
         (void)edx;
         // Carrying: this frame's pose wait (normally at RenderView) here,
         // so the snap, the particles it emits (flare fire) and the bones are
@@ -1425,9 +1437,10 @@ static void InstallParticleMgrSimulateHook(uintptr_t client)
 namespace
 {
     using TramPoseFn = void(__thiscall*)(void* self);
-    TramPoseFn g_OrigTramPose = nullptr;
+    bmvr::prof::GameFn<TramPoseFn> g_OrigTramPose;
     void __fastcall TramPoseHook(void* ecx, void* edx)
     {
+        BMVR_PROF("hook TramPose");
         (void)edx;
         g_OrigTramPose(ecx);
         TramLever::AfterGamePose(ecx);
@@ -1501,7 +1514,7 @@ static void InstallBoneParticleProf(uintptr_t client)
 namespace
 {
     using ParticleRenderStartFn = void(__thiscall*)(void* self, float* tempModel, float* tempView);
-    ParticleRenderStartFn g_OrigParticleRenderStart = nullptr;
+    bmvr::prof::GameFn<ParticleRenderStartFn> g_OrigParticleRenderStart;
 
     // Angle that turns the view's up onto world up as seen in it (fades out
     // looking straight up/down); 0 = nothing to do. view: VMatrix, row major.
@@ -1575,6 +1588,7 @@ namespace
 
     void __fastcall MeshUnlockFace(void* mesh, void* edx, int vertices, int indices, void* desc)
     {
+        BMVR_PROF("hook MeshUnlockFace");
         (void)edx;
         MeshUnlockFn orig = nullptr;
         void** vt = *reinterpret_cast<void***>(mesh);
@@ -1772,7 +1786,7 @@ namespace
 namespace
 {
     using PrecipRenderFn = void(__cdecl*)();
-    PrecipRenderFn g_OrigPrecipRender = nullptr;
+    bmvr::prof::GameFn<PrecipRenderFn> g_OrigPrecipRender;
 
     void __cdecl PrecipRenderLevel()
     {
@@ -1852,7 +1866,7 @@ namespace
 namespace
 {
     using PcfCameraFacingFn = void(__thiscall*)(void* self, void* particles, void* context, void* ctx, void* material);
-    PcfCameraFacingFn g_OrigPcfCameraFacing = nullptr;
+    bmvr::prof::GameFn<PcfCameraFacingFn> g_OrigPcfCameraFacing;
     bool g_PcfParticlePosOk = false;
 
     // The moon (oar_nightsky_moon: one particle/moon sprite) gets a quad square
@@ -1982,9 +1996,9 @@ namespace
 using DrawTranslucentAFn = void(__fastcall*)(void* ecx, void* edx, int arg);
 using DrawTranslucentBFn = void(__fastcall*)(void* ecx, void* edx);
 using DrawTranslucentRenderableFn = void(__cdecl*)(void* ent, int twoPass, int a3, int a4, void* viewData);
-static DrawTranslucentAFn g_OrigDrawTranslucentA = nullptr;
-static DrawTranslucentBFn g_OrigDrawTranslucentB = nullptr;
-static DrawTranslucentRenderableFn g_OrigDrawTranslucentRenderable = nullptr;
+static bmvr::prof::GameFn<DrawTranslucentAFn> g_OrigDrawTranslucentA;
+static bmvr::prof::GameFn<DrawTranslucentBFn> g_OrigDrawTranslucentB;
+static bmvr::prof::GameFn<DrawTranslucentRenderableFn> g_OrigDrawTranslucentRenderable;
 
 namespace
 {
@@ -2818,7 +2832,7 @@ namespace
 namespace
 {
     using ViewDrawFn = void(__fastcall*)(void* self, void* edx);
-    ViewDrawFn g_OrigRefractiveGlassDraw = nullptr;
+    bmvr::prof::GameFn<ViewDrawFn> g_OrigRefractiveGlassDraw;
     bool g_GlassRefractPending[3] = {};   // game thread: refraction view skipped for this eye, copy owed
     int g_GlassRefractSkips = 0, g_GlassRefractCopies = 0;
 
@@ -2887,6 +2901,7 @@ namespace
 
     void __fastcall RefractiveGlassDrawHook(void* self, void* edx)
     {
+        BMVR_PROF("hook RefractiveGlassDraw");
         VR* vr = Hooks::m_VR;
         const int eye = vr ? vr->m_StereoEye : 0;
         if (bmvr::g_GlassRefractFromEye && vr && vr->m_IsVREnabled && (eye == 1 || eye == 2)
@@ -2954,6 +2969,7 @@ static void InstallRefractiveGlassHook(uintptr_t client)
 
 static void __cdecl DrawTranslucentRenderableHook(void* ent, int twoPass, int a3, int a4, void* viewData)
 {
+    BMVR_PROF("hook DrawTranslucentRenderable");
     if (ent)
         CopyEyeForGlass(ent);
     if (g_TranslucentHold && ent && IsParticleRenderable(ent))
@@ -2967,6 +2983,7 @@ static void __cdecl DrawTranslucentRenderableHook(void* ent, int twoPass, int a3
 
 static void __fastcall DrawTranslucentAHook(void* ecx, void* edx, int arg)
 {
+    BMVR_PROF("hook DrawTranslucentA");
     TranslucentPassEnter();
     g_OrigDrawTranslucentA(ecx, edx, arg);
     TranslucentPassLeave();
@@ -2974,6 +2991,7 @@ static void __fastcall DrawTranslucentAHook(void* ecx, void* edx, int arg)
 
 static void __fastcall DrawTranslucentBHook(void* ecx, void* edx)
 {
+    BMVR_PROF("hook DrawTranslucentB");
     TranslucentPassEnter();
     g_OrigDrawTranslucentB(ecx, edx);
     TranslucentPassLeave();
@@ -2989,7 +3007,7 @@ static void __fastcall DrawTranslucentBHook(void* ecx, void* edx)
 // static light's first render whose flags change between the eyes) renders normally.
 using RenderLightShadowFn = void(__fastcall*)(void* ecx, void* edx, void* light, int isStatic, int arg3,
     int copyStatic, int arg5, int arg6);
-static RenderLightShadowFn g_OrigRenderLightShadow = nullptr;
+static bmvr::prof::GameFn<RenderLightShadowFn> g_OrigRenderLightShadow;
 namespace
 {
     struct ShadowCallKey
@@ -3032,6 +3050,7 @@ namespace
 static void __fastcall RenderLightShadowHook(void* ecx, void* edx, void* light, int isStatic, int arg3,
     int copyStatic, int arg5, int arg6)
 {
+    BMVR_PROF("hook RenderLightShadow");
     VR* vr = Hooks::m_VR;
     // The scope picture (3) runs first: the eyes reuse its shadow maps.
     const int eye = !vr ? 0 : vr->m_ScopePipPass ? 3 : vr->m_StereoEye;
@@ -3124,7 +3143,7 @@ static void InstallRenderLightShadowHook(uintptr_t client)
 // are world to light, so nothing else follows this view.
 using CascadeSetupFn = void(__fastcall*)(void* ecx, void* edx, const CViewSetup* view, void* a2, uint32_t a3,
     uint32_t a4, uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8, uint32_t a9, uint32_t a10, uint32_t a11);
-static CascadeSetupFn g_OrigCascadeSetup = nullptr;
+static bmvr::prof::GameFn<CascadeSetupFn> g_OrigCascadeSetup;
 // Set when the game (re)creates _rt_CSMShadowDepthStatic, the kept shadow map of the things that never move.
 static std::atomic<bool> g_SunStaticMapNew{ false };
 
@@ -3162,7 +3181,7 @@ static void RedrawSunStaticMap()
 // read (matrices, scales, ready flags); RenderView only clears the two ready bytes before the update, so the
 // second eye puts those back and skips the update.
 using SunShadowUpdateFn = void(__fastcall*)(void* ecx, void* edx, const CViewSetup* view);
-static SunShadowUpdateFn g_OrigSunShadowUpdate = nullptr;
+static bmvr::prof::GameFn<SunShadowUpdateFn> g_OrigSunShadowUpdate;
 namespace
 {
     struct SunOnceState
@@ -3178,6 +3197,7 @@ namespace
 
 static void __fastcall SunShadowUpdateHook(void* ecx, void* edx, const CViewSetup* view)
 {
+    BMVR_PROF("hook SunShadowUpdate");
     SunOnceState& st = g_SunOnce;
     VR* vr = Hooks::m_VR;
     const int eye = vr && vr->m_IsVREnabled && !vr->m_ScopePipPass ? vr->m_StereoEye : 0;
@@ -3231,6 +3251,7 @@ static void InstallSunShadowUpdateHook(uintptr_t client)
 static void __fastcall CascadeSetupHook(void* ecx, void* edx, const CViewSetup* view, void* a2, uint32_t a3,
     uint32_t a4, uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8, uint32_t a9, uint32_t a10, uint32_t a11)
 {
+    BMVR_PROF("hook CascadeSetup");
     RedrawSunStaticMap();
     if (!view || !view->m_bOffCenter)
     {
@@ -3283,7 +3304,7 @@ static void InstallCascadeSetupHook(uintptr_t client)
 namespace
 {
     using DetermineWaterInfoFn = void(__thiscall*)(void* self, const void* fogVolume, unsigned char* info);
-    DetermineWaterInfoFn g_OrigDetermineWaterInfo = nullptr;
+    bmvr::prof::GameFn<DetermineWaterInfoFn> g_OrigDetermineWaterInfo;
 
     struct WaterSurface
     {
@@ -3336,7 +3357,7 @@ namespace
     // Also what lies wholly under the surface (the canyon's cliffs below the dam): never in the reflection, but drawn.
     // At any height, so nothing switches while the player falls or jumps in.
     using BuildViewRenderablesFn = void(__thiscall*)(void* view, int viewId);
-    BuildViewRenderablesFn g_OrigBuildViewRenderables = nullptr;
+    bmvr::prof::GameFn<BuildViewRenderablesFn> g_OrigBuildViewRenderables;
     bool g_ReflectLargeOnly = false;   // main thread: for the reflection of the view being set up
     float g_ReflectSurfaceZ = 0.f;     // the water surface of that view
 
@@ -3373,6 +3394,7 @@ namespace
 
     void __fastcall BuildViewRenderablesHook(void* view, void* edx, int viewId)
     {
+        BMVR_PROF("hook BuildViewRenderables");
         (void)edx;
         g_OrigBuildViewRenderables(view, viewId);
         constexpr int kGroups = 15, kMaxEntries = 4096;
@@ -3438,6 +3460,7 @@ namespace
 
     void __fastcall DetermineWaterInfoHook(void* self, void* edx, const void* fogVolume, unsigned char* info)
     {
+        BMVR_PROF("hook DetermineWaterInfo");
         (void)edx;
         g_OrigDetermineWaterInfo(self, fogVolume, info);
         g_ReflectLargeOnly = false;
@@ -3511,7 +3534,7 @@ namespace
 {
     using AddVisibleTempEntityFn = int(__thiscall*)(void* self, void* tempEnt);
     using RemoveFromLeafSystemFn = void(__thiscall*)(void* entity);
-    AddVisibleTempEntityFn g_OrigAddVisibleTempEntity = nullptr;
+    bmvr::prof::GameFn<AddVisibleTempEntityFn> g_OrigAddVisibleTempEntity;
     RemoveFromLeafSystemFn g_RemoveFromLeafSystem = nullptr;
 
     // This bubble's own distance in metres. Its address picks it: fixed for its life, no pattern among neighbours.
@@ -3551,6 +3574,7 @@ namespace
 
     int __fastcall AddVisibleTempEntityHook(void* self, void* edx, void* tempEnt)
     {
+        BMVR_PROF("hook AddVisibleTempEntity");
         (void)edx;
         constexpr uint16_t kNoRenderHandle = 0xFFFF;
         const bool drawnNow = *reinterpret_cast<const uint16_t*>(static_cast<const char*>(tempEnt) + 0x86) != kNoRenderHandle;
@@ -3627,10 +3651,11 @@ namespace
     };
     static_assert(sizeof(AudioStateBm) == 28, "Host_SetAudioState copies 7 dwords");
     using SetAudioStateFn = void(__thiscall*)(void* self, const AudioStateBm& state);
-    SetAudioStateFn g_OrigSetAudioState = nullptr;
+    bmvr::prof::GameFn<SetAudioStateFn> g_OrigSetAudioState;
 
     void __fastcall SetAudioStateHmd(void* ecx, void* edx, const AudioStateBm& in)
     {
+        BMVR_PROF("hook SetAudioStateHmd");
         (void)edx;
         VR* vr = Hooks::m_VR;
         if (!vr || !vr->m_IsVREnabled || !vr->m_HmdPoseValid || !vr->IsGameplayEligible()
@@ -3693,7 +3718,7 @@ static void InstallSoundListenerHmd()
 namespace
 {
     using SpatializeChannelFn = void(__thiscall*)(void* self, int* volumes, int master, const Vector& dir, float gain, float mono);
-    SpatializeChannelFn g_OrigSpatializeChannel = nullptr;
+    bmvr::prof::GameFn<SpatializeChannelFn> g_OrigSpatializeChannel;
 
     // Headphone mode still leaves the far ear silent at exactly 90 degrees, where a real head lets
     // sound around it: this much of the difference between the ears is added to the softer one (-14 dB there).
@@ -3701,6 +3726,7 @@ namespace
 
     void __fastcall SpatializeChannelHook(void* self, void* edx, int* volumes, int master, const Vector& dir, float gain, float mono)
     {
+        BMVR_PROF("hook SpatializeChannel");
         (void)edx;
         VR* vr = Hooks::m_VR;
         const auto* flags = static_cast<const unsigned char*>(self);
@@ -3749,7 +3775,7 @@ static void InstallHeadphoneMix()
 namespace
 {
     using StudioLoadModelFn = bool(__thiscall*)(void* self, void* studioHdr, void* vtx, void* hwData);
-    StudioLoadModelFn g_OrigStudioLoadModel = nullptr;
+    bmvr::prof::GameFn<StudioLoadModelFn> g_OrigStudioLoadModel;
 
     // 0 = not the shotgun, 1 = patched, 2 = already patched, -1 = layout not
     // the known one (*why), -2 = vtx not writable, -3 = fault.
@@ -4139,7 +4165,7 @@ namespace
     std::atomic<uint8_t*> g_YellowCopy{ nullptr };       // null = its mesh is the stock one
     using StudioAddDecalFn = void(__thiscall*)(void* self, void* handle, void* hdr, void* bones, const void* ray, const void* up,
         void* material, float radius, int body, int noPokeThru, int maxLod);
-    StudioAddDecalFn g_OrigStudioAddDecal = nullptr;
+    bmvr::prof::GameFn<StudioAddDecalFn> g_OrigStudioAddDecal;
 
     bool SehIsYellowTram(const void* studioHdr)
     {
@@ -4256,6 +4282,7 @@ namespace
     void __fastcall StudioAddDecalHook(void* ecx, void* edx, void* handle, void* hdr, void* bones, const void* ray, const void* up,
         void* material, float radius, int body, int noPokeThru, int maxLod)
     {
+        BMVR_PROF("hook StudioAddDecal");
         (void)edx;
         if (uint8_t* copy = bones ? YellowCopyFor(hdr) : nullptr)
         {
@@ -4280,6 +4307,7 @@ namespace
 
     bool __fastcall StudioLoadModelHook(void* ecx, void* edx, void* studioHdr, void* vtx, void* hwData)
     {
+        BMVR_PROF("hook StudioLoadModel");
         (void)edx;
         if (studioHdr && vtx)
         {
@@ -4381,10 +4409,11 @@ static void InstallShotgunBoltPatch()
 namespace
 {
     using SoundEmitterFn = void(__thiscall*)(void* self);
-    SoundEmitterFn g_OrigSoundEmitterFlush = nullptr;
+    bmvr::prof::GameFn<SoundEmitterFn> g_OrigSoundEmitterFlush;
 
     void __fastcall SoundEmitterFlushHook(void* self, void*)
     {
+        BMVR_PROF("hook SoundEmitterFlush");
         const auto mod = reinterpret_cast<uintptr_t>(GetModuleHandleA("soundemittersystem.dll"));
         reinterpret_cast<SoundEmitterFn>(mod + Offsets::kSoundEmitterClearOverridesRva)(self);
         g_OrigSoundEmitterFlush(self);
@@ -4424,10 +4453,11 @@ static void InstallSoundEmitterFlushFix()
 namespace
 {
     using ParticleEyeVectorsFn = void(__thiscall*)(void* self, Vector* fwd, Vector* right, Vector* up);
-    ParticleEyeVectorsFn g_OrigParticleEyeVectors = nullptr;
+    bmvr::prof::GameFn<ParticleEyeVectorsFn> g_OrigParticleEyeVectors;
 
     void __fastcall ParticleEyeVectorsHead(void* self, void* edx, Vector* fwd, Vector* right, Vector* up)
     {
+        BMVR_PROF("hook ParticleEyeVectorsHead");
         (void)edx;
         if (Hooks::m_VR && Hooks::m_VR->m_IsVREnabled && Hooks::m_VR->m_HmdPoseValid)
         {
@@ -20087,6 +20117,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
 
 void __fastcall Hooks::dLevelInit(void* ecx, void* edx, const char* newmap)
 {
+    BMVR_PROF("hook LevelInit");
     (void)edx;
     // server.dll is loaded by now; check its offsets before the server hooks patch them.
     bmvr::VerifyGameOffsets();
@@ -20109,6 +20140,7 @@ void __fastcall Hooks::dLevelInit(void* ecx, void* edx, const char* newmap)
 
 void __fastcall Hooks::dLevelShutdown(void* ecx, void* edx)
 {
+    BMVR_PROF("hook LevelShutdown");
     (void)edx;
     g_LastViewmodelStudioHdr = nullptr;
     g_HandDonorGen.fetch_add(1, std::memory_order_relaxed);
@@ -20180,6 +20212,7 @@ void __fastcall Hooks::dCalcViewModelView(void* ecx, void* edx, void* owner, con
 
 BOOL WINAPI Hooks::dGetCursorPos(LPPOINT point)
 {
+    BMVR_PROF("hook GetCursorPos");
     // While a VR menu pointer is live, report it; otherwise the real cursor.
     if (point && m_VR && m_VR->TryGetMenuCursorScreen(*point))
     {
@@ -20200,6 +20233,7 @@ BOOL WINAPI Hooks::dGetCursorPos(LPPOINT point)
 // nobody looks at that window, so the game never hears of it.
 BOOL WINAPI Hooks::dIsIconic(HWND window)
 {
+    BMVR_PROF("hook IsIconic");
     const BOOL iconic = hkIsIconic.fOriginal ? hkIsIconic.fOriginal(window) : FALSE;
     if (!m_VR || !m_VR->m_IsVREnabled || !window || window != bmvr::GameWindow())
         return iconic;
@@ -20211,6 +20245,7 @@ BOOL WINAPI Hooks::dIsIconic(HWND window)
 
 BOOL WINAPI Hooks::dSetCursorPos(int x, int y)
 {
+    BMVR_PROF("hook SetCursorPos");
     // Never move the pointer while the game window is not in the foreground
     // (alt-tabbed): the VR menu pointer goes through the GetCursorPos hook
     // and needs no real warp then.
@@ -20448,6 +20483,7 @@ static int WaterLineClipMode(int mode)
 
 void __fastcall Hooks::dSetHeightClipMode(void* ecx, void* edx, int mode)
 {
+    BMVR_PROF("hook SetHeightClipMode");
     (void)edx;
     // MulticoreMode: the queued context decided on the main thread (and calls this one inline with
     // the result); calls here on the render thread are its replay, so pass them through.
@@ -20456,6 +20492,7 @@ void __fastcall Hooks::dSetHeightClipMode(void* ecx, void* edx, int mode)
 
 void __fastcall Hooks::dSetHeightClipModeQueued(void* ecx, void* edx, int mode)
 {
+    BMVR_PROF("hook SetHeightClipModeQueued");
     (void)edx;
     hkSetHeightClipModeQueued.fOriginal(ecx, WaterLineClipMode(mode));
 }
@@ -22038,7 +22075,14 @@ static void DrawFlyingPickup(void* ecx, void* state, const ModelRenderInfo_t& in
     }
 }
 
+// The timer on its own: no object that needs unwinding may sit in a function with BMVR_TRY.
 void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, const ModelRenderInfo_t& info, void* pCustomBoneToWorld)
+{
+    BMVR_PROF("hook DrawModelExecute");
+    DrawModelBody(ecx, edx, state, info, pCustomBoneToWorld);
+}
+
+void __fastcall Hooks::DrawModelBody(void* ecx, void* edx, void* state, const ModelRenderInfo_t& info, void* pCustomBoneToWorld)
 {
     (void)edx;
     const long long dmeEnter = g_Cost.active ? QpcNow() : 0;
@@ -23275,6 +23319,7 @@ void __fastcall Hooks::dDrawScreenSpaceRectangle(void* ecx, void* edx, IMaterial
     float srcX0, float srcY0, float srcX1, float srcY1,
     int srcWidth, int srcHeight, void* clientRenderable, int xDice, int yDice)
 {
+    BMVR_PROF("hook DrawScreenSpaceRectangle");
     // Identity model around every screen-space rectangle (ScreenModel, top of this file). ecx is
     // the render context the rectangle is drawn on (immediate, or the replaying one with MulticoreMode).
     static ScreenModel::SiteStats s_dssrModel{ "screen rect" };
@@ -24026,6 +24071,7 @@ void Hooks::EnsureServerFlashlightHook()
 
 void __fastcall Hooks::dImpulseCommands(void* ecx, void* edx)
 {
+    BMVR_PROF("hook ImpulseCommands");
     (void)edx;
     // Working flashlight (47777b5) was CreateMove cmd->impulse=100 only.
     // Intercepting impulse 100 here cleared it and called EF_DIMLIGHT
@@ -24034,8 +24080,10 @@ void __fastcall Hooks::dImpulseCommands(void* ecx, void* edx)
     // Diagnostic: the server saw the flashlight impulse (pairs with "CreateMove applied impulse 100";
     // a press that queued and applied but never shows here was lost between client and server).
     int impulse = 0;
-    BMVR_TRY { impulse = *reinterpret_cast<const int*>(reinterpret_cast<const char*>(ecx) + Offsets::kCBasePlayer_m_nImpulse); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { impulse = 0; }
+    [&] {   // on its own: BMVR_PROF and BMVR_TRY do not go together in one function
+        BMVR_TRY { impulse = *reinterpret_cast<const int*>(reinterpret_cast<const char*>(ecx) + Offsets::kCBasePlayer_m_nImpulse); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { impulse = 0; }
+    }();
     if (impulse == 100)
     {
         static int s_srvLog;
@@ -24203,6 +24251,7 @@ namespace
 
 void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, void* player, Vector* fwd, Vector* right, Vector* up)
 {
+    BMVR_PROF("hook BmFlashlightUpdate");
     (void)edx;
     // The game lights from the body's eye point along the eye angles, which
     // in VR are the gun aim: the beam points with the hand but starts at the
@@ -24388,6 +24437,12 @@ void __fastcall Hooks::dBmFlashlightUpdate(void* ecx, void* edx, Vector* pos, vo
 }
 
 void __fastcall Hooks::dUpdateFlashlightState(void* ecx, void* edx, void* flashlightState)
+{
+    BMVR_PROF("hook UpdateFlashlightState");   // on its own, as in dDrawModelExecute
+    UpdateFlashlightStateBody(ecx, edx, flashlightState);
+}
+
+void __fastcall Hooks::UpdateFlashlightStateBody(void* ecx, void* edx, void* flashlightState)
 {
     (void)edx;
     // Desktop beam works; HMD missed it because FlashlightState_t is filled
@@ -25078,12 +25133,14 @@ void __fastcall Hooks::dClientGetShootAngles(void* ecx, void* edx, QAngle* out)
 
 Vector* __fastcall Hooks::dClientWeaponShootPosition(void* ecx, void* edx, Vector* out)
 {
+    BMVR_PROF("hook ClientWeaponShootPosition");
     (void)edx;
     return RewriteShootOrigin(ecx, out, hkClientWeaponShootPosition.fOriginal, false, false);
 }
 
 Vector* __fastcall Hooks::dServerWeaponShootPosition(void* ecx, void* edx, Vector* out)
 {
+    BMVR_PROF("hook ServerWeaponShootPosition");
     (void)edx;
     return RewriteShootOrigin(ecx, out, hkServerWeaponShootPosition.fOriginal, false, true);
 }
@@ -25093,6 +25150,7 @@ Vector* __fastcall Hooks::dServerWeaponShootPosition(void* ecx, void* edx, Vecto
 // gun stood still until it was tilted (bm_c2a5a, user 2026-12-29). The hands' own direction instead.
 void __fastcall Hooks::dMountedGunTarget(void* ecx, void* edx, Vector* out)
 {
+    BMVR_PROF("hook MountedGunTarget");
     hkMountedGunTarget.fOriginal(ecx, out);
     Vector p{};
     if (out && MountedGun::ServerAim(ecx, p))
@@ -25101,6 +25159,7 @@ void __fastcall Hooks::dMountedGunTarget(void* ecx, void* edx, Vector* out)
 
 Vector* __fastcall Hooks::dServerGrabHoldOrigin(void* ecx, void* edx, Vector* out)
 {
+    BMVR_PROF("hook ServerGrabHoldOrigin");
     (void)edx;
     return RewriteShootOrigin(ecx, out, hkServerGrabHoldOrigin.fOriginal, true, true);
 }
@@ -25131,6 +25190,7 @@ namespace
 
 Vector* __fastcall Hooks::dServerBmShootSource(void* ecx, void* edx, Vector* out)
 {
+    BMVR_PROF("hook ServerBmShootSource");
     (void)edx;
     const uint32_t callerRva = ServerRva(reinterpret_cast<uintptr_t>(_ReturnAddress()));
     bool weaponFire = false;
@@ -25163,6 +25223,7 @@ Vector* __fastcall Hooks::dServerBmShootSource(void* ecx, void* edx, Vector* out
 // once per press, on/off ones on at the press and off at the release.
 int __fastcall Hooks::dButtonObjectCaps(void* ecx, void* edx)
 {
+    BMVR_PROF("hook ButtonObjectCaps");
     (void)edx;
     const int caps = hkButtonObjectCaps.fOriginal ? hkButtonObjectCaps.fOriginal(ecx) : 0;
     return VR::ButtonObjectCaps(ecx, VR::ValveObjectCaps(ecx, caps));
@@ -25170,6 +25231,7 @@ int __fastcall Hooks::dButtonObjectCaps(void* ecx, void* edx)
 
 int __fastcall Hooks::dMomentaryObjectCaps(void* ecx, void* edx)
 {
+    BMVR_PROF("hook MomentaryObjectCaps");
     (void)edx;
     const int caps = hkMomentaryObjectCaps.fOriginal ? hkMomentaryObjectCaps.fOriginal(ecx) : 0;
     return VR::ButtonObjectCaps(ecx, VR::ValveObjectCaps(ecx, caps));   // a retina scanner is a finger button (IsScanner)
@@ -25177,6 +25239,7 @@ int __fastcall Hooks::dMomentaryObjectCaps(void* ecx, void* edx)
 
 int __fastcall Hooks::dPropDoorObjectCaps(void* ecx, void* edx)
 {
+    BMVR_PROF("hook PropDoorObjectCaps");
     (void)edx;
     const int caps = hkPropDoorObjectCaps.fOriginal ? hkPropDoorObjectCaps.fOriginal(ecx) : 0;
     return VR::DoorObjectCaps(ecx, caps);
@@ -25184,6 +25247,7 @@ int __fastcall Hooks::dPropDoorObjectCaps(void* ecx, void* edx)
 
 int __fastcall Hooks::dBrushDoorObjectCaps(void* ecx, void* edx)
 {
+    BMVR_PROF("hook BrushDoorObjectCaps");
     (void)edx;
     const int caps = hkBrushDoorObjectCaps.fOriginal ? hkBrushDoorObjectCaps.fOriginal(ecx) : 0;
     return VR::ButtonObjectCaps(ecx, VR::DoorObjectCaps(ecx, caps));   // a scanner built as a sliding door (IsDoorScanner)
@@ -25193,12 +25257,14 @@ int __fastcall Hooks::dBrushDoorObjectCaps(void* ecx, void* edx)
 // the CBlackMesaPlayer override the game runs (offsets.h): the same wrapper.
 void __fastcall Hooks::dPlayerUse(void* ecx, void* edx)
 {
+    BMVR_PROF("hook PlayerUse");
     (void)edx;
     PlayerUseAround(ecx, hkPlayerUse.fOriginal);
 }
 
 void __fastcall Hooks::dBmPlayerUse(void* ecx, void* edx)
 {
+    BMVR_PROF("hook BmPlayerUse");
     (void)edx;
     PlayerUseAround(ecx, hkBmPlayerUse.fOriginal);
 }
@@ -25306,6 +25372,12 @@ void Hooks::PlayerUseAround(void* ecx, tPlayerUse original)
 
 void __fastcall Hooks::dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle* ang)
 {
+    BMVR_PROF("hook GrabSetTarget");   // on its own, as in dDrawModelExecute
+    GrabSetTargetBody(ecx, edx, pos, ang, _ReturnAddress());
+}
+
+void __fastcall Hooks::GrabSetTargetBody(void* ecx, void* edx, Vector* pos, QAngle* ang, void* caller)
+{
     (void)edx;
     if (m_VR)
         m_VR->NoteGrabControllerActive();
@@ -25322,7 +25394,7 @@ void __fastcall Hooks::dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle*
         // clearance from the player, or large props overlap the hull and
         // block walking. 0 = not that call site (fixed minimum only).
         float carryRadius = 0.f;
-        const uint32_t callerRva = ServerRva(reinterpret_cast<uintptr_t>(_ReturnAddress()));
+        const uint32_t callerRva = ServerRva(reinterpret_cast<uintptr_t>(caller));
         if (pos && ang && callerRva == Offsets::kGrabUpdateObjectSetTargetReturnRva
             && reinterpret_cast<char*>(ang) == reinterpret_cast<char*>(pos) + Offsets::kGrabSetTargetPosToAngles)
         {
@@ -25536,6 +25608,7 @@ void __fastcall Hooks::dTauBeamView(void* ecx, void* edx, Vector* startEnd, void
 
 void __fastcall Hooks::dTauBeamWorld(void* ecx, void* edx, Vector* impact, Vector* normal, float width)
 {
+    BMVR_PROF("hook TauBeamWorld");
     (void)edx;
     // FUN_102346A0 is the impact glow: ProgressBeam passes (endpos, plane.normal).
     // Treating those as (muzzle, wall) spawned tau_beam_glow on the viewmodel.
@@ -25555,6 +25628,7 @@ void __fastcall Hooks::dTauBeamWorld(void* ecx, void* edx, Vector* impact, Vecto
 
 void __fastcall Hooks::dTauBeamFireTrace(void* ecx, void* edx)
 {
+    BMVR_PROF("hook TauBeamFireTrace");
     (void)edx;
     if (ecx && m_VR && m_VR->m_IsVREnabled && m_VR->m_ControllerPoseValid
         && m_VR->IsGameplayEligible())
@@ -25578,6 +25652,7 @@ void __fastcall Hooks::dTauBeamFireTrace(void* ecx, void* edx)
 
 void __fastcall Hooks::dGluonImpactTrace(void* ecx, void* edx, void* player, CGameTrace* trace)
 {
+    BMVR_PROF("hook GluonImpactTrace");
     (void)edx;
     static int s_enter;
     if (s_enter < 8)
@@ -25630,6 +25705,7 @@ void __fastcall Hooks::dGluonBeamUpdate(void* ecx, void* edx)
 
 void __fastcall Hooks::dGluonBeamFxSet(void* ecx, void* edx, void* viewmodel, Vector* start, Vector* mid, Vector* end)
 {
+    BMVR_PROF("hook GluonBeamFxSet");
     (void)edx;
     if ((g_GluonFx > 0 || GluonFxLive()) && RewriteToVrBeamEnd(end))
     {
@@ -25647,6 +25723,7 @@ void __fastcall Hooks::dGluonBeamFxSet(void* ecx, void* edx, void* viewmodel, Ve
 
 int __fastcall Hooks::dGluonBeamFxDraw(void* ecx, void* edx, unsigned flags)
 {
+    BMVR_PROF("hook GluonBeamFxDraw");
     (void)edx;
     if (ecx && m_VR && m_VR->m_IsVREnabled && GluonFxLive())
     {
@@ -25748,6 +25825,12 @@ void __fastcall Hooks::dParticleMgrAddEffect(void* ecx, void* edx, void* effect)
 }
 
 void __fastcall Hooks::dRpgUpdateLaser(void* ecx, void* edx)
+{
+    BMVR_PROF("hook RpgUpdateLaser");   // on its own, as in dDrawModelExecute
+    RpgUpdateLaserBody(ecx, edx);
+}
+
+void __fastcall Hooks::RpgUpdateLaserBody(void* ecx, void* edx)
 {
     (void)edx;
     // CHudCrosshair::Paint calls this at vtable +0x5C4. The body is screen-space
@@ -25923,6 +26006,13 @@ void __fastcall Hooks::dViewRenderBeamsDraw(void* ecx, void* edx, void* beam)
 int __stdcall Hooks::dSpriteRenderableDraw(void* renderable, float scale, float frame,
     int rendermode, int renderfx, unsigned char* color, float hdr, unsigned* unk)
 {
+    BMVR_PROF("hook SpriteRenderableDraw");   // on its own, as in dDrawModelExecute
+    return SpriteRenderableDrawBody(renderable, scale, frame, rendermode, renderfx, color, hdr, unk);
+}
+
+int __stdcall Hooks::SpriteRenderableDrawBody(void* renderable, float scale, float frame,
+    int rendermode, int renderfx, unsigned char* color, float hdr, unsigned* unk)
+{
     if (renderable && m_VR && m_VR->m_IsVREnabled && m_VR->RpgLaserActive()
         && m_Game && m_Game->m_ModelInfo)
     {
@@ -26033,6 +26123,7 @@ int __fastcall Hooks::dEnvLaserDotDraw(void* ecx, void* edx, unsigned flags)
 // instead, as the game's own upright sprites do (bmvr_sprite_level).
 void __cdecl Hooks::dSpriteAxes(int type, const float* origin, const float* angles, float* fwd, float* right, float* up)
 {
+    BMVR_PROF("hook SpriteAxes");
     hkSpriteAxes.fOriginal(type, origin, angles, fwd, right, up);
     // 0 = VP_PARALLEL_UPRIGHT (turns with head yaw), 2 = VP_PARALLEL (also
     // rolls); 2 with a roll angle is the game's own oriented case, left alone.
@@ -26763,6 +26854,7 @@ namespace
 // both eyes). Adding 0x2 to that pass is what the higher tier does.
 void __fastcall Hooks::dDrawWorldLists(void* ecx, void* edx, void* renderContext, void* list, unsigned long flags, float waterZAdjust)
 {
+    BMVR_PROF("hook DrawWorldLists");
     const unsigned long kUnder = 0x2, kGBufferPass = 0x4000;
     const unsigned long use = (bmvr::g_EyeUnderwaterWorld && (flags & kGBufferPass)) ? (flags | kUnder) : flags;
     if (use != flags || bmvr::g_PassTraceFrames > 0)
@@ -26970,9 +27062,15 @@ float __fastcall Hooks::dGetScreenAspectRatio(void* ecx, void* edx)
 
 ITexture* __fastcall Hooks::dCreateNamedRTEx(void* ecx, void* edx, const char* name, int w, int h, int sizeMode, int format, int depth, unsigned textureFlags, unsigned renderTargetFlags)
 {
+    BMVR_PROF("hook CreateNamedRTEx");   // on its own, as in dDrawModelExecute
+    return CreateNamedRTExBody(ecx, edx, name, w, h, sizeMode, format, depth, textureFlags, renderTargetFlags, _ReturnAddress());
+}
+
+ITexture* __fastcall Hooks::CreateNamedRTExBody(void* ecx, void* edx, const char* name, int w, int h, int sizeMode, int format, int depth, unsigned textureFlags, unsigned renderTargetFlags, void* caller)
+{
     BMVR_PROF_COUNT("render target created");
     (void)edx;
-    void* const rtCaller = _ReturnAddress();
+    void* const rtCaller = caller;
     const int rtReqW = w, rtReqH = h, rtReqMode = sizeMode;
     {
         const char* map = PeekLevelName();
@@ -27235,6 +27333,7 @@ ITexture* __fastcall Hooks::dCreateNamedRTEx(void* ecx, void* edx, const char* n
 
 void __fastcall Hooks::dEndRTAlloc(void* ecx, void* edx)
 {
+    BMVR_PROF("hook EndRTAlloc");
     (void)edx;
     if (hkEndRTAlloc.fOriginal)
         hkEndRTAlloc.fOriginal(ecx);
@@ -27242,6 +27341,7 @@ void __fastcall Hooks::dEndRTAlloc(void* ecx, void* edx)
 
 void __fastcall Hooks::dDrawFilledRect(void* ecx, void* edx, int x0, int y0, int x1, int y1)
 {
+    BMVR_PROF("hook DrawFilledRect");
     (void)edx;
     if (SkipPauseOverlayFullscreenRect(x0, y0, x1, y1))
         return;
@@ -27251,6 +27351,7 @@ void __fastcall Hooks::dDrawFilledRect(void* ecx, void* edx, int x0, int y0, int
 
 void __fastcall Hooks::dDrawTexturedRect(void* ecx, void* edx, int x0, int y0, int x1, int y1)
 {
+    BMVR_PROF("hook DrawTexturedRect");
     (void)edx;
     if (SkipPauseOverlayFullscreenRect(x0, y0, x1, y1))
         return;
@@ -27268,6 +27369,7 @@ void __fastcall Hooks::dDrawTexturedRect(void* ecx, void* edx, int x0, int y0, i
 // SetSize only runs on layout, so this costs nothing per frame.
 void __fastcall Hooks::dPanelSetSize(void* ecx, void* edx, unsigned int vpanel, int wide, int tall)
 {
+    BMVR_PROF("hook PanelSetSize");
     (void)edx;
     if (m_VR && m_Game && m_Game->m_EngineVGui
         && wide == static_cast<int>(m_VR->m_RenderWidth) && tall == static_cast<int>(m_VR->m_RenderHeight))
@@ -27441,6 +27543,12 @@ namespace
 
 void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse, void* owner, void* thrower, int mode)
 {
+    BMVR_PROF("hook GrenadeCreate");   // on its own, as in dDrawModelExecute
+    return GrenadeCreateBody(type, velocity, angImpulse, owner, thrower, mode);
+}
+
+void* __cdecl Hooks::GrenadeCreateBody(int type, Vector* velocity, void* angImpulse, void* owner, void* thrower, int mode)
+{
     constexpr int kGrenadeTypeMp5 = 0;   // CWeapon_MP5 secondary fire (contact grenade)
     constexpr int kGrenadeTypeFrag = 1;
     // Mode 0 (used by both) places the grenade at the owner's EyePosition and
@@ -27539,6 +27647,12 @@ void* __cdecl Hooks::dGrenadeCreate(int type, Vector* velocity, void* angImpulse
 }
 
 void* __cdecl Hooks::dProjectileCreate(int type, Vector* target, float speed, void* owner, void* thrower)
+{
+    BMVR_PROF("hook ProjectileCreate");   // on its own, as in dDrawModelExecute
+    return ProjectileCreateBody(type, target, speed, owner, thrower);
+}
+
+void* __cdecl Hooks::ProjectileCreateBody(int type, Vector* target, float speed, void* owner, void* thrower)
 {
     if (!hkProjectileCreate.fOriginal)
         return nullptr;
@@ -27686,6 +27800,7 @@ namespace
 
 void* __fastcall Hooks::dBmBulletFireServer(void* ecx, void* edx, void* a1, void* angles, int weaponId, int attack, int a5)
 {
+    BMVR_PROF("hook BmBulletFireServer");
     (void)edx;
     if (!hkBmBulletFireServer.fOriginal)
         return nullptr;
@@ -27697,6 +27812,7 @@ void* __fastcall Hooks::dBmBulletFireServer(void* ecx, void* edx, void* a1, void
 
 void* __fastcall Hooks::dBmBulletFireClient(void* ecx, void* edx, void* a1, void* angles, int weaponId, int attack, int a5)
 {
+    BMVR_PROF("hook BmBulletFireClient");
     (void)edx;
     if (!hkBmBulletFireClient.fOriginal)
         return nullptr;
@@ -27735,6 +27851,7 @@ namespace
 
 void __fastcall Hooks::dBmWeaponSoundClient(void* ecx, void* edx, int type, float soundtime, int extra)
 {
+    BMVR_PROF("hook BmWeaponSoundClient");
     (void)edx;
     if (MuteHandsReloadSound(ecx, type, false))
         return;
@@ -27744,6 +27861,7 @@ void __fastcall Hooks::dBmWeaponSoundClient(void* ecx, void* edx, int type, floa
 
 void __fastcall Hooks::dBmWeaponSoundServer(void* ecx, void* edx, int type, float soundtime, int extra)
 {
+    BMVR_PROF("hook BmWeaponSoundServer");
     (void)edx;
     if (MuteHandsReloadSound(ecx, type, true))
         return;
@@ -27752,6 +27870,12 @@ void __fastcall Hooks::dBmWeaponSoundServer(void* ecx, void* edx, int type, floa
 }
 
 void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float fspeed, float uspeed)
+{
+    BMVR_PROF("hook SnarkThrow");   // on its own, as in dDrawModelExecute
+    SnarkThrowBody(weapon, edx, owner, fspeed, uspeed);
+}
+
+void __fastcall Hooks::SnarkThrowBody(void* weapon, void* edx, void* owner, float fspeed, float uspeed)
 {
     if (!hkSnarkThrow.fOriginal)
         return;
@@ -27844,6 +27968,7 @@ void __fastcall Hooks::dSnarkThrow(void* weapon, void* edx, void* owner, float f
 // client skip the switch the server still did (draw sound, no gun).
 bool __fastcall Hooks::dShouldSwitchWeapon(void* rules, void* edx, void* player, void* weapon)
 {
+    BMVR_PROF("hook ShouldSwitchWeapon");
     if (!hkShouldSwitchWeapon.fOriginal)
         return false;
     const bool game = hkShouldSwitchWeapon.fOriginal(rules, edx, player, weapon);
@@ -27874,6 +27999,7 @@ void Hooks::RequestWeapon(int entityIndex)
 
 bool __fastcall Hooks::dWeaponCanSwitchTo(void* player, void* edx, void* weapon)
 {
+    BMVR_PROF("hook WeaponCanSwitchTo");
     if (!hkWeaponCanSwitchTo.fOriginal)
         return false;
     const CarryWeapon::PropAside aside(player);   // the game refuses with a prop held
@@ -28000,9 +28126,15 @@ namespace
 
 bool __fastcall Hooks::dSwitchToNextBestWeapon(void* player, void* edx, void* current)
 {
+    BMVR_PROF("hook SwitchToNextBestWeapon");   // on its own, as in dDrawModelExecute
+    return SwitchToNextBestWeaponBody(player, edx, current, _ReturnAddress());
+}
+
+bool __fastcall Hooks::SwitchToNextBestWeaponBody(void* player, void* edx, void* current, void* caller)
+{
     if (!hkSwitchToNextBestWeapon.fOriginal)
         return false;
-    const uint32_t ret = ServerRva(reinterpret_cast<uintptr_t>(_ReturnAddress()));
+    const uint32_t ret = ServerRva(reinterpret_cast<uintptr_t>(caller));
     const bool shotgun = ret == static_cast<uint32_t>(Offsets::kShotgunEmptySwitchReturn_Server);
     const bool exhaustible = ret == static_cast<uint32_t>(Offsets::kExhaustibleEmptySwitchReturn_Server);
     if (!shotgun && !exhaustible)
@@ -28123,6 +28255,7 @@ void Hooks::ApplyAutoSwitchPatches()
 // An item touched. With "Picking up items: By hand" the player walking over it is no touch (vr_pickup.cpp).
 void __fastcall Hooks::dPickupTouch(void* item, void* edx, void* other)
 {
+    BMVR_PROF("hook PickupTouch");
     (void)edx;
     if (m_VR && m_VR->BlockWalkOverPickup(item, other))
         return;
@@ -28145,6 +28278,7 @@ void __fastcall Hooks::dPickupTouch(void* item, void* edx, void* other)
 // The same for a weapon entity: the guns and grenades of a killed soldier.
 void __fastcall Hooks::dWeaponTouch(void* weapon, void* edx, void* other)
 {
+    BMVR_PROF("hook WeaponTouch");
     (void)edx;
     if (m_VR && m_VR->BlockWalkOverPickup(weapon, other))
         return;
@@ -28159,6 +28293,7 @@ void __fastcall Hooks::dWeaponTouch(void* weapon, void* edx, void* other)
 
 bool __cdecl Hooks::dSnarkPlace(void* snark, Vector* pos, QAngle* ang, void* owner)
 {
+    BMVR_PROF("hook SnarkPlace");
     if (!hkSnarkPlace.fOriginal)
         return false;
     if (!g_VrSnarkThrow)
@@ -28174,6 +28309,7 @@ bool __cdecl Hooks::dSnarkPlace(void* snark, Vector* pos, QAngle* ang, void* own
 
 bool __cdecl Hooks::dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* ang, void* owner)
 {
+    BMVR_PROF("hook GrenadeThrowPosition");
     if (!hkGrenadeThrowPosition.fOriginal)
         return false;
     const bool ok = hkGrenadeThrowPosition.fOriginal(grenade, pos, ang, owner);

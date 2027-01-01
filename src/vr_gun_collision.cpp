@@ -8,6 +8,7 @@
 // lowering is one rigid transform (turn about the controller's aim point, then
 // a shift), latched with the gun pose for each stereo pair and applied to the
 // gun, the gun-hand angles, the gloves on the gun and the ammo panel alike.
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "vr_hand_parts.h"
 #include "game.h"
@@ -2253,6 +2254,7 @@ bool VR::SolidPoseStep(const Vector& rawDir, const WeaponSweepShape& shape, cons
 
 void VR::UpdateFreeHandsSolid()
 {
+    BMVR_PROF("vr UpdateFreeHandsSolid");
     Vector body{}, pos[2]{};
     QAngle ang[2]{};
     bool ok[2]{}, gunHeld = false, twoHand = false, pinned[2]{};
@@ -2895,6 +2897,7 @@ void VR::LogCollisionLines(const std::string& prefix, const std::string& text)
 
 void VR::UpdateTripmineAim(const Vector& body)
 {
+    BMVR_PROF("vr UpdateTripmineAim");
     std::string key;
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -2950,6 +2953,7 @@ void VR::UpdateTripmineAim(const Vector& body)
 }
 void VR::UpdateGunWallBlock()
 {
+    BMVR_PROF("vr UpdateGunWallBlock");
     const DWORD now = GetTickCount();
     const float dt = (m_GunWallPrevMs != 0 && now > m_GunWallPrevMs)
         ? std::min(0.1f, (now - m_GunWallPrevMs) / 1000.f) : 0.011f;

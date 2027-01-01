@@ -10,6 +10,7 @@
 // both, and stays in whichever hand is left on it. The game's Use stays with the hand that carries.
 // A hand with a weapon holds nothing else (its trigger fires): both hands empty for all of this but the plain carry.
 // No game address of its own: the Use input, PlayerUse and the physics calls are the checked ones other features have.
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "game.h"
 #include "sdk.h"
@@ -604,6 +605,7 @@ void VR::PropBackToOneHand(int keep)
 // The other hand's press is taken out.
 void VR::UpdatePropSecondHand(const bool pressed[2], const bool press[2], bool& leftUse, bool& rightUse)
 {
+    BMVR_PROF("vr UpdatePropSecondHand");
     const double now = Now();
     const Carried carried = CarriedNow();
     bool use[2] = { leftUse, rightUse };

@@ -6,6 +6,7 @@
 //  - The game's guards against jitter stay (user): debris half a second in something, or under something heavy that does not
 //    come to rest, passes it until the two are apart. So a prop pressed onto clutter for long can go into it.
 //  - Two props in the hands: their own contact (vr_held_touch.cpp), not this one.
+#include "bmvr_prof.h"
 #include "vr_held_clutter.h"
 #include "game.h"
 #include "hooks.h"

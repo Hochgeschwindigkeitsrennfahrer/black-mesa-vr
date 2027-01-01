@@ -21,7 +21,7 @@ namespace bmvr::prof
 {
     namespace
     {
-        constexpr int kMaxSites = 256;
+        constexpr int kMaxSites = 512;
         constexpr int kThreads = 4;  // first three threads seen, then "other"
         constexpr int kEyes = 3;
         constexpr ULONGLONG kReportMs = 5000;
@@ -38,6 +38,8 @@ namespace bmvr::prof
             bool counter = false;
             bool gap = false;
             Cell cell[kThreads][kEyes];
+            std::atomic<long long> own{ 0 };
+            std::atomic<int> gameCalls{ 0 };
         };
 
         Slot g_Slots[kMaxSites];
@@ -46,6 +48,8 @@ namespace bmvr::prof
         std::atomic<DWORD> g_ThreadIds[kThreads - 1]{};
         std::atomic<int> g_ThreadCount{ 0 };
         thread_local int t_Thread = -1;
+        thread_local int t_Owner = -1;
+        thread_local long long t_OwnerSince = 0;
 
         // Gap tracker (per thread index): depth of nested d3d9 sites, last
         // top-level exit, the site it was, and the big gaps per site pair.
@@ -260,6 +264,21 @@ namespace bmvr::prof
             Game::logMsg("%s", tids);
             ReportThreadCpu(frames, Ms(g_FrameTicks) / frames);
 
+            // Own time: every step with any, all threads and eyes together (before the rows below reset the calls).
+            for (int i = 0; i < g_SlotCount.load(); ++i)
+            {
+                Slot& s = g_Slots[i];
+                const long long own = s.own.exchange(0);
+                const int game = s.gameCalls.exchange(0);
+                int calls = 0;
+                for (auto& t : s.cell)
+                    for (Cell& e : t)
+                        calls += e.calls.load();
+                if (!s.counter && calls > 0)
+                    Game::logMsg("prof own %-34s %.4f ms/frame, %.2f calls/frame, %.2f game calls/frame", s.name, Ms(own) / frames,
+                        static_cast<double>(calls) / frames, static_cast<double>(game) / frames);
+            }
+
             struct Row { const char* name; bool counter; int t, e; long long ticks, maxTicks; int calls; };
             std::vector<Row> rows;
             const int n = g_SlotCount.load();
@@ -327,6 +346,22 @@ namespace bmvr::prof
         g_SlotCount.store(n + 1);
         site.id = n;
         return n;
+    }
+
+    int SwitchOwner(int id, long long now)
+    {
+        const int was = t_Owner;
+        if (was >= 0)
+            g_Slots[was].own.fetch_add(now - t_OwnerSince, std::memory_order_relaxed);
+        t_Owner = id;
+        t_OwnerSince = now;
+        return was;
+    }
+
+    void CountGameCall(int owner)
+    {
+        if (owner >= 0)
+            g_Slots[owner].gameCalls.fetch_add(1, std::memory_order_relaxed);
     }
 
     void Add(int id, long long ticks)

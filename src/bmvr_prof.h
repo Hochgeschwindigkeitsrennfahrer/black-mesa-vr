@@ -10,6 +10,9 @@
 // (name, thread, eye) with calls and ms per frame, plus the main thread's frame
 // interval and the time inside / outside the top-level RenderView. Disabled =
 // one load and branch per site.
+//
+// Own time ("prof own" lines, read by the speed tests): what a step takes itself, without the steps inside it and
+// without the game's own function it stands in for (GameFn). Every hook has a BMVR_PROF, tools/check_prof.py says so.
 #include <cstdint>
 
 namespace bmvr
@@ -24,6 +27,9 @@ namespace bmvr
             int id;  // -1 until registered
         };
         int Register(Site& site);
+        // Who the time of this thread goes to from now on (-1 = the game); returns who it was.
+        int SwitchOwner(int id, long long now);
+        void CountGameCall(int owner);
         long long Now();
         void Add(int id, long long ticks);
         // Idle gaps between top-level d3d9 calls on a thread (sites named
@@ -52,6 +58,7 @@ namespace bmvr
         struct Scope
         {
             int id = -1;
+            int owner = -1;
             long long t0 = 0;
             explicit Scope(Site& s)
             {
@@ -60,7 +67,10 @@ namespace bmvr
                 id = s.id >= 0 ? s.id : Register(s);
                 t0 = Now();
                 if (id >= 0)
+                {
                     PushSite(id);
+                    owner = SwitchOwner(id, t0);
+                }
                 if (id >= 0 && IsGapSite(id))
                     GapEnter(id, t0);
             }
@@ -69,6 +79,7 @@ namespace bmvr
                 if (id >= 0)
                 {
                     const long long t1 = Now();
+                    SwitchOwner(owner, t1);
                     Add(id, t1 - t0);
                     if (IsGapSite(id))
                         GapLeave(id, t1);
@@ -78,6 +89,48 @@ namespace bmvr
             Scope(const Scope&) = delete;
             Scope& operator=(const Scope&) = delete;
         };
+
+        // The game's own function behind a hook: its time is not ours.
+        struct GameTime
+        {
+            int owner = -1;
+            bool on;
+            GameTime() : on(g_PerfLog)
+            {
+                if (!on)
+                    return;
+                owner = SwitchOwner(-1, Now());
+                CountGameCall(owner);
+            }
+            ~GameTime()
+            {
+                if (on)
+                    SwitchOwner(owner, Now());
+            }
+            GameTime(const GameTime&) = delete;
+            GameTime& operator=(const GameTime&) = delete;
+        };
+        // Holds the pointer to it and nothing else (MinHook writes it through a void**).
+        template <typename T> struct GameFn;
+#define BMVR_GAME_FN(conv)                                                          \
+        template <typename R, typename... A> struct GameFn<R(conv*)(A...)>          \
+        {                                                                           \
+            using Fn = R(conv*)(A...);                                              \
+            Fn fn = nullptr;                                                        \
+            constexpr GameFn() = default;                                           \
+            constexpr GameFn(Fn f) : fn(f) {}                                       \
+            operator Fn() const { return fn; }                                      \
+            R operator()(A... a) const                                              \
+            {                                                                       \
+                GameTime time;                                                      \
+                return fn(static_cast<A&&>(a)...);                                  \
+            }                                                                       \
+        };
+        BMVR_GAME_FN(__cdecl)
+        BMVR_GAME_FN(__thiscall)
+        BMVR_GAME_FN(__stdcall)
+        BMVR_GAME_FN(__fastcall)
+#undef BMVR_GAME_FN
     }
 }
 

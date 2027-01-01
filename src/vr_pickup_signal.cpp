@@ -10,6 +10,7 @@
 // a prop pinned or taken by something else, death; CBlackMesaPlayer's ForceDropOfCarriedPhysObjects) and "what does it
 // weigh" (GetHeldObjectMass, for the harm it does to what it hits). Both get the mod's answer. Found by class name and slot,
 // used only with the code seen there.
+#include "bmvr_prof.h"
 #include "vr_pickup_signal.h"
 #include "vr.h"
 #include "vr_carry_weapon.h"
@@ -91,6 +92,7 @@ namespace
 
     void __fastcall dForceDrop(void* player, void*, void* only)
     {
+        BMVR_PROF("hook dForceDrop");
         void* none = nullptr;
         if (!g_Drop.compare_exchange_strong(none, only ? only : kAll) && none != only)
             g_Drop.store(kAll);   // two in one tick
@@ -99,6 +101,7 @@ namespace
 
     float __fastcall dHeldMass(void* player, void*, void* phys)
     {
+        BMVR_PROF("hook dHeldMass");
         const float kg = phys && Hooks::m_VR ? Hooks::m_VR->HeldPropMass(phys) : 0.f;
         return kg > 0.f ? kg : hkHeldMass.fOriginal(player, phys);
     }

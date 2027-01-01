@@ -11,6 +11,7 @@
 // between the two trams goes into the turn offset, as on trains that turn the
 // player (FollowRideYaw), so eyes, hands and sound agree; hooks.cpp takes it
 // out of the usercmd again, where the player's body stands in the copy.
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "game.h"
 #include "offsets.h"
@@ -143,6 +144,7 @@ void VR::ScanMapForMirrorCameras(const std::string& lump)
 // Once per usercmd, before the load yaw sync.
 void VR::UpdateMirrorCamera()
 {
+    BMVR_PROF("vr UpdateMirrorCamera");
     unsigned int view = 0;
     Vector movingPos, fixedPos;
     QAngle movingAng, fixedAng;

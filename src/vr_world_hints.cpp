@@ -1,3 +1,4 @@
+#include "bmvr_prof.h"
 #include "vr_world_hints.h"
 
 #include "vr.h"
@@ -752,6 +753,7 @@ bool VR::UsageHintDone(UsageHint id, int weapon, float age, bool& pressed) const
 // Game thread, once per input update after the reload steps.
 void VR::UpdateWorldHint()
 {
+    BMVR_PROF("vr UpdateWorldHint");
     g_HintShaders.Kick();   // for the first hint and the first level change
     // bmvr_test_hint N: hint N (1 = the first name in the memory file) stays up, uncounted; past the last one LOADING.
     static int s_test = 0;

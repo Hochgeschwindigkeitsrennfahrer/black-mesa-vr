@@ -20,6 +20,7 @@
 // No addresses in offsets.h: that needs the newest beta's DLLs too (gen_offset_checks.py). The functions are found by RTTI
 // class name + slot and by the calls in them, and each must have the traced code, which also holds every offset used here.
 // TODO: move them to offsets.h with the next port, when both builds' DLLs are at hand.
+#include "bmvr_prof.h"
 #include "vr_carry_weapon.h"
 #include "vr.h"
 #include "game.h"
@@ -119,6 +120,7 @@ namespace
 
     void __fastcall dInit(void* self, void*, void* player, void* prop)
     {
+        BMVR_PROF("hook dInit");
         // The mod holds what the hands take (vr_carry.cpp). The game's own ends as its Init does when it may not go on: no
         // player and no prop in it yet, so it only removes itself.
         if (g_On && Hooks::m_VR && Hooks::m_VR->CarryFromGame(prop))
@@ -142,10 +144,13 @@ namespace
 
     void __fastcall dShutdown(void* self, void*, int thrown)
     {
+        BMVR_PROF("hook dShutdown");
         g_Tick.GiveBack();
         void* player = nullptr;
-        BMVR_TRY { player = *reinterpret_cast<void**>(static_cast<char*>(self) + kControllerPlayer); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { player = nullptr; }
+        [&] {   // on its own: BMVR_PROF and BMVR_TRY do not go together in one function
+            BMVR_TRY { player = *reinterpret_cast<void**>(static_cast<char*>(self) + kControllerPlayer); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { player = nullptr; }
+        }();
         const bool out = WeaponOut(player) != nullptr;
         const uint32_t weapon = out ? Dword(player, kActiveWeapon) : 0;
         if (out)
@@ -157,6 +162,7 @@ namespace
 
     void __fastcall dPostThink(void* player, void*)
     {
+        BMVR_PROF("hook dPostThink");
         if (Carries(player))
         {
             if (char* weapon = WeaponOut(player))
@@ -174,6 +180,7 @@ namespace
 
     void __fastcall dItemPostFrame(void* player, void*)
     {
+        BMVR_PROF("hook dItemPostFrame");
         if (!g_Tick.weapon || g_Tick.player != player)
         {
             hkItemPostFrame.fOriginal(player);

@@ -3,6 +3,7 @@
 // client opens each save, reads its header and looks up its file time: 130-250 ms per list, several lists per pause menu.
 // Here the client reads only saves that are new or changed (size or file time); what it said about the others is kept.
 // Its own code still does the reading: while it lists, FindFirst / FindNext leave out the saves that are known.
+#include "bmvr_prof.h"
 #include "vr_save_list.h"
 #include "game.h"
 #include "offsets.h"
@@ -170,6 +171,7 @@ namespace bmvr
 
     const char* __fastcall SaveFindFirst(void* ecx, void* edx, const char* wildcard, const char* pathId, int* handle)
     {
+        BMVR_PROF("hook SaveFindFirst");
         (void)edx;
         const char* name = g_OrigSaveFindFirst(ecx, wildcard, pathId, handle);
         if (t_Listing)
@@ -180,6 +182,7 @@ namespace bmvr
 
     const char* __fastcall SaveFindNext(void* ecx, void* edx, int handle)
     {
+        BMVR_PROF("hook SaveFindNext");
         (void)edx;
         const char* name = g_OrigSaveFindNext(ecx, handle);
         if (t_Listing)
@@ -191,6 +194,7 @@ namespace bmvr
     // The client's callers ask twice: count only (out = null), then with room for that many entries.
     void __fastcall ListSaves(void* ecx, void* edx, int* count, void* out)
     {
+        BMVR_PROF("hook ListSaves");
         (void)edx;
         static const DWORD s_thread = GetCurrentThreadId();
         static bool s_off = false;

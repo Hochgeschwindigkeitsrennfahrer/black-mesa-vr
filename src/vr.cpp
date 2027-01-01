@@ -4055,6 +4055,7 @@ bool VR::IsGameplayMapName(const char* map)
 
 void VR::PollMapFromEngine()
 {
+    BMVR_PROF("vr PollMapFromEngine");
     if (!m_Game || !m_Game->m_EngineClient)
         return;
     const char* map = SehGetLevelNameShort(m_Game->m_EngineClient);
@@ -4900,6 +4901,7 @@ namespace
 
 bool VR::ConsumeOpenXrTracking()
 {
+    BMVR_PROF("vr ConsumeOpenXrTracking");
     if (!m_OpenXrHelperBridgeActive)
         return false;
 
@@ -7535,6 +7537,7 @@ bool VR::ScriptedCameraView(Vector& angles, Vector& right) const
 
 void VR::UpdateIntroCamera(bool active, const Vector& camOrigin, const QAngle& camAngles)
 {
+    BMVR_PROF("vr UpdateIntroCamera");
     if (active == m_IntroCamActive)
         return;
     m_IntroCamActive = active;
@@ -7809,6 +7812,7 @@ void VR::ApplyTurnStick(float stickX, float deltaMs)
 
 void VR::UpdateVrRecoil()
 {
+    BMVR_PROF("vr UpdateVrRecoil");
     const DWORD now = GetTickCount();
     const float dt = m_RecoilLastMs ? (std::min)(static_cast<float>(now - m_RecoilLastMs) * 0.001f, 0.1f) : 0.f;
     m_RecoilLastMs = now;
@@ -7914,6 +7918,7 @@ void VR::UpdateVrRecoil()
 
 void VR::UpdateButtonMap()
 {
+    BMVR_PROF("vr UpdateButtonMap");
     using bmvr::BindAction;
     using Id = L4D2VROpenXrActionId;
     // Mapped action -> the OpenXR action slot the input code already reads.
@@ -9086,6 +9091,7 @@ Vector VR::GetViewAngle() const
 
 void VR::UpdateScopeAimOffset()
 {
+    BMVR_PROF("vr UpdateScopeAimOffset");
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     if (m_ScopeZoomActive && bmvr::g_ScopeFollowsGun)
     {
@@ -9802,6 +9808,7 @@ bool VR::LadderMode(int& moveBits, bool& onLadder, float* mountYaw) const
 
 void VR::UpdateLadderGrips()
 {
+    BMVR_PROF("vr UpdateLadderGrips");
     // Raw grip (protocol 18) when the helper publishes it: the action slots
     // may carry whatever the button mapping put there.
     auto gripValue = [&](int hand, vr::VRActionHandle_t h) {
@@ -10853,6 +10860,7 @@ void VR::RoomscalePauseEnd()
 
 void VR::RoomscaleFollow(const Vector& viewOrigin)
 {
+    BMVR_PROF("vr RoomscaleFollow");
     if (!bmvr::g_Roomscale)
     {
         m_Roomscale.haveLast = m_Roomscale.inPause = false;
@@ -11284,6 +11292,7 @@ void VR::ReleaseHmdOriginKeepCrouch()
 
 void VR::UpdatePhysicalCrouch(uint32_t& buttons)
 {
+    BMVR_PROF("vr UpdatePhysicalCrouch");
     CrouchViewState& c = m_CrouchView;
     c.otherDuck = (buttons & IN_DUCK) != 0;
     bool want = false;
@@ -12040,6 +12049,7 @@ bool VR::TryGetVrGrabTarget(Vector& origin, float carryRadius) const
 
 void VR::UpdateMountedGun()
 {
+    BMVR_PROF("vr UpdateMountedGun");
     const bool wasOnGun = m_OnGun;
     m_OnGun = false;
     if (!m_Game || !m_GameplayEligible)
@@ -12328,6 +12338,7 @@ int VR::HandAimEntityIndex(bool left, C_BaseEntity** outEnt)
 
 void VR::UpdateFreeHandUseTarget()
 {
+    BMVR_PROF("vr UpdateFreeHandUseTarget");
     int index = 0;
     const bool held = m_FreeUseHeld.load(std::memory_order_acquire);
     const bool left = m_FreeUseLeft.load(std::memory_order_relaxed);
@@ -12360,6 +12371,7 @@ void VR::UpdateFreeHandUseTarget()
 // player's m_hUseEntity never names them); the free hand by its own target.
 void VR::UpdateChargerHaptics()
 {
+    BMVR_PROF("vr UpdateChargerHaptics");
     static int s_lastHealth = -1, s_lastArmor = -1;
     int health = -1, armor = -1, clip, reserve, secondary, air;
     if (!bmvr::g_Haptics || m_VrPhase != VrPhase::Gameplay || PauseUiActive() || !m_Game
@@ -12439,6 +12451,7 @@ void VR::ClearUseGrab()
 
 void VR::UpdateUseGrab(uint32_t& buttons, bool leftUse, bool rightUse)
 {
+    BMVR_PROF("vr UpdateUseGrab");
     // An item lit for pickup (vr_pickup.cpp): that hand's Use press takes it,
     // and the hand stays out of the game's Use until it lets go.
     {
@@ -13789,6 +13802,7 @@ namespace
 // NO_DRAW flag only changes with VR / bmvr_skip_screen_effects.
 void VR::UpdateScreenEffectNoDraw()
 {
+    BMVR_PROF("vr UpdateScreenEffectNoDraw");
     if (!m_Game || !m_Game->m_MaterialSystem)
         return;
     void* matsys = m_Game->m_MaterialSystem;
@@ -14002,6 +14016,7 @@ namespace
 // own setter rebuilds the material's render state (queued when it must be).
 void VR::UpdateBareOverlays()
 {
+    BMVR_PROF("vr UpdateBareOverlays");
     if (!m_IsVREnabled || !m_Game || !m_Game->m_MaterialSystem || !BMVR_OFFSET_OK(kIMaterial_SetMaterialVarFlagVt))
         return;
     const unsigned long long now = GetTickCount64();
@@ -14040,6 +14055,7 @@ void VR::UpdateBareOverlays()
 // original.
 void VR::UpdateEnvmapScale()
 {
+    BMVR_PROF("vr UpdateEnvmapScale");
     if (!m_Game || !m_Game->m_MaterialSystem)
         return;
     const float wantWorld = m_IsVREnabled ? bmvr::g_EnvmapScaleWorld : 1.f;
@@ -14239,6 +14255,7 @@ void VR::ApplyHandPhong(bool on)
 
 void VR::UpdateTitleHud()
 {
+    BMVR_PROF("vr UpdateTitleHud");
     const bool was = m_TitleHudActive;
     m_TitleHudActive = false;
     if (!m_IsVREnabled || !m_GameplayEligible || !m_SeenGameplay || PauseUiActive())
@@ -14496,6 +14513,7 @@ bool VR::EngineGameUiVisible() const
 
 void VR::SyncGameUiFromEngine()
 {
+    BMVR_PROF("vr SyncGameUiFromEngine");
     void* p = nullptr;
     if (m_Game && m_Game->m_EngineVGui)
         p = m_Game->m_EngineVGui;
@@ -16316,6 +16334,7 @@ void VR::AimDebugShootAngles(bool server, void* player, bool rewrote, const QAng
 
 void VR::UpdateRpgLaserPoint()
 {
+    BMVR_PROF("vr UpdateRpgLaserPoint");
     m_RpgLockRing = m_RpgLockRing && ViewmodelIsRpg();
     if (!m_GameplayEligible || GunOutOfSight() || m_WeaponMenuOpen || !m_Game || PauseUiActive())
     {
@@ -16331,6 +16350,7 @@ void VR::UpdateRpgLaserPoint()
     {
         unsigned char laserOn = 0;
         const int onOff = m_Game->RpgLaserOnOffset();
+        [&] {   // on its own: BMVR_PROF and BMVR_TRY do not go together in one function
         BMVR_TRY
         {
             laserOn = *reinterpret_cast<unsigned char*>(
@@ -16340,6 +16360,7 @@ void VR::UpdateRpgLaserPoint()
         {
             laserOn = 0;
         }
+        }();
         if (laserOn)
             on = true;
         m_RpgLaserActive = on;
@@ -20418,6 +20439,7 @@ void VR::NoteViewmodelWeaponBake(const char* modelName, const char* boneName, fl
 
 void VR::RefreshActiveWeaponModel()
 {
+    BMVR_PROF("vr RefreshActiveWeaponModel");
     if (!m_Game)
         return;
     const char* name = m_Game->GetActiveWeaponModelName();
@@ -20427,6 +20449,7 @@ void VR::RefreshActiveWeaponModel()
 
 void VR::RefreshHeldWeaponState()
 {
+    BMVR_PROF("vr RefreshHeldWeaponState");
     bool held = false;
     const char* why = "";
     const bool empty = m_EmptyHands;
@@ -21769,6 +21792,7 @@ void VR::ApplyTwoHandWeaponAim()
 // slot does not matter for walking.
 void VR::UpdateWalkBodyYaw()
 {
+    BMVR_PROF("vr UpdateWalkBodyYaw");
     using Clock = std::chrono::steady_clock;
     static Clock::time_point s_last{};
     static float s_offsetSec = 0.f;
@@ -21865,6 +21889,7 @@ float VR::WalkYaw(float headYaw) const
 // space like the poses, so snap/smooth turning needs nothing.
 void VR::UpdateBodyFrame()
 {
+    BMVR_PROF("vr UpdateBodyFrame");
     using Clock = std::chrono::steady_clock;
     static Clock::time_point s_last{};
     static float s_offsetSec = 0.f;
@@ -24310,6 +24335,7 @@ bool VR::OnGameThread() const
 
 void VR::UpdateHandTraces(bool paused)
 {
+    BMVR_PROF("vr UpdateHandTraces");
     if (paused)
         return;
     // Nearby props (pushed, not walls) and items in reach (vr_prop_push.cpp,
@@ -24412,6 +24438,7 @@ void VR::ScanMapForGman(std::string lump, int rc)
 // scenes (bs_c2m0a crowbar, bs_c3m1c, bs_c4m1b part 2) keep the VR hands.
 void VR::UpdateGameArms()
 {
+    BMVR_PROF("vr UpdateGameArms");
     const ULONGLONG drawn = m_GameArmsDrawnMs.load(std::memory_order_relaxed);
     const bool was = m_GameArmsShown.load(std::memory_order_relaxed);
     const bool drawnRecently = drawn != 0 && GetTickCount64() - drawn < 300;
@@ -24447,6 +24474,7 @@ void VR::UpdateGameArms()
 
 void VR::UpdateGmanGesture()
 {
+    BMVR_PROF("vr UpdateGmanGesture");
     auto setActive = [&](bool on) {
         if (m_GmanGestureActive.load(std::memory_order_relaxed) != on)
         {
@@ -24574,6 +24602,7 @@ void VR::UpdateGmanGesture()
 
 void VR::UpdateAutoMatQueueMode()
 {
+    BMVR_PROF("vr UpdateAutoMatQueueMode");
     if (!m_IsVREnabled || !m_Game)
         return;
 
@@ -25666,6 +25695,7 @@ void VR::McCompositeEyesToRing(uint32_t band, const L4D2VROpenXrPoseDesc* pose, 
 // need a nearer near plane (m_ScopeNearClip).
 void VR::UpdateScopePip(const Vector& setupOrigin)
 {
+    BMVR_PROF("vr UpdateScopePip");
     const Vector moved = setupOrigin - m_ScopePipBody;
     m_ScopePipBody = setupOrigin;
     const bool was = m_ScopePipOn, wasNear = m_ScopeNearClip;
@@ -25763,6 +25793,7 @@ void VR::NoteDrawnGunPoints(const Vector& o, const Vector& f, const Vector& r, c
 
 void VR::UpdateNearClip(const Vector& setupOrigin)
 {
+    BMVR_PROF("vr UpdateNearClip");
     const DWORD now = GetTickCount();
     if (!bmvr::g_NearClipAdaptive || m_MenuWorld)
     {
@@ -27491,6 +27522,7 @@ bool VR::NamedStereoReady() const
 
 void VR::PrepareNamedStereoFromPresent()
 {
+    BMVR_PROF("vr PrepareNamedStereoFromPresent");
     if (!bmvr::TryStereoRenderView() || !m_GameplayEligible)
         return;
     // Do not ClientCmd cvars from Present during load. The 1576 matching-
@@ -29681,6 +29713,7 @@ void VR::CaptureFrameBeforePresent()
 
 void VR::SubmitVRTextures()
 {
+    BMVR_PROF("vr SubmitVRTextures");
     if (!g_D3DVR9 || !m_IsVREnabled)
         return;
     if (!m_CreatedVRTextures.load(std::memory_order_acquire))
@@ -30547,6 +30580,7 @@ bool VR::SatchelHandsActive() const
 
 void VR::UpdateSnarkThrow(uint32_t& buttons)
 {
+    BMVR_PROF("vr UpdateSnarkThrow");
     // User, 2026-11-18: snarks left from the centre of the view. Black Mesa
     // throws on the trigger press (anim event); here holding the trigger
     // does nothing and letting go throws, from the hand at its speed like a
@@ -30604,6 +30638,7 @@ void VR::UpdateSnarkThrow(uint32_t& buttons)
 
 void VR::UpdateGrenadePin(uint32_t& buttons)
 {
+    BMVR_PROF("vr UpdateGrenadePin");
     using namespace MagReload;
     bool isGrenade = false;
     {
@@ -31124,6 +31159,7 @@ int VR::MagReloadWeaponKind() const
 
 void VR::UpdateMagReload(uint32_t& buttons)
 {
+    BMVR_PROF("vr UpdateMagReload");
     m_SqueezeTakesPart = false;   // set again below for the guns that have one
     PumpHaptics();
     // Whether a grip at the hip would take ammo now; the gesture zone buzzes

@@ -1,3 +1,4 @@
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "game.h"
 #include "in_buttons.h"
@@ -1568,6 +1569,7 @@ void VR::QueueWeaponCycle(int dir)
 
 void VR::UpdateEmptyAutoSwitch()
 {
+    BMVR_PROF("vr UpdateEmptyAutoSwitch");
     if (!m_GameplayEligible || !m_Game)
         return;
     // RPG: the game counts it empty (and refuses-to-switch from then on) as soon as the last
@@ -1643,6 +1645,7 @@ void VR::ToggleEmptyHands()
 
 void VR::UpdateWeaponMenu(bool stickClickHeld, float deltaMs)
 {
+    BMVR_PROF("vr UpdateWeaponMenu");
     (void)deltaMs;
     const DWORD now = GetTickCount();
     if (!m_GameplayEligible || !m_Game || PauseUiActive() || m_SettingsOpen)
@@ -2593,6 +2596,7 @@ void VR::DrawWeaponMenu(IDirect3DDevice9* device, int stereoEye, UINT w, UINT h,
 
 bool VR::UpdateWeaponFireHaptics()
 {
+    BMVR_PROF("vr UpdateWeaponFireHaptics");
     PumpHaptics();
     if (!m_Game || !m_GameplayEligible || PauseUiActive())
         return false;

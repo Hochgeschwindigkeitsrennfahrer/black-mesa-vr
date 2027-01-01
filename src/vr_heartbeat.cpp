@@ -1,3 +1,4 @@
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "vr_heartbeat.h"
 #include "bmvr_flags.h"
@@ -26,6 +27,7 @@ float bmvr::heartbeat::Glow(float since, float dub)
 // Game thread, every frame: the next lub or dub when it is due.
 void VR::UpdateHeartbeat()
 {
+    BMVR_PROF("vr UpdateHeartbeat");
     static uint32_t s_nextMs = 0;
     static bool s_dubNext = false, s_wasLow = false;
     if (m_VrPhase != VrPhase::Gameplay || PauseUiActive() || !m_Game)

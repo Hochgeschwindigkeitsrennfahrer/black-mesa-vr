@@ -1,3 +1,4 @@
+#include "bmvr_prof.h"
 #include "vr.h"
 #include "vr_ladder_rungs.h"
 #include "game.h"
@@ -507,6 +508,7 @@ void VR::CancelMeleeForWeaponSwitch()
 
 void VR::UpdateCrowbarMelee()
 {
+    BMVR_PROF("vr UpdateCrowbarMelee");
     const bool attackWindow = GetTickCount() < m_MeleeAttackUntilMs;
     if (!m_ControllerPoseValid || !m_Game)
     {
@@ -910,6 +912,7 @@ void VR::RecordThrowPose(const Vector& trackingPos, int64_t poseTimeNs)
 
 void VR::SampleThrowHand()
 {
+    BMVR_PROF("vr SampleThrowHand");
     if (!m_ControllerPoseValid || !m_GameplayEligible)
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);

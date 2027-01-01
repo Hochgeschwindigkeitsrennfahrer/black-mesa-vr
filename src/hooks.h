@@ -2,6 +2,7 @@
 #include <atomic>
 #include <iostream>
 #include "MinHook.h"
+#include "bmvr_prof.h"
 #include "vr_held_clutter.h"
 
 class Game;
@@ -27,7 +28,7 @@ class CGameTrace;
 template <typename T>
 struct Hook
 {
-    T fOriginal = nullptr;
+    bmvr::prof::GameFn<T> fOriginal;
     LPVOID pTarget = nullptr;
     bool isEnabled = false;
 
@@ -282,6 +283,7 @@ public:
     static void SetMatBindHooks(bool on);
     static void __fastcall dMatBind(void* ecx, void* edx, IMaterial* material, void* proxyData);
     static void __fastcall dDrawModelExecute(void* ecx, void* edx, void* state, const ModelRenderInfo_t& info, void* pCustomBoneToWorld);
+    static void __fastcall DrawModelBody(void* ecx, void* edx, void* state, const ModelRenderInfo_t& info, void* pCustomBoneToWorld);
     static void* __cdecl dLightcacheFindNearest(int x, int y, int z, int flags);
     static void __fastcall dPushRenderTargetAndViewport(void* ecx, void* edx, ITexture* pTexture, ITexture* pDepthTexture, int nViewX, int nViewY, int nViewW, int nViewH);
     static void __fastcall dPopRenderTargetAndViewport(void* ecx, void* edx);
@@ -311,6 +313,7 @@ public:
     static void __fastcall dComputeViewMatrices(void* ecx, void* edx, void* worldToView, void* viewToProjection, void* worldToProjection);
     static void ApplyFxaaParams();
     static ITexture* __fastcall dCreateNamedRTEx(void* ecx, void* edx, const char* name, int w, int h, int sizeMode, int format, int depth, unsigned textureFlags, unsigned renderTargetFlags);
+    static ITexture* __fastcall CreateNamedRTExBody(void* ecx, void* edx, const char* name, int w, int h, int sizeMode, int format, int depth, unsigned textureFlags, unsigned renderTargetFlags, void* caller);
     static void __fastcall dEndRTAlloc(void* ecx, void* edx);
     static void __fastcall dDrawFilledRect(void* ecx, void* edx, int x0, int y0, int x1, int y1);
     static void __fastcall dDrawTexturedRect(void* ecx, void* edx, int x0, int y0, int x1, int y1);
@@ -325,12 +328,14 @@ public:
     static void __fastcall dTraceRay(void* ecx, void* edx, const Ray_t& ray, unsigned int fMask, CTraceFilter* filter, CGameTrace* pTrace);
     static void __fastcall dImpulseCommands(void* ecx, void* edx);
     static void __fastcall dUpdateFlashlightState(void* ecx, void* edx, void* flashlightState);
+    static void __fastcall UpdateFlashlightStateBody(void* ecx, void* edx, void* flashlightState);
     static Vector* __fastcall dClientWeaponShootPosition(void* ecx, void* edx, Vector* out);
     static Vector* __fastcall dServerWeaponShootPosition(void* ecx, void* edx, Vector* out);
     static void __fastcall dMountedGunTarget(void* ecx, void* edx, Vector* out);
     static Vector* __fastcall dServerGrabHoldOrigin(void* ecx, void* edx, Vector* out);
     static Vector* __fastcall dServerBmShootSource(void* ecx, void* edx, Vector* out);
     static void __fastcall dGrabSetTarget(void* ecx, void* edx, Vector* pos, QAngle* ang);
+    static void __fastcall GrabSetTargetBody(void* ecx, void* edx, Vector* pos, QAngle* ang, void* caller);
     static void __fastcall dPlayerUse(void* ecx, void* edx);
     static void __fastcall dBmPlayerUse(void* ecx, void* edx);
     static void PlayerUseAround(void* ecx, tPlayerUse original);
@@ -344,12 +349,15 @@ public:
     static void __fastcall dGetShootAngles(void* ecx, void* edx, QAngle* out);
     static void __fastcall dClientGetShootAngles(void* ecx, void* edx, QAngle* out);
     static void* __cdecl dGrenadeCreate(int type, Vector* velocity, void* angImpulse, void* owner, void* thrower, int mode);
+    static void* __cdecl GrenadeCreateBody(int type, Vector* velocity, void* angImpulse, void* owner, void* thrower, int mode);
     static void __fastcall dSnarkThrow(void* weapon, void* edx, void* owner, float fspeed, float uspeed);
+    static void __fastcall SnarkThrowBody(void* weapon, void* edx, void* owner, float fspeed, float uspeed);
     static void __fastcall dPickupTouch(void* item, void* edx, void* other);
     static void __fastcall dWeaponTouch(void* weapon, void* edx, void* other);
     static bool __cdecl dSnarkPlace(void* snark, Vector* pos, QAngle* ang, void* owner);
     static bool __fastcall dShouldSwitchWeapon(void* rules, void* edx, void* player, void* weapon);
     static bool __fastcall dSwitchToNextBestWeapon(void* player, void* edx, void* current);
+    static bool __fastcall SwitchToNextBestWeaponBody(void* player, void* edx, void* current, void* caller);
     // GetTickCount of the last empty auto-switch refused for an exhaustible weapon (RPG, frag,
     // snark, tripmine, satchel; repeats every frame while it stays empty). Server -> VR thread:
     // VR::UpdateEmptyAutoSwitch puts the hands empty for the throwables.
@@ -376,6 +384,7 @@ public:
     static inline bool s_ShotgunHevSkipped = false;
     static bool __cdecl dGrenadeThrowPosition(void* grenade, Vector* pos, QAngle* ang, void* owner);
     static void* __cdecl dProjectileCreate(int type, Vector* target, float speed, void* owner, void* thrower);
+    static void* __cdecl ProjectileCreateBody(int type, Vector* target, float speed, void* owner, void* thrower);
     static int __fastcall dGetAttachmentVec(void* ecx, void* edx, int number, Vector* origin, QAngle* angles);
     static void __cdecl dFormatViewModelAttachment(Vector* origin, bool inverse);
     static int __fastcall dGetAttachmentMatrix(void* ecx, void* edx, int number, float* matrix);
@@ -393,12 +402,15 @@ public:
     static void __fastcall dParticleSetControlPoint(void* ecx, void* edx, int index, Vector* origin);
     static void __fastcall dParticleMgrAddEffect(void* ecx, void* edx, void* effect);
     static void __fastcall dRpgUpdateLaser(void* ecx, void* edx);
+    static void __fastcall RpgUpdateLaserBody(void* ecx, void* edx);
     static void __fastcall dHudCrosshairPaint(void* ecx, void* edx);
     static int __fastcall dSpriteRendererDraw(void* ecx, void* edx, void* entity, void* model,
         float* origin, float* angles, float scale, void* attach, int a7, int a8, int a9,
         unsigned a10, unsigned a11, unsigned a12, unsigned a13, float frame, int a15);
     static void __fastcall dViewRenderBeamsDraw(void* ecx, void* edx, void* beam);
     static int __stdcall dSpriteRenderableDraw(void* renderable, float scale, float frame,
+        int rendermode, int renderfx, unsigned char* color, float hdr, unsigned* unk);
+    static int __stdcall SpriteRenderableDrawBody(void* renderable, float scale, float frame,
         int rendermode, int renderfx, unsigned char* color, float hdr, unsigned* unk);
     static int __fastcall dEnvLaserDotDraw(void* ecx, void* edx, unsigned flags);
     static void __cdecl dSpriteQuad(float* origin, float width, float height, unsigned color);

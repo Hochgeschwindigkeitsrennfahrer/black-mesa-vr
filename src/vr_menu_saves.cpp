@@ -2,6 +2,7 @@
 // every one of them each frame, off the page too, each with its own screenshot and two blur passes: 105 -> 65 fps and a
 // second of standstill at opening. The page's own text is changed as the game reads it; nothing on disk is touched. The
 // length stays the same (the room comes out of a comment), so nobody has to be told another file size.
+#include "bmvr_prof.h"
 #include "vr_menu_saves.h"
 #include "game.h"
 #include <windows.h>
@@ -105,6 +106,7 @@ namespace bmvr
 
     int __fastcall MenuFileRead(void* ecx, void* edx, void* out, int size, void* file)
     {
+        BMVR_PROF("hook MenuFileRead");
         (void)edx;
         const int got = g_OrigMenuFileRead(ecx, out, size, file);
         // Every file read of the game comes through here: size and first word sort out all but the menu's pages.

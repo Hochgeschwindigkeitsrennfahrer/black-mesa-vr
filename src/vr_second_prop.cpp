@@ -2,6 +2,7 @@
 // an item on its way to its place on the body; what is in the other one makes no difference (user 2026-12-27; until then
 // the game carried the first and the mod the second).
 // Not here: props that want both hands (vr_heavy_props.cpp).
+#include "bmvr_prof.h"
 #include "vr_ammo_item.h"
 #include "vr_dropped_gun.h"
 #include "vr.h"
@@ -371,6 +372,7 @@ bool VR::PropAtHand(int h)
 // the gun's support hand and its reload.
 void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
 {
+    BMVR_PROF("vr UpdateGripGrab");
     static bool s_was[2], s_trigWas[2], s_handle[2], s_target[2], s_at[2];
     static double s_trigT[2], s_lookT[2];
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
@@ -532,6 +534,7 @@ void VR::ThrowHeldAhead()
 
 void VR::UpdateHeldProps(bool& leftUse, bool& rightUse)
 {
+    BMVR_PROF("vr UpdateHeldProps");
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     bool use[2] = { leftUse, rightUse };
     const bool pressed[2] = { leftUse, rightUse };

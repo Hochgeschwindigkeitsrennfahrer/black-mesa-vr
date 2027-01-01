@@ -2,6 +2,7 @@
 // The game's own bug: CBreakableSurface::Die plays it at the entity's origin (PhysBreakSound, server.dll 0x1F9A90 on
 // beta 27526170; found by its code), and a window is a brush without one: the sound came from the map's 0 0 0, for
 // every way to break it.
+#include "bmvr_prof.h"
 #include "vr_carry_weapon.h"
 #include "vr_glass_sound.h"
 #include "game.h"
@@ -33,6 +34,7 @@ namespace
 
     void __cdecl dPhysBreakSound(void* ent, void* phys, Vector at)
     {
+        BMVR_PROF("hook dPhysBreakSound");
         if (Vector pane{}; at.LengthSqr() < 1.f && PaneCentre(ent, pane))
         {
             static int s_logs = 0;

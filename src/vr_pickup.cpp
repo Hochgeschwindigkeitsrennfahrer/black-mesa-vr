@@ -8,6 +8,7 @@
 // does not glow. With "By hand" walking over an item does not take it (BlockWalkOverPickup).
 // Which entities are items: vr_prop_push.cpp's nearby scan (FindPickupTaker;
 // the suit is left to the game's own pickup scene).
+#include "bmvr_prof.h"
 #include "vr_ammo_item.h"
 #include "vr_dropped_gun.h"
 #include "vr.h"
@@ -952,6 +953,7 @@ bool VR::PlayerDead() const
 
 void VR::UpdatePickupTargets(const Vector& body)
 {
+    BMVR_PROF("vr UpdatePickupTargets");
     NotePickupWalk(body);
     const float reach = PickupReach();
     const DWORD now = GetTickCount() ? GetTickCount() : 1;

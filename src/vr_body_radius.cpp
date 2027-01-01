@@ -20,6 +20,7 @@
 //
 // Developer row "Slim body against props" (PropBodySlim), on. A door swung by hand or with a tool meets the player at
 // the same size (vr_valves.cpp DoorHitsSlimBody). Walls, desks and frozen props: the game's box ("Stand closer").
+#include "bmvr_prof.h"
 #include "vr_body_radius.h"
 #include "bmvr_flags.h"
 #include "bmvr_seh.h"
@@ -254,6 +255,7 @@ namespace
 
     ITraceFilter* __fastcall dLockTraceFilter(void* movement, void*, int group)
     {
+        BMVR_PROF("hook dLockTraceFilter");
         ITraceFilter* inner = hkLockTraceFilter.fOriginal(movement, group);
         if (!inner || !IsSlimPlayerMove(movement))
             return inner;
@@ -266,6 +268,7 @@ namespace
 
     void __fastcall dTracePlayerBBox(void* movement, void*, const Vector* start, const Vector* end, unsigned int mask, int group, CGameTrace* tr)
     {
+        BMVR_PROF("hook dTracePlayerBBox");
         if (!IsSlimPlayerMove(movement))
             return hkTracePlayerBBox.fOriginal(movement, start, end, mask, group, tr);
         const Vector s = *start, e = *end;   // either may point into tr
@@ -284,6 +287,7 @@ namespace
     // The handle of what the player's box is stuck in at pos, or -1.
     unsigned int* __fastcall dTestPlayerPosition(void* movement, void*, unsigned int* handle, const Vector* pos, int group, CGameTrace* tr)
     {
+        BMVR_PROF("hook dTestPlayerPosition");
         if (!IsSlimPlayerMove(movement))
             return hkTestPlayerPosition.fOriginal(movement, handle, pos, group, tr);
         const Vector p = *pos;
@@ -361,6 +365,7 @@ namespace
     // UTIL_TraceEntity: the player's own "am I stuck" after the physics step.
     void __cdecl dTraceEntity(void* ent, const Vector* start, const Vector* end, unsigned int mask, const void* ignore, int group, CGameTrace* tr)
     {
+        BMVR_PROF("hook dTraceEntity");
         if (!g_Player || ent != g_Player || group != kGroupPlayerMovement)
             return hkTraceEntity.fOriginal(ent, start, end, mask, ignore, group, tr);
         if (start == end && IsShadowMove(_ReturnAddress()))
@@ -393,12 +398,14 @@ namespace
     // The filter UTIL_TraceEntity makes (CTraceFilterEntity).
     bool __fastcall dEntityFilterHit(void* filter, void*, IHandleEntity* ent, int mask)
     {
+        BMVR_PROF("hook dEntityFilterHit");
         const bool hit = hkEntityFilterHit.fOriginal(filter, ent, mask);
         return hit && !(g_Collect && LeaveOut(ent, mask));
     }
 
     void* __cdecl dPhysCreateBbox(const Vector* mins, const Vector* maxs)
     {
+        BMVR_PROF("hook dPhysCreateBbox");
         if (!(g_BoxRadius > 0.f))
             return hkPhysCreateBbox.fOriginal(mins, maxs);
         Vector lo = *mins, hi = *maxs;
@@ -413,6 +420,7 @@ namespace
     // The player's physics shadow, standing and crouched: on every spawn and load.
     void __fastcall dInitVCollision(void* player, void*, const Vector* origin, const Vector* velocity)
     {
+        BMVR_PROF("hook dInitVCollision");
         float r = 0.f;
         if (g_Ready && bmvr::g_PropBodySlim && bmvr::g_PropBodyRadiusCm > 0.f && g_Game && g_Game->m_VR && g_Game->m_VR->m_IsVREnabled
             && g_Game->m_EngineTraceServer)
