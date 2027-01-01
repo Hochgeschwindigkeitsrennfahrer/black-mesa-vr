@@ -134,7 +134,9 @@ namespace bmvr::buttonmodels
         {
             const size_t n = std::strlen(kModels[i].name);
             for (size_t p = 0; p + n <= len; ++p)
-                if (_strnicmp(path + p, kModels[i].name, n) == 0 && (p == 0 || path[p - 1] == '/' || path[p - 1] == '\\'))
+                // The place and the first letter first: a comparison at every letter of every prop's path took 4 ms, once a second.
+                if ((p == 0 || path[p - 1] == '/' || path[p - 1] == '\\') && (path[p] | 0x20) == (kModels[i].name[0] | 0x20)
+                    && _strnicmp(path + p, kModels[i].name, n) == 0)
                     return i;
         }
         return -1;

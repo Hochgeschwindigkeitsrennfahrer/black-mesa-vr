@@ -306,6 +306,7 @@ namespace
         const FingerTouch::Rest* rest = nullptr,
         float restShare = 0.f)
     {
+        BMVR_PROF("gloves: finger pose");
         if (!rig.built)
             BuildHandRig(asset, rig);
         if (!rig.valid)
@@ -742,6 +743,7 @@ namespace
 
     Vector SamplePalmSceneLight(const Vector& palm, float& outEnvExposure)
     {
+        BMVR_PROF("gloves: light");
         // Diffuse uses a high floor so indoor gloves stay readable.
         // Spec/cubemap uses raw luma so dark rooms do not stay chrome.
         outEnvExposure = 0.45f;
@@ -1267,6 +1269,7 @@ namespace
     // The glove's place in its controller's frame (x forward, y left, z up; game units).
     FingerFit::M34 GloveInHandFrame(const VrHandMatrix4& world, const Vector& controller, const QAngle& controllerAng)
     {
+        BMVR_PROF("gloves: hand frame");
         Vector f, r, u;
         QAngle::AngleVectors(controllerAng, &f, &r, &u);
         const Vector ax[3] = { f, r * -1.f, u };
@@ -1894,6 +1897,7 @@ namespace
     void FitGloveToHandle(const VrHandMeshAsset& asset, const HandRig& rig, const FingerFit::Handle& hd, bool wheel, const VrHandMatrix4& free,
         VrHandMatrix4& world, std::vector<VrHandMatrixRows3x4>& palette, VrGloveRungXform& xf)
     {
+        BMVR_PROF("gloves: fit");
         using namespace FingerFit;
         GloveFit& g = g_GloveFit[rig.rightHand ? 1 : 0];
         if (!rig.valid || !rig.valveBiped)
@@ -2202,6 +2206,7 @@ namespace
     void StoreLeftFistCentre(const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         const VrHandMatrix4& world, const Vector& controller, const QAngle& controllerAng)
     {
+        BMVR_PROF("gloves: fist centre");
         static const VrHandMeshAsset* s_asset = nullptr;
         static int s_joints[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
         if (s_asset != &asset)
@@ -2452,6 +2457,7 @@ namespace
     void NoteHandOnController(int role, const VrHandMeshAsset& asset, const std::vector<VrHandMatrixRows3x4>& palette,
         const VrHandMatrix4* world, const Vector& controller, const QAngle& controllerAng, float unitsPerMeter, float scale)
     {
+        BMVR_PROF("gloves: on controller");
         float Rt[3][3], Rf[3][3], W[12];
         Vector tt, tf, pos, rot;
         if (world)
@@ -2822,6 +2828,7 @@ bool BmVrGloves::DrawForEye(
     if (g_Game && g_Game->m_VR && bmvr::PickupGrabOn())
     {
         VR::PickupGlow glows[2];
+        BMVR_PROF("gloves: pickup glow");
         if (g_Game->m_VR->PickupGlowForDraw(glows))
         {
             const DWORD now = GetTickCount();
@@ -2964,6 +2971,7 @@ bool BmVrGloves::DrawForEye(
         }
     }
 
+    BMVR_PROF("gloves: both hands");
     bool gloveDrawn[2]{};   // for the trace
     for (int i = 0; i < 2; ++i)
     {

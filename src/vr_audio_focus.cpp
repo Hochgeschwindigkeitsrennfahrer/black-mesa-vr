@@ -567,8 +567,11 @@ void VR::TickAudioFocusRecover()
             Lock lock;
             lastMs = g_stableEndpointMs;
         }
-        if (lastMs != 0 && now - lastMs < kHealthyIntervalMs)
+        // The attempt counts, not the success: without a sound device it asked Windows again every frame (0.1 ms).
+        static DWORD s_triedMs = 0;
+        if ((lastMs != 0 && now - lastMs < kHealthyIntervalMs) || (s_triedMs != 0 && now - s_triedMs < kHealthyIntervalMs))
             return;
+        s_triedMs = now ? now : 1;
         wchar_t endpoint[512]{};
         if (!ReadDefaultEndpoint(endpoint, 512))
             return;

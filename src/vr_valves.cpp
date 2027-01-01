@@ -9041,6 +9041,7 @@ namespace
     // The map's small func_breakable panes (one pass over the entities per scan).
     std::vector<Pane> BreakablePanes(Game* game)
     {
+        BMVR_PROF("button scan: panes");
         std::vector<Pane> out;
         for (int i = 1; i < kMaxEdicts; ++i)
         {
@@ -9123,6 +9124,7 @@ namespace
     // Every button-model prop of the map: entities, then static props.
     std::vector<ButtonModelProp> ButtonModelProps(Game* game)
     {
+        BMVR_PROF("button scan: models");
         std::vector<ButtonModelProp> out;
         for (int i = 1; i < kMaxEdicts; ++i)
         {
@@ -9221,6 +9223,7 @@ namespace
     constexpr float kDeepBoxHu = 12.f, kMostlyAir = 0.15f;
     std::vector<ModelZone> ModelZones(const std::vector<ButtonModelProp>& props, const std::vector<Pane>& panes, const ButtonInfo& big, bool slamOnly)
     {
+        BMVR_PROF("button scan: zones");
         std::vector<ModelZone> out;
         const std::vector<int> inBox = ButtonZones(panes, big);
         const float side[3] = { big.mx[0] - big.mn[0], big.mx[1] - big.mn[1], big.mx[2] - big.mn[2] };
@@ -10052,10 +10055,12 @@ void VR::PhysicalButtonServerTick(void* player)
                 ButtonBoxBlocksBody(m_Game, index, true);
             s_openBoxes.clear();
         }
-        const std::vector<int> leverButtons = LeverButtons(m_Game);
-        const std::vector<Vector> wheels = WheelProps(m_Game);
+        const std::vector<int> leverButtons = [&] { BMVR_PROF("button scan: levers"); return LeverButtons(m_Game); }();
+        const std::vector<Vector> wheels = [&] { BMVR_PROF("button scan: wheels"); return WheelProps(m_Game); }();
         const std::vector<Pane> panes = bmvr::ButtonsByHand() ? BreakablePanes(m_Game) : std::vector<Pane>{};
         const std::vector<ButtonModelProp> modelProps = bmvr::ButtonsByHand() ? ButtonModelProps(m_Game) : std::vector<ButtonModelProp>{};
+        {
+        BMVR_PROF("button scan: entities");
         for (int i = 1; i < kMaxEdicts; ++i)
         {
             ButtonInfo b;
@@ -10112,6 +10117,7 @@ void VR::PhysicalButtonServerTick(void* player)
                 s_buttons.push_back(i);
             else
                 ++s_bigSkipped;
+        }
         }
         ZonesToNearestButton(m_Game, s_modelZones);
         {

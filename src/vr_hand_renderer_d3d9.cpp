@@ -1,4 +1,5 @@
 #include "vr_hand_renderer_d3d9.h"
+#include "bmvr_prof.h"
 
 #include "vr_hand_math.h"
 #include "bmvr_flags.h"
@@ -1072,6 +1073,7 @@ bool VrHandRendererD3D9::Draw(
     IDirect3DBaseTexture9* envCubemap,
     std::string& outError)
 {
+    BMVR_PROF("gloves: draw");
     outError.clear();
     static_assert(sizeof(VrHandMatrixRows3x4) == sizeof(float) * 12u, "VR hand palette rows must be tightly packed");
     if (palette.empty() || palette.size() > kMaxShaderBones)
@@ -1460,6 +1462,17 @@ bool VrHandRendererD3D9::DrawGhost(
     if (stencil)
         hr = ZeroStencilBits(device, vp, kGhostBits);
 
+    // The weapon wheel's colours (vr_weapon_menu.cpp: amber; Blue Shift /
+    // Azure Sheep: Calhoun blue, as their HUD); brightness = fade-in * setting.
+    const bool blue = bmvr::UseBlueHud();
+    // Prop for both hands: with the prop highlight's gain the outline comes out near the Half-Life logo's
+    // orange (255, 130, 0; the HUD's 255, 160, 0 was too close to the amber, user 2026-12-27), between the amber (pale yellow close by) and the red. Also with the blue HUD.
+    struct Tint { float base[3], hot[3]; };
+    static constexpr Tint kAmber{ { 1.0f, 0.58f, 0.07f }, { 1.0f, 0.88f, 0.50f } };
+    static constexpr Tint kBlue{ { 0.18f, 0.60f, 1.0f }, { 0.72f, 0.92f, 1.0f } };
+    static constexpr Tint kRed{ { 1.0f, 0.06f, 0.04f }, { 1.0f, 0.35f, 0.28f } };
+    static constexpr Tint kOrange{ { 1.0f, 0.29f, 0.0f }, { 1.0f, 0.38f, 0.0f } };
+    const Tint& tint = params.refused ? kRed : params.bothHands ? kOrange : blue ? kBlue : kAmber;
     auto bindMesh = [&]() {
         device->SetFVF(0);
         device->SetVertexDeclaration(m_VertexDeclaration);
@@ -1469,6 +1482,18 @@ bool VrHandRendererD3D9::DrawGhost(
         device->SetIndices(mesh.indexBuffer);
         device->SetVertexShaderConstantF(0, wvpRows.data(), 4);
         device->SetVertexShaderConstantF(kBoneConstantStart, palette.front().v.data(), static_cast<UINT>(palette.size() * 3u));
+        // The same in every pass (up to 24 per eye), so once.
+        const float hot[4] = { tint.hot[0], tint.hot[1], tint.hot[2], std::clamp(params.scanlines, 0.f, 1.f) };
+        const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
+        const float axis[4] = { params.axis[0], params.axis[1], params.axis[2], std::clamp(params.glitch, 0.f, 1.f) };
+        const float axis2[4] = { params.axis2[0], params.axis2[1], params.axis2[2], 0.f };
+        const float partVs[4] = { params.axis[0], params.axis[1], params.axis[2],
+            params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f };
+        device->SetPixelShaderConstantF(1, eye, 1);
+        device->SetPixelShaderConstantF(3, axis, 1);
+        device->SetPixelShaderConstantF(4, axis2, 1);
+        device->SetPixelShaderConstantF(5, hot, 1);
+        device->SetVertexShaderConstantF(6, partVs, 1);
     };
     auto pass = [&](float inflateCm, float mode, float strength, float ringPlace = 0.f) {
         const float inflate[4] = { inflateCm * params.worldUnitsPerCm, params.depthNearerCm * params.worldUnitsPerCm, 0.f, 0.f };
@@ -1478,33 +1503,12 @@ bool VrHandRendererD3D9::DrawGhost(
         const float tape[4] = { params.time, std::clamp(params.nearness, 0.f, 1.f),
             mode > 3.5f ? -1.f : (mode > 2.5f ? 1.f : 0.f), std::clamp(params.glitch, 0.f, 1.f) };
         device->SetVertexShaderConstantF(5, tape, 1);
-        // The weapon wheel's colours (vr_weapon_menu.cpp: amber; Blue Shift /
-        // Azure Sheep: Calhoun blue, as their HUD); brightness = fade-in * setting.
-        const bool blue = bmvr::UseBlueHud();
         const float a = std::clamp(params.brightness, 0.f, 3.f) * strength;
-        // Prop for both hands: with the prop highlight's gain the outline comes out near the Half-Life logo's
-        // orange (255, 130, 0; the HUD's 255, 160, 0 was too close to the amber, user 2026-12-27), between the amber (pale yellow close by) and the red. Also with the blue HUD.
-        struct Tint { float base[3], hot[3]; };
-        static constexpr Tint kAmber{ { 1.0f, 0.58f, 0.07f }, { 1.0f, 0.88f, 0.50f } };
-        static constexpr Tint kBlue{ { 0.18f, 0.60f, 1.0f }, { 0.72f, 0.92f, 1.0f } };
-        static constexpr Tint kRed{ { 1.0f, 0.06f, 0.04f }, { 1.0f, 0.35f, 0.28f } };
-        static constexpr Tint kOrange{ { 1.0f, 0.29f, 0.0f }, { 1.0f, 0.38f, 0.0f } };
-        const Tint& tint = params.refused ? kRed : params.bothHands ? kOrange : blue ? kBlue : kAmber;
         const float color[4] = { tint.base[0], tint.base[1], tint.base[2], a };
-        const float hot[4] = { tint.hot[0], tint.hot[1], tint.hot[2], std::clamp(params.scanlines, 0.f, 1.f) };
-        const float eye[4] = { eyeOrigin.x, eyeOrigin.y, eyeOrigin.z, params.time };
         const float p2[4] = { std::clamp(params.nearness, 0.f, 1.f),
             params.partUnitsPerCm > 1e-3f ? params.partUnitsPerCm : 0.3937f, ringPlace, mode };
-        const float axis[4] = { params.axis[0], params.axis[1], params.axis[2], std::clamp(params.glitch, 0.f, 1.f) };
-        const float axis2[4] = { params.axis2[0], params.axis2[1], params.axis2[2], 0.f };
         device->SetPixelShaderConstantF(0, color, 1);
-        device->SetPixelShaderConstantF(1, eye, 1);
         device->SetPixelShaderConstantF(2, p2, 1);
-        device->SetPixelShaderConstantF(3, axis, 1);
-        device->SetPixelShaderConstantF(4, axis2, 1);
-        device->SetPixelShaderConstantF(5, hot, 1);
-        const float partVs[4] = { params.axis[0], params.axis[1], params.axis[2], p2[1] };
-        device->SetVertexShaderConstantF(6, partVs, 1);
         const HRESULT r = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, mesh.vertexCount, 0, mesh.indexCount / 3u);
         if (FAILED(r))
             hr = r;

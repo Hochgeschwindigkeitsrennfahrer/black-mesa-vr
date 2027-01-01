@@ -1,4 +1,5 @@
 #include "vr_prop_grip_game.h"
+#include "bmvr_prof.h"
 #include "vr_finger_touch_game.h"
 
 #include "bmvr_flags.h"
@@ -578,6 +579,7 @@ namespace PropGrip
     void NoteGlove(bool physLeft, bool mirrored, bool rightGlove, const VrHandMeshAsset& asset, const int fingerJoint[5][3], const M34& gloveToHand,
         const std::function<bool(MagGrip&)>& mag)
     {
+        BMVR_PROF("gloves: prop grip note");
         static float s_print[2] = { -1.f, -1.f };   // glove pass only
         const int h = physLeft ? 0 : 1;
         const float print = Print(asset, gloveToHand, mirrored);
@@ -634,6 +636,7 @@ namespace PropGrip
 
     bool CloseGlove(bool physLeft, bool carrying, const VrHandMeshAsset& asset, float seconds, std::vector<VrHandMatrixRows3x4>& palette)
     {
+        BMVR_PROF("gloves: prop grip close");
         struct Anim { float seconds = -1.f, share = 0.f, bend[5][3]{}, swing = 0.f, mag = 0.f; int baked = 1; unsigned id = 0; std::shared_ptr<const Glove> glove; };
         static Anim s_anim[2];   // glove pass only
         Anim& a = s_anim[physLeft ? 0 : 1];

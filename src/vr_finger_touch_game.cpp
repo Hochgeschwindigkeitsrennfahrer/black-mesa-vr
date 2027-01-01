@@ -1,3 +1,4 @@
+#include "bmvr_prof.h"
 #include "vr_finger_touch_game.h"
 #include "vr_npc_touch.h"
 #include "vr.h"
@@ -58,6 +59,7 @@ void FingerTouch::NoteGlove(bool physLeft, const PropGrip::Hand& hand, bool mirr
 
 bool FingerTouch::Show(bool physLeft, bool plain, float* curls, float seconds)
 {
+    BMVR_PROF("gloves: finger touch");
     static Ease s_ease[2];   // glove pass only
     Ease& e = s_ease[physLeft ? 0 : 1];
     float to[5];
@@ -83,6 +85,7 @@ bool FingerTouch::Show(bool physLeft, bool plain, float* curls, float seconds)
 
 float FingerTouch::RestShare(bool physLeft, bool plain, float seconds, Rest& out)
 {
+    BMVR_PROF("gloves: finger rest");
     static float s_share[2], s_at[2] = { -1.f, -1.f };   // glove pass only
     const int h = physLeft ? 0 : 1;
     {

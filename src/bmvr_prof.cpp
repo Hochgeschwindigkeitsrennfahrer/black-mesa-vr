@@ -271,12 +271,16 @@ namespace bmvr::prof
                 const long long own = s.own.exchange(0);
                 const int game = s.gameCalls.exchange(0);
                 int calls = 0;
+                long long longest = 0;   // one call, with the steps inside it: a spike the average hides
                 for (auto& t : s.cell)
                     for (Cell& e : t)
+                    {
                         calls += e.calls.load();
+                        longest = (std::max)(longest, e.maxTicks.load());
+                    }
                 if (!s.counter && calls > 0)
-                    Game::logMsg("prof own %-34s %.4f ms/frame, %.2f calls/frame, %.2f game calls/frame", s.name, Ms(own) / frames,
-                        static_cast<double>(calls) / frames, static_cast<double>(game) / frames);
+                    Game::logMsg("prof own %-34s %.4f ms/frame, %.2f calls/frame, %.2f game calls/frame, longest %.2f ms", s.name, Ms(own) / frames,
+                        static_cast<double>(calls) / frames, static_cast<double>(game) / frames, Ms(longest));
             }
 
             struct Row { const char* name; bool counter; int t, e; long long ticks, maxTicks; int calls; };
