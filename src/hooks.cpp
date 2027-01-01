@@ -3,6 +3,7 @@
 #include "vr_pulled_mag_fit.h"
 #include "vr_carry_weapon.h"
 #include "vr_glass_sound.h"
+#include "vr_crowbar_hit.h"
 #include "vr_pickup_signal.h"
 #include "vr_glock_slide_grips.h"
 #include "vr_crowbar_hand_pose.h"
@@ -24883,6 +24884,7 @@ void Hooks::EnsureWeaponShootOriginHooks()
         "pointed carry and free-hand Use off");
     CarryWeapon::Install(server);
     GlassSound::Install(server);
+    CrowbarHit::Install(server, GetModuleHandleA("client.dll"));
     PickupSignal::Install(server);
     // Physical valves / levers without the Use button (ValvesBy / LeversBy 0):
     // their ObjectCaps lose the Use bits (VR::ValveObjectCaps).

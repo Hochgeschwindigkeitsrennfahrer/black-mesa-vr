@@ -480,6 +480,14 @@ bool VR::DrawPhysicalCrowbar(void* modelRender, const ModelRenderInfo_t& vmInfo)
     return true;
 }
 
+bool VR::TryGetMeleeContact(MeleeContact& out) const
+{
+    if (!m_MeleeBladeAnglesValid || GetTickCount() > m_MeleeAttackUntilMs + 50)
+        return false;
+    out = m_MeleeContact;
+    return out.reach > 0.f;
+}
+
 // A crowbar hit holds IN_ATTACK for kAttackPulseMs. A grab at the hip right
 // after (or during) a swing switched weapons inside that pulse, and quick draw
 // let the new gun fire 0.12 s after the switch: crouched in a vent the hand on
@@ -646,6 +654,7 @@ void VR::UpdateCrowbarMelee()
     tr.fraction = 1.f;
     tr.m_pEnt = nullptr;
     bool hit = false;
+    bool assist = false;
     bool onShaft = false;   // contact on the bar's box skin: aim at its centre line
     const char* part = "";
     auto traceBox = [&](const Vector& a, const Vector& b, float half, CGameTrace& out) -> bool {
@@ -703,6 +712,7 @@ void VR::UpdateCrowbarMelee()
                 hit = true;
                 onShaft = true;
                 part = "small-enemy assist";
+                assist = true;
             }
         }
     }
@@ -768,6 +778,10 @@ void VR::UpdateCrowbarMelee()
     if (VectorNormalize(toHit) <= 0.01f)
         toHit = dir;
     m_MeleeTraceOrigin = hitPos;
+    m_MeleeContact.at = hitPos;
+    m_MeleeContact.swing = dir;
+    m_MeleeContact.into = tr.plane.normal.LengthSqr() > 0.5f ? tr.plane.normal * -1.f : dir;
+    m_MeleeContact.reach = assist ? 30.f : 12.f;
     QAngle::VectorAngles(toHit, m_MeleeBladeAngles);
     if (m_MeleeBladeAngles.x > 180.f) m_MeleeBladeAngles.x -= 360.f;
     if (m_MeleeBladeAngles.x < -180.f) m_MeleeBladeAngles.x += 360.f;

@@ -3442,6 +3442,13 @@ public:
     // Visible crowbar strike point and blade axis while a VR swing is live, so
     // the engine's melee trace runs along the bar the player can see.
     bool TryGetMeleeAim(Vector& origin, QAngle& angles) const;
+    // The crowbar's last contact while its attack is pressed (vr_crowbar_hit.cpp).
+    struct MeleeContact
+    {
+        Vector at{}, into{}, swing{};   // where, into the surface, the way the bar went
+        float reach = 0.f;              // how far past `at` the thing can begin
+    };
+    bool TryGetMeleeContact(MeleeContact& out) const;
     // True while VR should keep fire/reload/equip sequences running.
     bool WantsWeaponActionAnim() const;
     void GetRightGlovePalmOffsetMeters(Vector& meters) const;
@@ -3910,6 +3917,7 @@ private:
     bool m_MeleeNewSwing = true;
     void* m_MeleeHitEntity = nullptr;
     Vector m_MeleeTraceOrigin{};
+    MeleeContact m_MeleeContact{};
     Vector m_DrawnCrowbarStartLocal{};
     Vector m_DrawnCrowbarTipLocal{};
     Vector m_DrawnCrowbarButtLocal{};
