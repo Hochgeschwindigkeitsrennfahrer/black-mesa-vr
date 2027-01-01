@@ -28,6 +28,9 @@ namespace bmvr::buttonmodels
         // (vr_valves.cpp, m_ButtonStop). {0,0,0}: the box's faces.
         float top[3] = {}, topAt = 0.f;
         bool plain = false;        // a desk's own little buttons: only when no other known button is in the Use box
+        bool face = false;         // pressed at the plane of `top`, not at the box's faces: a wide slope, whose box has a lot of
+                                   // air over its low end
+        bool fist = false;         // with slam: knocked on with a closed fist, lighter than a slam (kKnockSpeedCmS)
     };
     inline constexpr Model kModels[] = {
         // Vending machine soda button (prop_dynamic, 8 in a column, 2 u apart; drawn x +-1.92, y +-0.56, z +-0.73,
@@ -96,6 +99,28 @@ namespace bmvr::buttonmodels
         // Xen survey box door (Blue Shift), Hazard Course door button.
         { "bs_xen_survey_modbox_door_button.mdl", { 0.f, -3.5f, -3.5f }, { 2.7f, 3.5f, 3.5f }, true, false, { 1.f, 0.f, 0.f }, 2.2f },
         { "fnahc_button.mdl", { -2.4f, -2.4f, 0.f }, { 2.4f, 2.4f, 1.7f }, true },
+        // Things that only answered the Use button (2026-12-29's list, done 2027-01-01): any spot on the keys, the screen or
+        // the panel, by finger. Keyboard (bm_c1a0a's two lab counters): the key tops.
+        { "computer_keyboard01.mdl", { -5.2f, -13.1f, -1.f }, { 5.4f, 13.1f, 2.6f }, false, false, { 0.213f, 0.f, 0.977f }, 1.3f, true, true },
+        // Laptop on Xen (bm_c4a2a): the keyboard half.
+        { "open_laptop.mdl", { -3.8f, -13.f, 0.f }, { 13.f, 13.f, 2.05f }, false, false, {}, 0.f, true },
+        // Wall display at the tram stop (bm_c1a0a; front = +x): its screen, and the keys beside it, both sunk in the frame.
+        { "wallunit_display.mdl", { -7.f, -12.f, -6.5f }, { -3.9f, 1.5f, 6.5f }, false, false, {}, 0.f, true },
+        { "wallunit_display.mdl", { -6.f, 2.5f, -5.f }, { -1.9f, 9.5f, 3.f }, false, false, {}, 0.f, true },
+        // Army radio (bm_c2a4g, c2a5i, c4a2a; no $staticprop, front = +y as posed): its whole front.
+        { "army_radio.mdl", { -18.f, 8.5f, 1.f }, { 18.f, 12.4f, 23.3f }, false, false, {}, 0.f, true },
+        // Control room desks (bm_c1a0a, c1a1b; front = +x): the sloped panel with the keys, and the steep one behind it.
+        { "console02a.mdl", { -4.f, -35.f, 33.f }, { 23.5f, 35.f, 40.5f }, false, false, { 0.154f, 0.f, 0.988f }, 38.9f, true, true },
+        { "console02a.mdl", { -14.f, -35.f, 40.f }, { -4.f, 35.f, 52.5f }, false, false, { 0.832f, 0.f, 0.555f }, 19.1f, true, true },
+        { "console02b.mdl", { -4.f, -35.f, 33.f }, { 23.5f, 35.f, 40.5f }, false, false, { 0.154f, 0.f, 0.988f }, 38.9f, true, true },
+        { "console02b.mdl", { -14.f, -35.f, 40.f }, { -4.f, 35.f, 52.5f }, false, false, { 0.832f, 0.f, 0.555f }, 19.f, true, true },
+        { "console02c.mdl", { -4.f, -35.f, 33.f }, { 23.5f, 35.f, 40.5f }, false, false, { 0.154f, 0.f, 0.988f }, 38.9f, true, true },
+        { "console02c.mdl", { -14.f, -35.f, 40.f }, { -4.f, 35.f, 52.5f }, false, false, { 0.832f, 0.f, 0.555f }, 18.8f, true, true },
+        // Cabinet with the robot arm (bm_c1a0a; front = +y): the slanted keys along its top edge, and the plate with the lock.
+        { "surgical_laser.mdl", { -12.5f, 11.5f, 42.7f }, { 6.2f, 16.5f, 47.2f }, false, false, { 0.f, 0.772f, 0.635f }, 40.2f, true, true },
+        { "surgical_laser.mdl", { 6.2f, 13.5f, 42.5f }, { 12.6f, 16.6f, 47.f }, false, false, {}, 0.f, true },
+        // Dumpster with the scientist in it (bm_c1a1c; front = -y): the lid's half over him, knocked on.
+        { "dumpster.mdl", { -44.f, -36.f, 46.f }, { 0.f, 20.f, 75.f }, true, false, { 0.f, -0.342f, 0.94f }, 63.02f, false, true, true },
         // Hand dryer's round button, 12 cm across (bm_c1a0a washroom, and as a wall button in Lambda Core); front = +y.
         { "hand_dryer_button.mdl", { -8.9f, 7.6f, -2.8f }, { -3.3f, 9.8f, 2.8f }, true, false, { 0.f, 1.f, 0.f }, 9.61f },
     };

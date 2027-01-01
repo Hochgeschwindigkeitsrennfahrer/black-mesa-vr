@@ -8557,6 +8557,7 @@ namespace
     constexpr float kRearmHu = 3.f;               // tip this far outside the box again: the next touch presses again
     constexpr float kRearmGapHu = 2.f;            // fingertip this far back from its press depth: the next push presses again
     constexpr float kTipFallbackHu = 6.f;         // fingertip along the controller's forward when no glove pose is published
+    constexpr float kKnockSpeedCmS = 25.f;        // a fist into what is knocked on (ButtonInfo::fist), headset tuning pending
     constexpr float kBigButtonHu = 32.f;          // a side over this: big Use box, pressed only at known drawn buttons in it (ModelZones);
                                                   // a slam zone there takes a flat hand's palm on a quick move (ButtonSlamSpeed)
 
@@ -8576,6 +8577,8 @@ namespace
         bool recess = false;  // drawn button in a recess, front = +y (buttonmodels::Model::recess)
         Vector top{};         // the drawn button's own top: outward normal (world), a point on it; 0 = the box's faces
         Vector topAt{};
+        bool face = false;    // pressed at that top's plane, not at the box's faces (buttonmodels::Model::face)
+        bool fist = false;    // big, knocked on with a fist (buttonmodels::Model::fist)
         bool spent = false;   // client only: gone from the game while a hand was still on it (the microwave after its press)
     };
     // A vent smash, client -> server: where the palm / gun hit it and the push direction.
@@ -8604,6 +8607,12 @@ namespace
         return false;
     }
 
+    // How far p is in front of a button pressed at its top's plane (ButtonInfo::face); below 0 behind it, and for the others.
+    float InFrontOfFace(const ButtonInfo& b, const Vector& p)
+    {
+        return b.face ? (p - b.topAt).Dot(b.top) : -1e9f;
+    }
+
     // Distance from p to the button's box (0 inside).
     float ButtonDistance(const ButtonInfo& b, const Vector& p)
     {
@@ -8615,7 +8624,7 @@ namespace
             const float o = l[k] < b.mn[k] ? b.mn[k] - l[k] : (l[k] > b.mx[k] ? l[k] - b.mx[k] : 0.f);
             sq += o * o;
         }
-        return sqrtf(sq);
+        return std::max(sqrtf(sq), InFrontOfFace(b, p));
     }
 
     // How far p is inside the button's box (distance to its nearest face;
@@ -8624,7 +8633,9 @@ namespace
     {
         const Vector d = p - b.origin;
         const float l[3] = { d.Dot(b.f), -d.Dot(b.r), d.Dot(b.u) };
-        float in = 1e9f;
+        float in = -InFrontOfFace(b, p);
+        if (in < 0.f)
+            return -ButtonDistance(b, p);
         for (int k = 0; k < 3; ++k)
         {
             if (l[k] < b.mn[k] || l[k] > b.mx[k])
@@ -8728,6 +8739,14 @@ namespace
         return map && (ClassIs(map, "CItem_HealthCharger") || ClassIs(map, "CItem_SuitCharger") || IsRetroCharger(game, ent, map));
     }
 
+    // The lobby's alarm: a red button under the edge of the front desk, part of the map. bm_c1a1b's Use box is just around it,
+    // bm_c1a0a's is the whole corner of the desk: the finger gets the first one's there too. People stand in front of it, so
+    // the Use button keeps working on it whatever the Buttons row says (user 2027-01-01).
+    bool IsLobbyAlarm(void* ent, const void* map)
+    {
+        return NameHas(ent, map, "func_lobby_alarm");
+    }
+
     bool ReadButtonAnySize(Game* game, int index, ButtonInfo& out)
     {
         void* ent = game->ServerEntityByIndex(index);
@@ -8752,6 +8771,12 @@ namespace
         if (!ReadBytes(ent, FieldOf(map, "m_spawnflags", kFieldInteger), &flags, 4) || !(flags & kSfButtonUseActivates)
             || !ReadBox(ent, map, b, 1e6f))
             return false;
+        if (IsBigButton(b) && IsLobbyAlarm(ent, map))
+        {
+            constexpr float kMn[3] = { -6.2f, -7.f, -3.f }, kMx[3] = { 1.8f, 3.f, 7.f };   // bm_c1a1b's box from this one's origin
+            std::copy(kMn, kMn + 3, b.mn);
+            std::copy(kMx, kMx + 3, b.mx);
+        }
         ReadBytes(ent, FieldOf(map, "m_bLocked", kFieldBoolean), &b.locked, 1);
         out = b;
         return true;
@@ -9065,6 +9090,8 @@ namespace
         }
         z.top = z.f * m.top[0] - z.r * m.top[1] + z.u * m.top[2];
         z.topAt = z.origin + z.top * m.topAt;
+        z.face = m.face;
+        z.fist = m.fist;
     }
 
     // A prop entity's button model (kModels index), origin and angles; false
@@ -9076,7 +9103,9 @@ namespace
         const char* model = nullptr;
         ButtonModelProp p{ index, -1, {}, {} };
         float ang[3]{};
-        if (!ClassIs(map, "CDynamicProp") || !ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4) || !model
+        // CPhysicsProp: two of the three army radios.
+        if ((!ClassIs(map, "CDynamicProp") && !ClassIs(map, "CPhysicsProp"))
+            || !ReadBytes(ent, FieldOf(map, "m_ModelName", kFieldModelName), &model, 4) || !model
             || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &p.origin, 12)
             || !ReadBytes(ent, FieldOf(map, "m_angAbsRotation", kFieldVector), ang, 12))
             return false;
@@ -9103,8 +9132,9 @@ namespace
         std::vector<bmvr::staticprops::ButtonProp> statics;
         bmvr::staticprops::ButtonProps(statics);
         for (const auto& s : statics)
-            if (s.model >= 0 && s.model < bmvr::buttonmodels::kCount)
-                out.push_back(ButtonModelProp{ 0, s.model, s.origin, s.angles });
+            if (s.model < bmvr::buttonmodels::kCount)
+                for (int row = s.model; row >= 0; row = bmvr::buttonmodels::Next(row))
+                    out.push_back(ButtonModelProp{ 0, row, s.origin, s.angles });
         return out;
     }
 
@@ -10089,7 +10119,8 @@ void VR::PhysicalButtonServerTick(void* player)
                     g_HandButton[n++].store(e, std::memory_order_relaxed);
             };
             for (int index : s_buttons)
-                add(index);
+                if (void* ent = m_Game->ServerEntityByIndex(index); ent && !IsLobbyAlarm(ent, DataMapOf(ent)))
+                    add(index);
             for (const ModelZone& z : s_modelZones)
                 add(z.button);
             for (int index : g_CtlButtons)
@@ -10147,7 +10178,7 @@ void VR::PhysicalButtonServerTick(void* player)
                     + box.u * ((box.mn[2] + box.mx[2]) * 0.5f);
                 Game::logMsg("Physical buttons: button %d pressed at %s (%s %d) by %s, centre (%.0f,%.0f,%.0f)%s", z.button,
                     bmvr::buttonmodels::kModels[z.at.model].name, z.at.prop ? "prop" : "static prop", z.at.prop,
-                    bmvr::buttonmodels::kModels[z.at.model].slam ? "flat-hand slam" : "finger", c.x, c.y, c.z,
+                    box.fist ? "a knock" : bmvr::buttonmodels::kModels[z.at.model].slam ? "flat-hand slam" : "finger", c.x, c.y, c.z,
                     z.pane ? (std::string(", behind glass pane ") + std::to_string(z.pane)).c_str() : "");
             }
             for (int index : s_chargers)
@@ -10504,6 +10535,8 @@ void VR::PhysicalButtonStep()
     const ButtonInfo* nearB[2] = { nullptr, nullptr };
     Vector tip[2]{}, tipLocal[2]{};
     Vector palm[2]{};
+    Vector fist[2]{}, fistLocal[2]{};   // middle of the closed fingers, for what is knocked on
+    auto contact = [&](int h, const ButtonInfo& b) { return b.fist ? fist[h] : palm[h]; };
     Vector palmSkin[2]{};   // the palm's surface over that centre (controller frame)
     Vector palmAlong[2]{}, palmAcross[2]{};   // that surface's directions: to the knuckles, to the side
     for (int h = 0; h < 2; ++h)
@@ -10524,6 +10557,7 @@ void VR::PhysicalButtonStep()
         // glove (any finger pose), then the ButtonPalm* rows (controller
         // frame, cm); else on the controller.
         Vector palmLocal(0.f, 0.f, 0.f);
+        Vector knock(0.f, 0.f, 0.f);
         Vector palmOut(0.f, left ? 1.f : -1.f, 0.f), palmTo(1.f, 0.f, 0.f);
         {
             float rel[EngineOffHand::kJoints][12];
@@ -10539,6 +10573,8 @@ void VR::PhysicalButtonStep()
                 if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && p.Length() < 15.f)
                 {
                     palmLocal = p;
+                    for (int j : { 4, 7, 10, 13 })   // the fist: between the knuckles and the fingers' middle joints
+                        knock += Vector(rel[j][3] + rel[j + 1][3], rel[j][7] + rel[j + 1][7], rel[j][11] + rel[j + 1][11]) * (1.f / 8.f);
                     const Vector across = Vector(rel[4][3], rel[4][7], rel[4][11]) - Vector(rel[13][3], rel[13][7], rel[13][11]);
                     Vector n = CrossProduct(across, knuckles * 0.25f - Vector(rel[0][3], rel[0][7], rel[0][11]));
                     if (n.Dot(palmOut) < 0.f)   // the left palm faces right
@@ -10576,12 +10612,14 @@ void VR::PhysicalButtonStep()
         constexpr float kPalmSkinHu = 1.5f;   // palm centre (between the joints) to the glove's skin, measured on its mesh
         palmSkin[h] = palmLocal + palmOut * kPalmSkinHu;
         palmAlong[h] = palmTo;
+        fistLocal[h] = knock;
+        fist[h] = ctrl + f * knock.x + r * knock.y + u * knock.z;
         palmAcross[h] = CrossProduct(palmOut, palmTo);
         tip[h] = ctrl + f * local.x + r * local.y + u * local.z;
         palm[h] = ctrl + f * (palmLocal.x + bmvr::g_ButtonPalmFwdCm * ucm) + r * (palmLocal.y + bmvr::g_ButtonPalmSideCm * ucm)
             + u * (palmLocal.z + bmvr::g_ButtonPalmUpCm * ucm);
         if (std::none_of(infos.begin(), infos.end(), [&](const ButtonInfo& i) {
-                return i.big && !i.hold && ButtonDistance(i, palm[h]) <= bmvr::g_ButtonPalmRadiusCm * ucm; }))
+                return i.big && !i.hold && ButtonDistance(i, contact(h, i)) <= bmvr::g_ButtonPalmRadiusCm * ucm; }))
             s_palmFreeS[h] = nowS;
         // Reach goes by a fixed point ahead of the controller, not the
         // posed fingertip: that moves with the pose, and at the edge the
@@ -10669,7 +10707,7 @@ void VR::PhysicalButtonStep()
                 {
                     if (i.index != nearB[h]->index || !i.passBox || i.recess || i.hold || i.smash)
                         continue;
-                    const float d = ButtonDistance(i, flat ? palm[h] : tip[h]);
+                    const float d = ButtonDistance(i, flat ? contact(h, i) : tip[h]);
                     if (d < best)
                     {
                         best = d;
@@ -10684,7 +10722,7 @@ void VR::PhysicalButtonStep()
                 s_side[h] = -1;
                 continue;
             }
-            const Vector at = flat ? palm[h] : tip[h];
+            const Vector at = flat ? contact(h, *zone) : tip[h];
             const Vector d = at - zone->origin;
             const Vector axes[3] = { zone->f, zone->r * -1.f, zone->u };
             if (zone->top.LengthSqr() > 0.5f)
@@ -10711,7 +10749,15 @@ void VR::PhysicalButtonStep()
                 stop[h].normal = zone->top;
                 stop[h].face = zone->topAt;
                 stop[h].tipLocal = flat ? palmSkin[h] : tipLocal[h];
-                if (flat)
+                if (zone->fist)
+                {
+                    // The fist's side toward the surface, however it is turned.
+                    constexpr float kFistHu = 1.5f;
+                    Vector hf, hr, hu;
+                    QAngle::AngleVectors(ang[h], &hf, &hr, &hu);
+                    stop[h].tipLocal = fistLocal[h] - Vector(zone->top.Dot(hf), zone->top.Dot(hr), zone->top.Dot(hu)) * kFistHu;
+                }
+                else if (flat)
                 {
                     stop[h].along = palmAlong[h];
                     stop[h].across = palmAcross[h];
@@ -10785,8 +10831,11 @@ void VR::PhysicalButtonStep()
         }
         else if (!point)
             s_pointAt[h] = 0;
-        if (point)
-            m_ButtonFlat[h].store(b->big, std::memory_order_relaxed);   // kept while the pose blends out
+        if (point)   // kept while the pose blends out
+        {
+            m_ButtonFlat[h].store(b->big, std::memory_order_relaxed);
+            m_ButtonFist[h].store(b->fist, std::memory_order_relaxed);
+        }
         const float palmR = bmvr::g_ButtonPalmRadiusCm * ucm;
         // Into the pose in ~0.1 s, out in ~0.2 s, from where the hand points on. Not faded in over the distance: from further
         // out the change was too slow to notice at the button (headset, user 2026-12-28).
@@ -10824,7 +10873,7 @@ void VR::PhysicalButtonStep()
             float wasD = 1e9f;
             for (const ButtonInfo& i : infos)
                 if (i.index == s_armed[h])
-                    wasD = std::min(wasD, i.big ? ButtonDistance(i, palm[h]) - palmR
+                    wasD = std::min(wasD, i.big ? ButtonDistance(i, contact(h, i)) - palmR
                                                 : std::max(-kPressMarginHu, ButtonPressDepth(i, ucm)) - ButtonDepth(i, tip[h]));
             if (!point || wasD > (nearB[h] && nearB[h]->big ? kRearmHu : kRearmGapHu))
             {
@@ -10843,7 +10892,8 @@ void VR::PhysicalButtonStep()
         {
             // Palm sphere touching the box, on a quick move (any direction:
             // some are on walls or slanted).
-            const float palmD = ButtonDistance(*b, palm[h]);
+            const Vector at = contact(h, *b);
+            const float palmD = ButtonDistance(*b, at);
             if (palmD > palmR)
             {
                 s_slowLogged[h] = false;
@@ -10856,16 +10906,17 @@ void VR::PhysicalButtonStep()
                     s_missMs = now;
                     ++s_missLogs;
                     Game::logMsg("Physical button: %s palm at (%.0f,%.0f,%.0f), %.0f cm/s, %.1f u from big button %d (touches within %.1f): no press yet",
-                        h == 0 ? "left" : "right", palm[h].x, palm[h].y, palm[h].z, speedCm[h], palmD, b->index, palmR);
+                        h == 0 ? "left" : "right", at.x, at.y, at.z, speedCm[h], palmD, b->index, palmR);
                 }
                 continue;
             }
             if (nowS - s_palmFreeS[h] > kSlamWindowS)
                 continue;   // the palm was already in: resting there or pulling out, not a slam
-            const float need = b->glass ? bmvr::g_SmashWindowHandCmS : b->smash ? bmvr::g_VentSmashSpeedCmS : bmvr::g_ButtonSlamSpeedCmS;
+            const float need = b->glass ? bmvr::g_SmashWindowHandCmS : b->smash ? bmvr::g_VentSmashSpeedCmS
+                : b->fist ? std::min(kKnockSpeedCmS, bmvr::g_ButtonSlamSpeedCmS) : bmvr::g_ButtonSlamSpeedCmS;
             // A button: how fast the hand goes into it as it touches. By its peak, reaching for it quickly and laying the hand
             // down pressed it (user 2026-12-28: 54..76 cm/s, need 35). Glass: its peak into the pane, as a window. A vent: the peak.
-            const float into = b->glass ? peakInto(h, *b, palm[h]) : b->smash ? speedCm[h] : SpeedInto(*b, palm[h], move[h]) / ucm;
+            const float into = b->glass ? peakInto(h, *b, palm[h]) : b->smash ? speedCm[h] : SpeedInto(*b, at, move[h]) / ucm;
             if (need > 0.f && into < need)
             {
                 if (!s_slowLogged[h])
@@ -10890,10 +10941,10 @@ void VR::PhysicalButtonStep()
         }
         if (std::find(presses.begin(), presses.end(), b->index) == presses.end())
             presses.push_back(b->index);
-        Buzz(b->big ? bmvr::haptics::Ev::ButtonSlam : bmvr::haptics::Ev::ButtonPress, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+        Buzz(b->fist ? bmvr::haptics::Ev::HandKnock : b->big ? bmvr::haptics::Ev::ButtonSlam : bmvr::haptics::Ev::ButtonPress, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
         if (b->big)
-            Game::logMsg("Physical button: %s palm pressed big button %d at (%.0f,%.0f,%.0f), %.0f cm/s into it (peak %.0f)%s", h == 0 ? "left" : "right",
-                b->index, b->origin.x, b->origin.y, b->origin.z, SpeedInto(*b, palm[h], move[h]) / ucm, speedCm[h], b->locked ? " (locked: the game refuses)" : "");
+            Game::logMsg("Physical button: %s %s big button %d at (%.0f,%.0f,%.0f), %.0f cm/s into it (peak %.0f)%s", h == 0 ? "left" : "right",
+                b->fist ? "fist knocked on" : "palm pressed", b->index, b->origin.x, b->origin.y, b->origin.z, SpeedInto(*b, contact(h, *b), move[h]) / ucm, speedCm[h], b->locked ? " (locked: the game refuses)" : "");
         else
             Game::logMsg("Physical button: %s finger pressed button %d at (%.0f,%.0f,%.0f)%s", h == 0 ? "left" : "right",
                 b->index, b->origin.x, b->origin.y, b->origin.z, b->locked ? " (locked: the game refuses)" : "");

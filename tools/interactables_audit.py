@@ -262,6 +262,9 @@ BUTTON_NAME = {   # what the player sees, per vr_button_models.h model
     'oar_launch_console.mdl': 'Rocket launch button', 'pu_gargkill_console_v2.mdl': 'Static discharge button (Gargantua)',
     'qe_auxconsole.mdl': 'Laser fire console button', 'qe_dissection_control.mdl': 'Surgery machine button',
     'qe_teslaconsole.mdl': 'Tesla discharge button', 'st_drain_bottomconsole.mdl': 'Hatch release button (storm drain)',
+    'computer_keyboard01.mdl': 'Computer keyboard', 'open_laptop.mdl': 'Laptop on Xen', 'wallunit_display.mdl': 'Wall display at the tram stop',
+    'army_radio.mdl': 'Army radio', 'console02a.mdl': 'Control room desk', 'console02b.mdl': 'Control room desk', 'console02c.mdl': 'Control room desk',
+    'surgical_laser.mdl': 'Cabinet with the robot arm', 'dumpster.mdl': 'Dumpster to knock on',
     'bs_xen_survey_modbox_door_button.mdl': 'Xen survey box door button', 'fnahc_button.mdl': 'Hazard Course door button',
 }
 TUNE_LEVER = 'Hold it, then DEBUG > LEVER GRIP TUNING. Saved per handle model.'
@@ -761,7 +764,7 @@ class Map:
     def buttons(self):
         props = [(n.split('/')[-1], o, a) for n, o, a in self.props]
         props += [(e['model'].lower().replace('\\', '/').split('/')[-1], vec(e.get('origin')), ent_angles(e)) for e in self.ents
-                  if e.get('classname', '').startswith('prop_dynamic') and e.get('model', '').lower().endswith('.mdl')]
+                  if e.get('classname', '').startswith(('prop_dynamic', 'prop_physics')) and e.get('model', '').lower().endswith('.mdl')]
         wheels = [o for n, o, a in props if n in self.wheels]
         drawn = [(n, o, a) for n, o, a in props if n in HAND[2]]
         usable = [e for e in self.ents if e.get('classname') in ('func_button', 'func_rot_button')
@@ -811,6 +814,8 @@ class Map:
                 continue
             sf = int(e.get('spawnflags', '0') or 0)
             big = max(bb[1][k] - bb[0][k] for k in range(3)) > 32
+            if big and 'func_lobby_alarm' in (e.get('targetname') or '').lower():   # IsLobbyAlarm: the finger gets the red button only
+                bb, big = ((-6.2, -7.0, -3.0), (1.8, 3.0, 7.0)), False
             info = ['starts locked'] if sf & 2048 else []
             hits = {}
             for n, po, pa in drawn:

@@ -3122,10 +3122,20 @@ bool BmVrGloves::DrawForEye(
             // in and out with the reach.
             float straightIndex = 0.f;
             float straightFlat = 0.f;
+            bool knock = false;
             if (!rungGrip && !bagGrip && g_Game && g_Game->m_VR)
             {
                 const float point = g_Game->m_VR->ButtonPointAmount(physLeft);
-                if (point > 0.f && g_Game->m_VR->ButtonFlatHand(physLeft))
+                if (point > 0.f && g_Game->m_VR->ButtonFist(physLeft))
+                {
+                    // Something to knock on: a closed fist, whatever the controller's buttons say.
+                    knock = true;
+                    for (int f = 0; f < 5; ++f)
+                        summary.flFingerCurl[f] += (1.f - summary.flFingerCurl[f]) * point;
+                    gmanThumb *= 1.f - point;
+                    straightMiddle *= 1.f - point;
+                }
+                else if (point > 0.f && g_Game->m_VR->ButtonFlatHand(physLeft))
                 {
                     // Big push button (bridge_button, plungers, fire boxes): a
                     // flat open hand to slam it, thumb beside the fingers
@@ -3235,7 +3245,7 @@ bool BmVrGloves::DrawForEye(
             if (!stockPose && !clipPose && !pinch && !gripCurl && !rungGrip && !bagGrip && g_Game && g_Game->m_VR)
             {
                 const bool plain = hand.rig.valveBiped && gmanThumb == 0.f && straightMiddle == 0.f && straightIndex == 0.f
-                    && straightFlat == 0.f && !g_Game->m_VR->CarryPropInHand(physLeft);
+                    && straightFlat == 0.f && !knock && !g_Game->m_VR->CarryPropInHand(physLeft);
                 FingerTouch::Show(physLeft, plain, summary.flFingerCurl, g_Game->m_VR->OverlaySeconds());
                 restShare = FingerTouch::RestShare(physLeft, plain, g_Game->m_VR->OverlaySeconds(), rest);
             }

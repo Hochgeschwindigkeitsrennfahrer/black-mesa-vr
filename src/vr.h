@@ -1596,6 +1596,13 @@ public:
         return m_ButtonFlat[h].load(std::memory_order_relaxed) || m_DoorBarPalm[h].load(std::memory_order_relaxed) > m_ButtonPoint[h].load(std::memory_order_relaxed);
     }
     std::atomic<bool> m_ButtonFlat[2]{};
+    // ... and that big one is knocked on: a fist instead of the flat hand (buttonmodels fist).
+    bool ButtonFist(bool physicalLeft) const
+    {
+        const int h = physicalLeft ? 0 : 1;
+        return m_ButtonFist[h].load(std::memory_order_relaxed) && m_DoorBarPalm[h].load(std::memory_order_relaxed) <= m_ButtonPoint[h].load(std::memory_order_relaxed);
+    }
+    std::atomic<bool> m_ButtonFist[2]{};
     // The pointing finger at a button in a recess (buttonmodels recess; PhysicalButtonStep, m_ControllerMutex):
     // no wall collision for that hand (UpdateFreeHandsSolid), its fingertip stops at the button's front face.
     struct FingerRecess
