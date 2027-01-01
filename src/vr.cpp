@@ -4293,6 +4293,10 @@ void VR::UpdateVrPhase(bool inGame)
     if (prev == VrPhase::Loading && phase != VrPhase::Loading)
         m_PoseDiagUntilMs = now + 30000;   // pose diagnostic after every load
     m_PauseFromLoading = prev == VrPhase::Loading && phase == VrPhase::Pause;
+    if (phase == VrPhase::Loading)
+        m_LoadNotPlayedYet = true;
+    else if (phase == VrPhase::Gameplay)
+        m_LoadNotPlayedYet = false;
     // The window picture from before a level is no longer the one to show in a flat menu after it (the copy at Present waits for a new one).
     if (phase == VrPhase::Menu2D && (prev == VrPhase::Pause || prev == VrPhase::Gameplay))
         m_FrameCopyLatched = false;
@@ -15613,7 +15617,16 @@ bool VR::PauseVrButtonShown() const
     // In-game pause and the main menu standing in its map (the VR panel needs
     // a map). Both UIs: it is stamped on the finished overlay (VGUI paint or
     // the QML layer).
-    return m_GameplayEligible && WantPauseWorldOverlay();
+    if (!m_GameplayEligible || !WantPauseWorldOverlay())
+        return false;
+    // A load from a menu ends loading -> menu2d -> pause -> gameplay: for
+    // 0.7-1.3 s the "pause" is Black Mesa's loading screen closing, and the
+    // button lit up on it (user 2027-01-01). Not for the main menu in its map
+    // (that menu stays). At most 3 s, in case the player really paused there.
+    if (m_LoadNotPlayedYet && !m_MenuWorld
+        && (m_VrPhase != VrPhase::Pause || GetTickCount() - m_VrPhaseSinceMs < 3000u))
+        return false;
+    return true;
 }
 
 bool VR::PauseVrButtonRect(int w, int h, RECT& r)
@@ -15638,8 +15651,18 @@ bool VR::PauseVrButtonRect(int w, int h, RECT& r)
 
 void VR::DrawPauseVrButtonOnSurface(IDirect3DDevice9* device, IDirect3DSurface9* surf)
 {
-    if (!device || !surf || !PauseVrButtonShown())
+    if (!device || !surf)
         return;
+    if (!PauseVrButtonShown())
+    {
+        static uint32_t s_heldEpoch = 0;
+        if (m_LoadNotPlayedYet && s_heldEpoch != m_LoadEpoch)
+        {
+            s_heldEpoch = m_LoadEpoch;
+            Game::logMsg("Pause VR button: left off the closing loading screen");
+        }
+        return;
+    }
     D3DSURFACE_DESC desc{};
     RECT r{};
     if (FAILED(surf->GetDesc(&desc)) || !PauseVrButtonRect(static_cast<int>(desc.Width), static_cast<int>(desc.Height), r))

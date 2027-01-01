@@ -3580,6 +3580,9 @@ private:
     VrPhase m_VrPhase = VrPhase::Unknown;
     unsigned m_LoadEpoch = 0;   // +1 each time the Loading phase starts (map change, save load, death reload)
     DWORD m_VrPhaseSinceMs = 0;
+    // A load started and gameplay has not come back yet: a pause phase now is the
+    // loading screen closing, not the pause menu (PauseVrButtonShown).
+    bool m_LoadNotPlayedYet = false;
     bool m_PauseFromLoading = false;   // this pause phase came straight from loading (load end)
     // Black Mesa's own video options that are too heavy for VR: logged on
     // change, one headset warning (vr_settings_panel.cpp, GRAPHICS tab).
