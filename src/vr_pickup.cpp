@@ -771,6 +771,11 @@ bool VR::PickupWouldTake(void* server, int touchOff) const
     return room != 0 || (type >= 0 && AmmoRoomNow(player, type) > 0);
 }
 
+bool VR::CandLives(const PickupCand& c) const
+{
+    return c.server && m_Game && m_Game->ServerEntityByIndex(c.index) == c.server;
+}
+
 bool VR::BlockWalkOverPickup(void* item, void* other) const
 {
     if (t_SpawningMag || (!t_TakingPickup && m_Game && other && other == ServerPlayer(m_Game) && IsStashItem(item)))
@@ -811,7 +816,7 @@ bool VR::BlockWalkOverPickup(void* item, void* other) const
     const bool seen = std::any_of(m_PickupCands.begin(), m_PickupCands.end(), [&](const PickupCand& c) {
         if (c.server == item)
             return true;
-        const void* cm = c.carry || !c.server ? nullptr : DataMapOf(c.server);
+        const void* cm = c.carry || !CandLives(c) ? nullptr : DataMapOf(c.server);
         PickupTaker taker;
         return cm && FindPickupTaker(c.server, FindField(cm, "m_pfnTouch", kFieldFunction), taker) && taker.item == item;
     });
@@ -1199,7 +1204,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             continue;
         const PickupCand* c = nullptr;
         for (const PickupCand& k : m_PickupCands)
-            if (k.index == shown)
+            if (k.index == shown && CandLives(k))
                 c = &k;
         if (!c)
             continue;
@@ -1454,7 +1459,7 @@ bool VR::PickupOnUsePress(bool left)
     PickupFlight f;
     char cls[64]{};
     for (const PickupCand& c : m_PickupCands)
-        if (c.index == index)
+        if (c.index == index && CandLives(c))
         {
             f.index = index;
             f.from = c.centre;
@@ -1814,7 +1819,7 @@ void VR::StashServerTick(void* player)
     for (const PickupCand& c : m_PickupCands)
     {
         char cls[64];
-        if (!c.carry && m_Game->ServerEntityByIndex(c.index) == c.server && DroppedGun::Of(ClassName(c.server, cls))
+        if (!c.carry && CandLives(c) && DroppedGun::Of(ClassName(c.server, cls))
             && IntField(c.server, DataMapOf(c.server), "m_iClip1", 1) == 0)
             NoteEmptiedGun(c.index, c.server);
         else
@@ -2284,7 +2289,7 @@ void VR::AmmoDropServerTick(void* player)
                 m.index.store(0, std::memory_order_relaxed);
         // Lying since before a load: known again.
         for (const PickupCand& c : m_PickupCands)
-            if (!c.carry && !IsPulledMagazine(c.index) && m_Game->ServerEntityByIndex(c.index) == c.server)
+            if (!c.carry && !IsPulledMagazine(c.index) && CandLives(c))
                 if (MarkedStandIn(c.server))
                 {
                     // Out of a save or another map: its rounds are in the gun it came from.

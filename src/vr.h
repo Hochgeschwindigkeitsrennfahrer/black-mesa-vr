@@ -2608,6 +2608,9 @@ public:
         bool carry = false;
     };
     std::vector<PickupCand> m_PickupCands;  // game thread
+    // The list is from the last scan: its entity can be gone since (removed, or the whole map: a new map's first touches
+    // come before its first scan). True = `server` is still what lives at that index.
+    bool CandLives(const PickupCand& c) const;
     // The touch that takes an item (offsets.h), as walking over it: the
     // item's own PickupTouch, or for the health kit an NPC drops (a ragdoll
     // linked to a hidden kit) the ragdoll's touch. fn(self, player); item =
