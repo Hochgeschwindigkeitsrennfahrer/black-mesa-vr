@@ -9830,6 +9830,7 @@ void VR::UpdateLadderGrips()
 
 bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
 {
+    BMVR_PROF("vr PhysicalLadderStep");
     out = {};
     // Climb state. Climbing = the player moves along the ladder by what the
     // climb hand moved down in tracking space since it grabbed, so the hand
@@ -10695,6 +10696,7 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
 
 bool VR::RoomscaleWish(Vector& wish, bool onLadder)
 {
+    BMVR_PROF("vr RoomscaleWish");
     RoomscaleState& r = m_Roomscale;
     wish = Vector(0.f, 0.f, 0.f);
     const char* why = nullptr;
@@ -11324,6 +11326,7 @@ void VR::UpdatePhysicalCrouch(uint32_t& buttons)
 
 float VR::PhysicalCrouchViewOffset(float eyeZ)
 {
+    BMVR_PROF("vr PhysicalCrouchViewOffset");
     CrouchViewState& c = m_CrouchView;
     const ULONGLONG now = GetTickCount64();
     float dt = c.lastMs ? (now - c.lastMs) * 0.001f : 0.f;
@@ -11377,6 +11380,7 @@ float VR::PhysicalCrouchViewOffset(float eyeZ)
 
 float VR::PhysicalLadderViewOffset(float renderZ)
 {
+    BMVR_PROF("vr PhysicalLadderViewOffset");
     LadderViewState& v = m_LadderView;
     const ULONGLONG now = GetTickCount64();
     float dt = v.lastMs ? (now - v.lastMs) * 0.001f : 0.f;
@@ -15896,6 +15900,7 @@ bool VR::TryGetMeleeTraceOrigin(Vector& origin) const
 
 bool VR::TryGetMeleeAim(Vector& origin, QAngle& angles) const
 {
+    BMVR_PROF("vr TryGetMeleeAim");
     // Visible crowbar strike point. Pitch follows the bar (down to the floor).
     if (!m_PerformingMelee || !m_MeleeBladeAnglesValid)
         return false;

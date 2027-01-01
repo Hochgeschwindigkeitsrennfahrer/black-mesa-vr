@@ -17978,7 +17978,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
 
     auto callOriginal = [&](CViewSetup& view, int clearFlags, int drawFlags) {
         BMVR_PROF("RenderView eye pass (game)");
-        MirrorRefBeginPass(view);
+        { BMVR_PROF("vr MirrorRefBeginPass"); MirrorRefBeginPass(view); }
         const IntroEye* introEye = nullptr;
         for (int i = 0; i < introEyeCount; ++i)
             if (introEyes[i].view == &view)
@@ -18007,7 +18007,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             intro->fov = 0.f;
         }
         if (m_VR)
-            ReplayOccluderView(m_VR->m_StereoEye);
+            { BMVR_PROF("vr ReplayOccluderView"); ReplayOccluderView(m_VR->m_StereoEye); }
         if (bmvr::g_DebugModelReset)
             ScreenModel::ResetEyeModel();
         else if (bmvr::g_WorldModelFix && InterlockedExchange(&bmvr::g_ModelLeakSeen, 0))
@@ -18039,14 +18039,14 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
 
     if (m_VR)
     {
-        m_VR->FlushPendingGameUi();
-        m_VR->TickAudioFocusRecover();
+        { BMVR_PROF("vr FlushPendingGameUi"); m_VR->FlushPendingGameUi(); }
+        { BMVR_PROF("vr TickAudioFocusRecover"); m_VR->TickAudioFocusRecover(); }
     }
 
-    EnsureServerFlashlightHook();
+    { BMVR_PROF("vr EnsureServerFlashlightHook"); EnsureServerFlashlightHook(); }
     if (m_VR)
-        m_VR->LogFullFrameSizeIfReady();
-    ApplyFxaaParams();
+        { BMVR_PROF("vr LogFullFrameSizeIfReady"); m_VR->LogFullFrameSizeIfReady(); }
+    { BMVR_PROF("vr ApplyFxaaParams"); ApplyFxaaParams(); }
 
     const bool queued = m_Game && m_Game->GetMatQueueMode() != 0;
     SourceRenderQueueBuildScope sourceRenderQueueBuildScope(m_VR, queued);
@@ -18120,7 +18120,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
     if (m_VR && mainView && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && inGame)
     {
         if (m_VR->MenuWorldActive())
-            m_VR->AnchorMenuWorld(QAngle(setup.angles.x, setup.angles.y, setup.angles.z));
+            { BMVR_PROF("vr AnchorMenuWorld"); m_VR->AnchorMenuWorld(QAngle(setup.angles.x, setup.angles.y, setup.angles.z)); }
         else
             m_VR->UpdateScriptedCamera(setup.angles);
     }
@@ -18175,8 +18175,8 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         {
             if (C_BaseEntity* tram = m_VR->TramLeverFrame(true))
                 InvalidateBoneCache(tram);
-            m_VR->MountedGunFrame();
-            PushCart::Frame(m_Game, m_VR->IsGameplayEligible());
+            { BMVR_PROF("vr MountedGunFrame"); m_VR->MountedGunFrame(); }
+            { BMVR_PROF("vr PushCart::Frame"); PushCart::Frame(m_Game, m_VR->IsGameplayEligible()); }
         }
         if (stereo)
             view.origin = leftEye ? m_VR->GetViewOriginLeft(setup.origin)
@@ -18407,13 +18407,13 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             static int s_hwndBlit;
             if (s_hwndBlit == 0)
                 bmvr::BeginRisky(L"hmd_fb");
-            m_VR->NoteEngineScopeFov(setup.fov);
+            { BMVR_PROF("vr NoteEngineScopeFov"); m_VR->NoteEngineScopeFov(setup.fov); }
             m_VR->UpdateNearClip(setup.origin);
             CViewSetup leftEyeView = setup;
             CViewSetup rightEyeView = setup;
             NormalizeViewSetupForVREye(leftEyeView, m_VR, 1);
             NormalizeViewSetupForVREye(rightEyeView, m_VR, 2);
-            m_VR->NoteStereoClipPlanes(leftEyeView.zNear, leftEyeView.zFar);
+            { BMVR_PROF("vr NoteStereoClipPlanes"); m_VR->NoteStereoClipPlanes(leftEyeView.zNear, leftEyeView.zFar); }
             applyL4d2VrHead(leftEyeView, true, true);
             applyL4d2VrHead(rightEyeView, true, false);
             bmvr::NoteEyePair(&leftEyeView.origin.x, &rightEyeView.origin.x);
@@ -18465,14 +18465,14 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                 setup.width, setup.height, setup.fov, setup.zNear);
             ++s_enterLog;
         }
-        m_VR->NoteEngineScopeFov(setup.fov);
+        { BMVR_PROF("vr NoteEngineScopeFov"); m_VR->NoteEngineScopeFov(setup.fov); }
         m_VR->UpdateScopePip(setup.origin);
         m_VR->UpdateNearClip(setup.origin);
         CViewSetup leftEyeView = setup;
         CViewSetup rightEyeView = setup;
         NormalizeViewSetupForVREye(leftEyeView, m_VR, 1);
         NormalizeViewSetupForVREye(rightEyeView, m_VR, 2);
-        m_VR->NoteStereoClipPlanes(leftEyeView.zNear, leftEyeView.zFar);
+        { BMVR_PROF("vr NoteStereoClipPlanes"); m_VR->NoteStereoClipPlanes(leftEyeView.zNear, leftEyeView.zFar); }
         applyL4d2VrHead(leftEyeView, true, true);
         applyL4d2VrHead(rightEyeView, true, false);
         const float ipd = m_VR->m_Ipd * m_VR->m_IpdScale * m_VR->m_VRScale;
@@ -18482,7 +18482,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
         const uint32_t mcBand = mc ? m_VR->McWriteBand() : 0;
         if (mc)
         {
-            m_VR->NoteMcRecordThread();
+            { BMVR_PROF("vr NoteMcRecordThread"); m_VR->NoteMcRecordThread(); }
             // 1x eyes at 0,0 — same WorldRenderAtEyeSize path as queue 0.
             // Ring band origins made lighting/flashlight sample the atlas.
             leftEyeView.x = 0;
@@ -18756,7 +18756,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
                 g_Cost.handsTicks += QpcNow() - t0;
             }
             else if (m_VR->PauseUiActive())
-                m_VR->WarmHandsBehindMenu();
+                { BMVR_PROF("vr WarmHandsBehindMenu"); m_VR->WarmHandsBehindMenu(); }
         }
         } // !mc right post-RV
         } // !rightFirst
@@ -18781,7 +18781,7 @@ void __fastcall Hooks::dRenderView(void* ecx, void* edx, CViewSetup& setup, int 
             m_VR->MirrorStereoToDesktopWindow();
         else if (m_VR->m_IsVREnabled && !m_VR->WantPauseWorldOverlay()
             && !m_VR->ShouldHwndBlitStereo())
-            m_VR->ClearUnusedDesktopBackbuffer();
+            { BMVR_PROF("vr ClearUnusedDesktopBackbuffer"); m_VR->ClearUnusedDesktopBackbuffer(); }
         }
         // gbmatch already draws flashlight in the eye passes. A third window
         // DRAWHUD pass was a 15fps regression and, on OpenXR Simulator with
@@ -19377,13 +19377,13 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     }
     if (m_VR && m_VR->m_IsVREnabled && m_VR->IsGameplayEligible() && cmd->command_number)
     {
-        PrepatchViewmodelHeaders();
-        PreloadHandDonorModel();
+        { BMVR_PROF("vr PrepatchViewmodelHeaders"); PrepatchViewmodelHeaders(); }
+        { BMVR_PROF("vr PreloadHandDonorModel"); PreloadHandDonorModel(); }
         // Loaded with the map, behind the loading screen: its first use (the
         // first gameplay step, 0.5 s after the screen closed) cost a 50 ms frame.
-        m_VR->EnsurePhysicalCrowbarModel();
-        PreloadGameBodyModel();
-        WetBlood::Prepare(m_VR->m_HandMatPlain);
+        { BMVR_PROF("vr EnsurePhysicalCrowbarModel"); m_VR->EnsurePhysicalCrowbarModel(); }
+        { BMVR_PROF("vr PreloadGameBodyModel"); PreloadGameBodyModel(); }
+        { BMVR_PROF("vr WetBlood::Prepare"); WetBlood::Prepare(m_VR->m_HandMatPlain); }
     }
 
     // Yaw actually written to cmd->viewangles this tick. Movement is expressed
@@ -19443,24 +19443,24 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     // between server ticks. Off = both release what they hold.
     if (m_VR && m_VR->m_IsVREnabled && cmd->command_number && m_VR->IsGameplayEligible())
     {
-        m_VR->PhysicalValveStep();
+        { BMVR_PROF("vr PhysicalValveStep"); m_VR->PhysicalValveStep(); }
         void* serverPlayer = m_Game && m_Game->m_EngineClient
             ? m_Game->ServerEntityByIndex(m_Game->m_EngineClient->GetLocalPlayer()) : nullptr;
-        m_VR->PhysicalValveServerTick(serverPlayer);
-        TramLever::HoldRider(m_Game, serverPlayer, (m_VR->HeldButtons() & IN_JUMP) != 0
-            || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f);
-        TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever);
-        MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun());
-        PushCart::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalCart);
-        m_VR->HeavyPropServerTick(serverPlayer);
-        m_VR->PhysicalCarryServerTick(serverPlayer);
-        m_VR->PhysicalButtonStep();
-        m_VR->JammedCrowbarStep(serverPlayer);
-        m_VR->PhysicalButtonServerTick(serverPlayer);
-        m_VR->GlassSmashStep(serverPlayer);
+        { BMVR_PROF("vr PhysicalValveServerTick"); m_VR->PhysicalValveServerTick(serverPlayer); }
+        { BMVR_PROF("vr TramLever::HoldRider"); TramLever::HoldRider(m_Game, serverPlayer, (m_VR->HeldButtons() & IN_JUMP) != 0
+            || fabsf(m_VR->m_WalkForward.load(std::memory_order_acquire)) + fabsf(m_VR->m_WalkSide.load(std::memory_order_acquire)) > 0.05f); }
+        { BMVR_PROF("vr TramLever::ServerTick"); TramLever::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalTramLever); }
+        { BMVR_PROF("vr MountedGun::ServerTick"); MountedGun::ServerTick(m_Game, serverPlayer, m_VR->HoldsMountedGun()); }
+        { BMVR_PROF("vr PushCart::ServerTick"); PushCart::ServerTick(m_Game, serverPlayer, bmvr::LeversByHand() && bmvr::g_PhysicalCart); }
+        { BMVR_PROF("vr HeavyPropServerTick"); m_VR->HeavyPropServerTick(serverPlayer); }
+        { BMVR_PROF("vr PhysicalCarryServerTick"); m_VR->PhysicalCarryServerTick(serverPlayer); }
+        { BMVR_PROF("vr PhysicalButtonStep"); m_VR->PhysicalButtonStep(); }
+        { BMVR_PROF("vr JammedCrowbarStep"); m_VR->JammedCrowbarStep(serverPlayer); }
+        { BMVR_PROF("vr PhysicalButtonServerTick"); m_VR->PhysicalButtonServerTick(serverPlayer); }
+        { BMVR_PROF("vr GlassSmashStep"); m_VR->GlassSmashStep(serverPlayer); }
         // An item taken by pointing (vr_pickup.cpp): its own touch, on the player.
-        m_VR->PickupServerTick(serverPlayer);
-        m_VR->SatchelReleaseServerTick(serverPlayer);
+        { BMVR_PROF("vr PickupServerTick"); m_VR->PickupServerTick(serverPlayer); }
+        { BMVR_PROF("vr SatchelReleaseServerTick"); m_VR->SatchelReleaseServerTick(serverPlayer); }
     }
     // Hand mount with jump held: ignore jump from now until it is let go,
     // or the tick after the mount (on the ladder, jump still held) would
@@ -19703,16 +19703,16 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         m_Game->ClampServerWeaponDeploy(bmvr::g_QuickDrawSec);
     if (m_VR)
     {
-        ApplyFastFire(m_Game, m_VR);
-        ApplyGlockQuickShot(m_Game, m_VR);
-        ApplyCrowbarRefire(m_Game, m_VR);
+        { BMVR_PROF("vr ApplyFastFire"); ApplyFastFire(m_Game, m_VR); }
+        { BMVR_PROF("vr ApplyGlockQuickShot"); ApplyGlockQuickShot(m_Game, m_VR); }
+        { BMVR_PROF("vr ApplyCrowbarRefire"); ApplyCrowbarRefire(m_Game, m_VR); }
     }
-    ApplyAutoSwitchPatches();
+    { BMVR_PROF("vr ApplyAutoSwitchPatches"); ApplyAutoSwitchPatches(); }
     // Predicted FireBullets add m_vecPunchAngle on the client. That punch
     // resets on map load and then walks the visible hit off the crosshair.
     // Zero it for every weapon, not only the MP5.
     if (m_VR)
-        ZeroPlayerViewRecoil(localPlayer);
+        { BMVR_PROF("vr ZeroPlayerViewRecoil"); ZeroPlayerViewRecoil(localPlayer); }
     // FireBullets / ItemPostFrame run inside original player CreateMove.
     // Aim, VR buttons, and weaponselect must be applied before that.
     applyControllerAim();
@@ -19720,11 +19720,11 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     auto applyVrUserCmd = [&]() {
         if (!m_VR || !m_VR->m_IsVREnabled)
             return;
-        m_VR->FlushPendingWeaponSounds();
-        m_VR->FlushPendingGameUi();
-        EnsureServerFlashlightHook();
-        EnsureWeaponShootOriginHooks();
-        SnapLocalViewmodelForFire();
+        { BMVR_PROF("vr FlushPendingWeaponSounds"); m_VR->FlushPendingWeaponSounds(); }
+        { BMVR_PROF("vr FlushPendingGameUi"); m_VR->FlushPendingGameUi(); }
+        { BMVR_PROF("vr EnsureServerFlashlightHook"); EnsureServerFlashlightHook(); }
+        { BMVR_PROF("vr EnsureWeaponShootOriginHooks"); EnsureWeaponShootOriginHooks(); }
+        { BMVR_PROF("vr SnapLocalViewmodelForFire"); SnapLocalViewmodelForFire(); }
 
         if (!m_VR->m_ProcessInputEnabled)
             return;
@@ -19876,7 +19876,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     }
 
     bool result = hkCreateMove.fOriginal(ecx, flInputSampleTime, cmd);
-    TraceRpgRocket(m_Game, m_VR, cmd);
+    { BMVR_PROF("vr TraceRpgRocket"); TraceRpgRocket(m_Game, m_VR, cmd); }
 
     if (m_VR && cmd->command_number && m_VR->IsGameplayEligible())
         m_VR->m_SeenGameplay = true;
@@ -19888,7 +19888,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     // viewangles. Do not hook EyePosition (that would move the camera).
     applyControllerAim();
     if (m_VR)
-        ZeroPlayerViewRecoil(localPlayer);
+        { BMVR_PROF("vr ZeroPlayerViewRecoil"); ZeroPlayerViewRecoil(localPlayer); }
     // Ladder trace, every ladder since 2026-12-07 (bm_c1a1e
     // lower_canal_ladder_2: pulling down moved the player down, user asked
     // for data from the next playtest); wet ladders before (user 2026-11-27: a grab under water
@@ -19965,7 +19965,7 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
         s_havePrev = haveOrg;
     }
     if (m_VR)
-        m_VR->ApplyWorldVguiTriggerClick(cmd);
+        { BMVR_PROF("vr ApplyWorldVguiTriggerClick"); m_VR->ApplyWorldVguiTriggerClick(cmd); }
     if (m_VR)
     {
         m_VR->UpdateFreeHandUseTarget();
@@ -20108,10 +20108,10 @@ bool __fastcall Hooks::dCreateMove(void* ecx, void* edx, float flInputSampleTime
     if (m_VR->m_ProcessInputEnabled)
         ApplyStopBrake(m_Game, m_VR, cmd);
 
-    EnsureServerFlashlightHook();
-    EnsureWeaponShootOriginHooks();
+    { BMVR_PROF("vr EnsureServerFlashlightHook"); EnsureServerFlashlightHook(); }
+    { BMVR_PROF("vr EnsureWeaponShootOriginHooks"); EnsureWeaponShootOriginHooks(); }
 
-    m_VR->AfterCreateMoveFireHaptics();
+    { BMVR_PROF("vr AfterCreateMoveFireHaptics"); m_VR->AfterCreateMoveFireHaptics(); }
     return result;
 }
 
