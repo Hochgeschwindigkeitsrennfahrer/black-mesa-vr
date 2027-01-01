@@ -11179,12 +11179,24 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
                             free *= inside.fraction;
                         reach = (std::max)(reach, free);
                     }
-                    const float want = reach - gap;
+                    float want = reach - gap;
                     const float have = h.x * in.x + h.y * in.y;
                     // Low only: a head-sized box must get well past the face (a wall keeps its distance).
-                    const Vector past = in * (want + gap + 8.f);   // from above the body: LeanFree starts at head - past
-                    if (want > have + 0.05f
-                        && RoomscaleLeanFree(GetViewOriginUnshifted(viewOrigin) - h + past, past, want + gap + 8.f) >= want + gap + 7.f)
+                    const auto headGets = [&](float dist) {
+                        const Vector past = in * dist;   // from above the body: LeanFree starts at head - past
+                        return RoomscaleLeanFree(GetViewOriginUnshifted(viewOrigin) - h + past, past, dist) >= dist - 1.f;
+                    };
+                    bool room = want > have + 0.05f && headGets(want + gap + 8.f);
+                    // A control on a wall at an angle: the body's box never turns and meets it with a corner, up to 23 u off
+                    // (a straight wall: 16). The button in the round elevator was 71 cm from the eyes (user 2027-01-02).
+                    constexpr float kSlantHu = 19.f, kWallGapHu = 14.f, kHeadHu = 5.f;
+                    const bool slant = !room && usable && !plunger && reach > kSlantHu && !IsLeverBox(faceEnt);
+                    if (slant)
+                    {
+                        want = reach - kWallGapHu;
+                        room = want > have + 0.05f && headGets(want + kHeadHu);
+                    }
+                    if (room)
                     {
                         // One motion with the walk: on at the speed the body had, easing to a cruise of 80 u/s
                         // (user 2026-12-21: a nudge after the stop), and braking softly before the end.
@@ -11202,8 +11214,8 @@ Vector VR::RoomscaleCloserStep(const Vector& body, const Vector& viewOrigin, con
                         {
                             static int s_logs = 0;
                             if (s_logs++ < 60)
-                                Game::logMsg("Roomscale: closer to a low obstacle %.1f u from the body: view %.1f -> %.1f u ahead of it (control %d, %.0f u away) body (%.0f %.0f %.0f) hit %s",
-                                    want + gap, have, want, usable, usableDist, body.x, body.y, body.z,
+                                Game::logMsg("Roomscale: closer to %s %.1f u from the body: view %.1f -> %.1f u ahead of it (control %d, %.0f u away) body (%.0f %.0f %.0f) hit %s",
+                                    slant ? "a control on a slanted wall" : "a low obstacle", reach, have, want, usable, usableDist, body.x, body.y, body.z,
                                     face.m_pEnt ? m_Game->GetEntityClientClassName(reinterpret_cast<C_BaseEntity*>(face.m_pEnt)) : "?");
                         }
                     }
