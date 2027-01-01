@@ -10,6 +10,7 @@
 #include "vr_mag_reload.h"
 #include "vr_wet_blood.h"
 #include "vr_engine_offhand.h"
+#include "vr_hand_bind.h"
 #include "vr_grab_zones.h"
 #include "vr_body_radius.h"
 #include "vr_xbow_cock_bshift.h"
@@ -8587,6 +8588,115 @@ namespace
             return false;
         MulMatrix3x4(p2bW, bindB, rel);
         return true;
+    }
+
+    // Which hands of this model can take a glove's pose (bit 0 left, 1 right): the pose is made of Black Mesa's bone frames,
+    // so the model must be bound to the same hand skeleton. A weapon mod with another one came out with thin, pinched
+    // fingers, also with no weapon out, when its model lent the hands (issues #49, #56). A hand that does not fit is the
+    // mod's glove. The Classic Weapons Pack has its own skeleton but is made for these frames (checked in the headset).
+    int HandSkeletonFits(unsigned char* hdr)
+    {
+        struct Known { unsigned char* hdr = nullptr; int checksum = 0, fits = 0; };
+        static thread_local Known s_known[8];
+        static thread_local unsigned s_next = 0;
+        int checksum = 0, parents[kMaxStudioBones], n = 0;
+        char name[65]{};
+        if (!hdr)
+            return 0;
+        BMVR_TRY { checksum = *reinterpret_cast<int*>(hdr + 8); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+        for (const Known& k : s_known)
+            if (k.hdr == hdr && k.checksum == checksum)
+                return k.fits;
+        BMVR_TRY
+        {
+            std::memcpy(name, hdr + 12, 64);
+            const int length = *reinterpret_cast<int*>(hdr + kStudioHdrLength);
+            const int boneindex = *reinterpret_cast<int*>(hdr + kStudioHdrBoneIndex);
+            n = *reinterpret_cast<int*>(hdr + kStudioHdrNumBones);
+            if (n <= 0 || n > kMaxStudioBones || boneindex < 0 || boneindex + n * kStudioBoneSize > length)
+                return 0;
+            for (int i = 0; i < n; ++i)
+                parents[i] = *reinterpret_cast<int*>(hdr + boneindex + i * kStudioBoneSize + 4);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+        constexpr float kMaxOff = 0.5f, kMaxTurnDeg = 10.f;   // every stock gun: below 0.05 units and 0.1 degree
+        int fits = 3;
+        char why[2][96]{};
+        for (int s = 0; s < 2 && !IsClassicPackModel(name); ++s)
+        {
+            const int wrist = FindStudioBoneIndex(hdr, EngineOffHand::kBoneNames[s][0]);
+            if (wrist < 0)
+                continue;   // no such hand (crowbar): nothing to pose
+            for (int j = 0; j < bmvr::kHandBindJoints && !why[s][0]; ++j)
+            {
+                const char* bone = EngineOffHand::kBoneNames[s][j + 1];
+                const int b = FindStudioBoneIndex(hdr, bone);
+                float rel[3][4];
+                if (b < 0 || !StudioBindRelToBone(hdr, wrist, b, rel))
+                {
+                    std::snprintf(why[s], sizeof(why[s]), "no %s", bone);
+                    break;
+                }
+                const float (&want)[3][4] = bmvr::kHandBind[s][j];
+                float off = 0.f, trace = 0.f;
+                for (int r = 0; r < 3; ++r)
+                {
+                    off += (rel[r][3] - want[r][3]) * (rel[r][3] - want[r][3]);
+                    for (int c = 0; c < 3; ++c)
+                        trace += rel[r][c] * want[r][c];
+                }
+                off = std::sqrt(off);
+                const float turn = std::acos(std::clamp((trace - 1.f) * 0.5f, -1.f, 1.f)) * 57.29578f;
+                if (!(off <= kMaxOff && turn <= kMaxTurnDeg))
+                    std::snprintf(why[s], sizeof(why[s]), "%s %.1f units and %.0f deg off", bone, off, turn);
+            }
+            // Hand bones the glove has no joint for would fold to the wrist, and the skin with them.
+            for (int i = 0; i < n && !why[s][0]; ++i)
+            {
+                int p = parents[i];
+                for (int guard = 0; p >= 0 && p < n && p != wrist && guard < n; ++guard)
+                    p = parents[p];
+                if (p != wrist)
+                    continue;
+                bool known = false;
+                for (const char* k : EngineOffHand::kBoneNames[s])
+                    known = known || FindStudioBoneIndex(hdr, k) == i;
+                for (const char* k : EngineOffHand::kNubNames[s])
+                    known = known || FindStudioBoneIndex(hdr, k) == i;
+                if (known)
+                    continue;
+                char extra[48]{};
+                BMVR_TRY
+                {
+                    unsigned char* bone = hdr + *reinterpret_cast<int*>(hdr + kStudioHdrBoneIndex) + i * kStudioBoneSize;
+                    strncpy_s(extra, StudioRelString(bone, *reinterpret_cast<int*>(bone)), _TRUNCATE);
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER) { extra[0] = 0; }
+                // (A gun hung on the wrist is no hand bone.)
+                if (_strnicmp(extra, s == 0 ? "L_" : "R_", 2) == 0)
+                    std::snprintf(why[s], sizeof(why[s]), "extra hand bone %s", extra);
+            }
+            if (why[s][0])
+                fits &= ~(1 << s);
+        }
+        s_known[s_next++ % 8] = Known{ hdr, checksum, fits };
+        static std::atomic<int> s_told[16];
+        if (fits != 3)
+            for (auto& t : s_told)
+            {
+                int free = 0;
+                if (t.compare_exchange_strong(free, checksum ? checksum : 1))
+                {
+                    Game::logMsg("WARNING: %s (checksum %d) has another hand skeleton than Black Mesa's guns (left: %s; right: %s): "
+                        "a weapon mod? The mod's gloves are drawn instead of its hands.", name, checksum,
+                        why[0][0] ? why[0] : "fits", why[1][0] ? why[1] : "fits");
+                    break;
+                }
+                if (free == checksum)
+                    break;
+            }
+        return fits;
     }
 
     bool CollapseViewmodelArmBones(unsigned char* hdr, float* bones, int nBones, bool keepLeftHand = false)
@@ -20388,6 +20498,7 @@ namespace
         const int nBones = StudioHdrNumBones(hdr);
         if (!vr || !hdr || !boneIn || nBones <= 0 || nBones > kMaxStudioBones)
             return false;
+        sideMask &= HandSkeletonFits(hdr);
         static thread_local float s_rel[2][EngineOffHand::kJoints][12];
         bool have[2];
         Vector hp[2];
@@ -20758,7 +20869,8 @@ namespace
         if (s_hdr != hdr)
         {
             s_hdr = hdr;
-            s_bothHands = FindStudioBoneIndex(hdr, "L_Wrist") >= 0 && FindStudioBoneIndex(hdr, "R_Wrist") >= 0;
+            s_bothHands = FindStudioBoneIndex(hdr, "L_Wrist") >= 0 && FindStudioBoneIndex(hdr, "R_Wrist") >= 0
+                && HandSkeletonFits(hdr) == 3;
         }
         if (!s_bothHands)
             return;
@@ -20979,7 +21091,8 @@ namespace
             BMVR_TRY { hdr = AsStudioHdr(mc.getStudioHdr(mc.cache, handle)); }
             __except (EXCEPTION_EXECUTE_HANDLER) { hdr = nullptr; }
             const int n = StudioHdrNumBones(hdr);
-            if (n <= 0 || FindStudioBoneIndex(hdr, "L_Wrist") < 0 || FindStudioBoneIndex(hdr, "R_Wrist") < 0)
+            if (n <= 0 || FindStudioBoneIndex(hdr, "L_Wrist") < 0 || FindStudioBoneIndex(hdr, "R_Wrist") < 0
+                || HandSkeletonFits(hdr) != 3)
                 continue;
             void* hw = nullptr;
             BMVR_TRY { hw = mc.getHardwareData(mc.cache, handle); }
@@ -22421,7 +22534,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     t_EngineOffHand = false;
                     if (!t_KeepLeftHand && gunRightHand && bmvr::g_EngineOffHand && !bmvr::g_LeftHanded
                         && !std::strstr(modelName, "v_satchel") && FindStudioBoneIndex(hdr, "L_Wrist") >= 0
-                        && ReadFreeOffHand(t_EngineOffRel, t_EngineOffAnchor))
+                        && (HandSkeletonFits(hdr) & 1) && ReadFreeOffHand(t_EngineOffRel, t_EngineOffAnchor))
                     {
                         t_EngineOffHand = true;
                         t_KeepLeftHand = true;
