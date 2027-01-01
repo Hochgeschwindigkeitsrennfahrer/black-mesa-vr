@@ -30,6 +30,7 @@
 #include "vr_sprite_face.h"
 #include "vr_shotgun_bolt_patch.h"
 #include "vr_console_meter_patch.h"
+#include "vr_close_layers.h"
 #include "vr_arm_clip.h"
 #include "vr_pack_sequences.h"
 #include "vr.h"
@@ -4094,6 +4095,42 @@ namespace
         return true;
     }
 
+    // Labels and gauges off the surface behind them (src/vr_close_layers.h; same way).
+    const bmvr::LayerModel* SehFindLayerModel(const void* studioHdr)
+    {
+        BMVR_TRY { return bmvr::FindLayerModel(static_cast<const uint8_t*>(studioHdr)); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    }
+    bool SehMoveLayers(const bmvr::LayerModel& m, uint8_t* vvd, float* old, const char** why)
+    {
+        BMVR_TRY { return bmvr::MoveLayers(m, vvd, old, why); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { *why = "fault moving them"; return false; }
+    }
+    void SehRestoreLayers(const bmvr::LayerModel& m, uint8_t* vvd, const float* old)
+    {
+        BMVR_TRY { bmvr::RestoreLayers(m, vvd, old); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    bool LoadLayerModel(void* ecx, void* studioHdr, void* vtx, void* hwData, bool& result)
+    {
+        const bmvr::LayerModel* m = SehFindLayerModel(studioHdr);
+        if (!m)
+            return false;
+        uint8_t* vvd = SehCacheVertexData(studioHdr);
+        std::vector<float> old(static_cast<size_t>(m->moved) * 3);
+        const char* why = "no vertex data";
+        if (!vvd || !SehMoveLayers(*m, vvd, old.data(), &why))
+        {
+            Game::logMsg("WARNING: labels of %s left as they are (%s); they can flicker from a distance. Please report this.", m->name, why);
+            return false;
+        }
+        result = g_OrigStudioLoadModel(ecx, studioHdr, vtx, hwData);
+        if (SehCacheVertexData(studioHdr) == vvd)
+            SehRestoreLayers(*m, vvd, old.data());
+        Game::logMsg("Close layers: %s: labels moved off the surface (%d vertices)", m->name, m->moved);
+        return true;
+    }
+
     // The yellow rail train with its lever on a bone of its own (src/vr_yellow_tram_model.h).
     // Header copies: two, so draws still queued with the last one stay good while the model loads again.
     alignas(16) uint8_t g_YellowHdr[2][bmvr::kYellowTramCopyBytes]{};
@@ -4265,6 +4302,8 @@ namespace
         if (studioHdr && vtx && hwData && LoadLabConsole(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadPinBoard(ecx, studioHdr, vtx, hwData, loaded))
+            return loaded;
+        if (studioHdr && vtx && hwData && LoadLayerModel(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
         if (studioHdr && vtx && hwData && LoadDroppedMp5(ecx, studioHdr, vtx, hwData, loaded))
             return loaded;
@@ -23792,6 +23831,7 @@ void __fastcall Hooks::dVGui_Paint(void* ecx, void* edx, int mode)
         m_VR->UpdateTitleHud();
         m_VR->UpdateScreenEffectNoDraw();
         m_VR->UpdateEnvmapScale();
+        m_VR->UpdateBareOverlays();
     }
     if (inGame && eligible && m_VR && m_VR->WantHudLayer()
         && !m_VR->Want2dMenuPanel())

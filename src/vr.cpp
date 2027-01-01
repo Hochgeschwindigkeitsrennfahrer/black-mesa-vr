@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "vr_close_layers.h"
 #include "vr_heavy_props.h"
 #include "hevr_gibs.h"
 #include "vr_bm_hands.h"
@@ -13643,20 +13644,21 @@ namespace
         }
     }
 
-    void SehSetNoDraw(IMaterial* m, bool on)
+    void SehSetFlag(IMaterial* m, int flag, bool on)
     {
         if (!BMVR_OFFSET_OK(kIMaterial_SetMaterialVarFlagVt))
             return;
         BMVR_TRY
         {
             using tSetFlag = void(__thiscall*)(IMaterial*, int, bool);
-            reinterpret_cast<tSetFlag>((*reinterpret_cast<void***>(m))[Offsets::kIMaterial_SetMaterialVarFlagVt])(
-                m, MATERIAL_VAR_NO_DRAW, on);
+            reinterpret_cast<tSetFlag>((*reinterpret_cast<void***>(m))[Offsets::kIMaterial_SetMaterialVarFlagVt])(m, flag, on);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
         }
     }
+
+    void SehSetNoDraw(IMaterial* m, bool on) { SehSetFlag(m, MATERIAL_VAR_NO_DRAW, on); }
 }
 
 // The game creates the screen-effect materials when an effect first starts,
@@ -13870,6 +13872,37 @@ namespace
         int tinted[3] = {};
         int changed = 0;
     };
+}
+
+// Stains and signs the maps lay on a wall whose material lacks $decal: no
+// depth offset, so from far away the wall shows through (vr_close_layers.h).
+// Once per map, and once more a little later for what loads late; the game's
+// own setter rebuilds the material's render state (queued when it must be).
+void VR::UpdateBareOverlays()
+{
+    if (!m_IsVREnabled || !m_Game || !m_Game->m_MaterialSystem || !BMVR_OFFSET_OK(kIMaterial_SetMaterialVarFlagVt))
+        return;
+    const unsigned long long now = GetTickCount64();
+    if (m_BareOverlayMap != m_CurrentMapName)
+    {
+        m_BareOverlayMap = m_CurrentMapName;
+        m_BareOverlayAgainMs = now + 5000;
+    }
+    else if (!m_BareOverlayAgainMs || now < m_BareOverlayAgainMs)
+        return;
+    else
+        m_BareOverlayAgainMs = 0;
+    struct Found { IMaterial* m[64]; int count; } found{};
+    const bool ok = SehWalkMaterials(m_Game->m_MaterialSystem, [](void* p, IMaterial* m, const char* name) {
+        auto& f = *static_cast<Found*>(p);
+        if (f.count < static_cast<int>(std::size(f.m)) && bmvr::IsBareOverlayMaterial(name))
+            f.m[f.count++] = m;
+    }, &found, nullptr);
+    for (int i = 0; i < found.count; ++i)
+        SehSetFlag(found.m[i], MATERIAL_VAR_DECAL, true);
+    if (found.count || !ok)
+        Game::logMsg("Wall stains and signs: depth offset on %d materials%s, %llu ms", found.count, ok ? "" : " (walk stopped early)",
+            GetTickCount64() - now);
 }
 
 // Cubemap reflection strength per material class, as one-time material

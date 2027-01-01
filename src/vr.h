@@ -1127,6 +1127,8 @@ public:
     bool m_AppliedVrPerfCvars = false;
     std::string m_CurrentMapName;
     std::string m_ScreenFxMap;
+    std::string m_BareOverlayMap;              // UpdateBareOverlays
+    unsigned long long m_BareOverlayAgainMs = 0;
     IMaterial* m_ScreenFxMaterials[4] = {};   // [3] = Xen global fog __gbxog0 (XenGlobalFogOff)
     bool m_ScreenFxNoDraw[4] = {};
     int m_ScreenFxMaterialCount = -1;
@@ -2397,6 +2399,7 @@ public:
     void RestoreTitleHudPanels(const unsigned int* hidden, int count);
     void UpdateScreenEffectNoDraw();
     void UpdateEnvmapScale();
+    void UpdateBareOverlays();
     void SetHudPaintTitle(bool title) { m_HudPaintTitle.store(title, std::memory_order_release); }
     bool GameUiVisible() const { return m_GameUiVisible; }
     // WM_ACTIVATEAPP. Default true so the first frames publish before any
