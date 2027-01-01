@@ -552,6 +552,8 @@ namespace bmvr
     bool g_GlowCountDepthFix = true;
     // MulticoreMode: hands/laser of both eyes drawn from one per-frame snapshot (VR::HandDrawSnap).
     bool g_McHandSnapshot = true;
+    bool g_HandFrameOwner = true;
+    float g_HandTrace = 0.f;
     // Off since 2026-11-27 (SyncProbe headless, live settings): placed at the
     // pair, the drawn gun trailed the HUD/laser by ~0.7 frame of walking
     // (1.6 u at 2.3 u/frame); off + the per-frame snapshot kept gun, HUD,

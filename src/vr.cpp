@@ -16922,6 +16922,10 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s, bool forGameBody)
         s.menuHandOk = true;
     }
     s.track = CurrentTrackFrame();
+    s.handsOk = m_StereoFramePoseActive;
+    s.hands = EngineOffHand::t_PairHands;
+    // As WantsRightGloveVisible, for this pair.
+    s.rightGlove = (m_StereoFrameGunHand & kHandNoGun) || (SatchelHandsActive() && !s.hands.radio);
     s.pairId = m_OpenXrStereoPairs;
     s.seq = m_StereoFramePoseActive ? m_StereoFrameSeq : m_TrackingUpdateSeq.load(std::memory_order_relaxed);
     {
@@ -20234,7 +20238,8 @@ void VR::RefreshHeldWeaponState()
 {
     bool held = false;
     const char* why = "";
-    if (!m_EmptyHands && m_Game)
+    const bool empty = m_EmptyHands;
+    if (!empty && m_Game)
     {
         Game::InventoryWeapon first{};
         held = m_Game->CollectInventoryWeapons(&first, 1) > 0;
@@ -20281,6 +20286,8 @@ void VR::RefreshHeldWeaponState()
         Game::logMsg("Carry: weapon holstered by the game %s, right glove %s",
             carryHolster ? "yes" : "no", carryHolster ? "on" : "off");
     m_GunHolsteredForCarry = carryHolster;
+    m_GunHandState.store(static_cast<uint8_t>((empty ? kHandEmpty : 0) | (empty || carryHolster || !held ? kHandNoGun : 0)),
+        std::memory_order_release);
 }
 
 void VR::ApplyViewmodelBasisOffsets()
@@ -23492,8 +23499,57 @@ void VR::GetRightGlovePalmOffsetMeters(Vector& meters) const
     meters = Vector(0.f, 0.f, 0.f);
 }
 
+bool VR::EmptyHandsForDraw() const
+{
+    return bmvr::g_HandFrameOwner && m_StereoFramePoseActive ? (m_StereoFrameGunHand & kHandEmpty) != 0 : m_EmptyHands;
+}
+
+bool VR::JustEmptied() const
+{
+    return bmvr::g_HandFrameOwner && EmptyHandsForDraw() && GetTickCount() - m_StereoFrameEmptySinceMs < 250;
+}
+
+bool VR::HandDrawnByGame(int side, int stereoEye) const
+{
+    if (const HandDrawSnap* snap = t_HandSnap; snap && snap->handsOk && bmvr::g_HandFrameOwner)
+        return (snap->hands.game[side] & stereoEye) != 0;
+    return EngineOffHand::DrawnRecently(side);
+}
+
+bool VR::LeftHandFromGun(int stereoEye) const
+{
+    if (const HandDrawSnap* snap = t_HandSnap; snap && snap->handsOk && bmvr::g_HandFrameOwner)
+        return (snap->hands.gun[0] & stereoEye) != 0;
+    const unsigned fromGun = MagReload::g_SupportHandFromGunMs.load(std::memory_order_relaxed);
+    return fromGun != 0 && GetTickCount() - fromGun < 150;
+}
+
+// bmvr_hand_trace (tests): who drew each hand in this frame, one line per change and eye, and every frame in which a hand
+// came from nobody or from two.
+void VR::TraceHandOwners(int stereoEye, bool leftGlove, bool rightGlove) const
+{
+    const HandDrawSnap* snap = t_HandSnap;
+    if (bmvr::g_HandTrace < 1.f || !snap || !snap->handsOk || (stereoEye != 1 && stereoEye != 2))
+        return;
+    bmvr::g_HandTrace -= 1.f;
+    const EngineOffHand::PairHands& h = snap->hands;
+    const int left = (h.gun[0] & stereoEye ? 1 : 0) | (h.game[0] & stereoEye ? 2 : 0) | (leftGlove ? 4 : 0);
+    const int right = (h.gun[1] & stereoEye ? 1 : 0) | (h.game[1] & stereoEye ? 2 : 0) | (rightGlove ? 4 : 0)
+        | (h.radio & stereoEye ? 8 : 0);
+    auto bad = [](int v) { return v == 0 ? "NONE" : (v & (v - 1)) ? "TWO" : "ok"; };
+    static int s_last[2] = { -1, -1 };
+    const int key = left | right << 4;
+    if (key == s_last[stereoEye - 1] && left && right && !(left & (left - 1)) && !(right & (right - 1)))
+        return;
+    s_last[stereoEye - 1] = key;
+    Game::logMsg("HandTrace pair %u eye %d left %s gun=%d game=%d glove=%d right %s gun=%d game=%d glove=%d radio=%d", snap->pairId,
+        stereoEye, bad(left), left & 1, left >> 1 & 1, left >> 2 & 1, bad(right), right & 1, right >> 1 & 1, right >> 2 & 1, right >> 3);
+}
+
 bool VR::WantsRightGloveVisible() const
 {
+    if (const HandDrawSnap* snap = t_HandSnap; snap && snap->handsOk && bmvr::g_HandFrameOwner)
+        return snap->rightGlove;
     // Weapons (including crowbar): no gun-hand glove. Empty hands match the left.
     if (GunOutOfSight() || !m_HasHeldWeapon)
         return true;
@@ -24841,6 +24897,13 @@ void VR::BeginStereoFramePose(const Vector* body)
         m_StereoFrameHeightUnits = bmvr::g_HeightOffsetCm * 0.01f * m_VRScale;
         m_StereoFrameIpd = m_Ipd * m_IpdScale;
     }
+    {
+        const uint8_t was = m_StereoFrameGunHand;
+        m_StereoFrameGunHand = m_GunHandState.load(std::memory_order_acquire);
+        if ((m_StereoFrameGunHand & kHandEmpty) && !(was & kHandEmpty))
+            m_StereoFrameEmptySinceMs = GetTickCount();
+    }
+    EngineOffHand::t_PairHands = {};
     m_StereoFramePoseActive = true;
     EngineOffHand::LatchPair();
     UpdateScopeZoomSmooth();

@@ -2964,6 +2964,7 @@ bool BmVrGloves::DrawForEye(
         }
     }
 
+    bool gloveDrawn[2]{};   // for the trace
     for (int i = 0; i < 2; ++i)
     {
         const bool rightHand = (i == 1);
@@ -2981,9 +2982,9 @@ bool BmVrGloves::DrawForEye(
         // empty hands: the right glove shows then and no gun is drawn).
         if (!rightHand)
         {
-            const unsigned fromGun = MagReload::g_SupportHandFromGunMs.load(std::memory_order_relaxed);
+            const bool fromGun = g_Game && g_Game->m_VR && g_Game->m_VR->LeftHandFromGun(stereoEye);
             const bool emptyHands = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible();
-            if (fromGun != 0 && GetTickCount() - fromGun < 150 && !emptyHands)
+            if (fromGun && !emptyHands)
             {
                 g_OffGloveHiddenMs = GetTickCount() ? GetTickCount() : 1;
                 NoteHandOnController(0, pair[0].asset, pair[0].palette, nullptr, *origins[0], *angles[0], sourceUnitsPerMeter, scale);
@@ -4027,7 +4028,7 @@ bool BmVrGloves::DrawForEye(
                 EngineOffHand::Publish(rightHand ? 1 : 0, rel, doorHeld ? EngineOffHand::kDoorHandle : knob ? EngineOffHand::kXbowKnob
                     : gunWrist ? EngineOffHand::kGunWrist : magHeld ? EngineOffHand::kGunMag : EngineOffHand::kController);
             }
-            if (EngineOffHand::DrawnRecently(rightHand ? 1 : 0))
+            if (g_Game && g_Game->m_VR && g_Game->m_VR->HandDrawnByGame(rightHand ? 1 : 0, stereoEye))
             {
                 NoteHandDrawSource(rightHand ? 1 : 0, true);
                 // On the wrist the game drew, where it is fresh (else the glove's, set above).
@@ -4090,6 +4091,7 @@ bool BmVrGloves::DrawForEye(
             continue;
         }
         drew = true;
+        gloveDrawn[i] = true;
         // Sleeve cuff on the glove's wrist (same palette, world and light).
         for (int c = 0; c < 2; ++c)
         {
@@ -4107,6 +4109,9 @@ bool BmVrGloves::DrawForEye(
             }
         }
     }
+
+    if (g_Game && g_Game->m_VR)
+        g_Game->m_VR->TraceHandOwners(stereoEye, gloveDrawn[0], gloveDrawn[1]);
 
     if (!guideUnderGloves)
         drawReloadGuide();
@@ -4131,7 +4136,7 @@ bool BmVrGloves::DrawForEye(
         // model and its drawn bones.
         // The empty right hand drawn by the game (vr_engine_offhand.h) is the
         // same open HEV cuff: capped too (user 2026-12-02: see-through).
-        const bool engineRight = EngineOffHand::DrawnRecently(1);
+        const bool engineRight = g_Game && g_Game->m_VR && g_Game->m_VR->HandDrawnByGame(1, stereoEye);
         const bool rightGlove = g_Game && g_Game->m_VR && g_Game->m_VR->WantsRightGloveVisible() && !engineRight;
         for (int h = 0; h < 2; ++h)
         {

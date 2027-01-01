@@ -64,6 +64,18 @@ namespace EngineOffHand
         t_PairOn = true;
     }
     inline void UnlatchPair() { t_PairOn = false; }
+    // Who drew which hand in the stereo pair being recorded (game thread; cleared at its start), as eye bits (1 left eye,
+    // 2 right eye). The pair's snapshot takes it along (VR::HandDrawSnap), so the glove pass of a frame asks about that
+    // frame: with MulticoreMode the game thread is a frame ahead, and its "drawn" stamp for the next frame kept the glove
+    // away in a frame where the game had no hand yet (a frame without hands on R3, user 2026-12-29).
+    struct PairHands
+    {
+        uint8_t game[2]{};   // the game's hand in the glove's pose (NoteDrawn)
+        uint8_t gun[2]{};    // the gun model's own hand
+        uint8_t radio = 0;   // the satchel's detonator, with its own right hand
+    };
+    inline thread_local PairHands t_PairHands{};
+    inline thread_local uint8_t t_EyeBit = 0;   // the eye being recorded (0 = no stereo eye)
     // What the pose is relative to: the hand's controller (forward, right,
     // up), or the Black Mesa crossbow's lever knob while the off hand holds
     // it (knob axis, back toward the player, their cross; at the grip point):
@@ -171,6 +183,7 @@ namespace EngineOffHand
     inline void NoteDrawn(int side)
     {
         const unsigned now = GetTickCount();
+        t_PairHands.game[side] |= t_EyeBit;
         g_DrawnMs[side].store(now ? now : 1, std::memory_order_relaxed);
         g_DrawnTick[side].store(g_FrameTick.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
@@ -201,6 +214,7 @@ namespace EngineOffHand
     inline std::atomic<bool> g_SatchelRadioSeen{ false };
     inline void NoteSatchelRadioDrawn()
     {
+        t_PairHands.radio |= t_EyeBit;
         g_SatchelRadioTick.store(g_FrameTick.load(std::memory_order_relaxed), std::memory_order_relaxed);
         g_SatchelRadioSeen.store(true, std::memory_order_relaxed);
     }

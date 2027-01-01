@@ -20364,6 +20364,16 @@ void __fastcall Hooks::dSetHeightClipModeQueued(void* ecx, void* edx, int mode)
 
 namespace
 {
+    // The gun was just put away: the glove pass has no fresh pose of a hand that was the gun's own, so its last free one
+    // for a frame or two. The mod's glove would fill in, but it is shaded unlike the game's hand.
+    bool ReadLastFreeHand(int s, float rel[EngineOffHand::kJoints][12], int& anchor)
+    {
+        bool pinned = true;
+        float shift[3];
+        return EngineOffHand::Read(s, rel, 600000u, &anchor) && anchor == EngineOffHand::kController
+            && EngineOffHand::ReadPin(s, pinned, shift, 600000u) && !pinned;
+    }
+
     // Gun put away (empty hands): the gun's model drawn with only its hands,
     // each posed by its glove (vr_engine_offhand.h). The rest of the model
     // (gun, arms) folds to a point at a drawn wrist: arm bones at their own
@@ -20387,7 +20397,8 @@ namespace
         {
             QAngle ha;
             int anchor = EngineOffHand::kController;
-            have[s] = (sideMask & (1 << s)) && EngineOffHand::Read(s, s_rel[s], 100, &anchor)
+            have[s] = (sideMask & (1 << s)) && (EngineOffHand::Read(s, s_rel[s], 100, &anchor)
+                    || (vr->JustEmptied() && ReadLastFreeHand(s, s_rel[s], anchor)))
                 && vr->HandWorldPoseForDraw(s == 1, hp[s], ha);
             if (have[s])
                 QAngle::AngleVectors(ha, &hf[s], &hr[s], &hu[s]);
@@ -21630,6 +21641,8 @@ void __fastcall Hooks::dDrawViewModelList(void* ecx, void* edx, void* list, int 
     (void)edx;
     BMVR_PROF("hook DrawViewModelList");
     const unsigned before = t_ViewmodelDraws;
+    if (m_VR)
+        EngineOffHand::t_EyeBit = static_cast<uint8_t>(m_VR->m_StereoEye == 1 || m_VR->m_StereoEye == 2 ? m_VR->m_StereoEye : 0);
     if (m_VR && flags == 0)
         m_VR->QueueHeldWaterLift();
     if (m_VR)
@@ -22077,7 +22090,9 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
         }
     }
 
-    if (isViewmodel && m_VR && m_VR->EmptyHands() && m_VR->IsGameplayEligible() && EngineInGame())
+    if (isViewmodel && m_VR)
+        EngineOffHand::t_EyeBit = static_cast<uint8_t>(m_VR->m_StereoEye == 1 || m_VR->m_StereoEye == 2 ? m_VR->m_StereoEye : 0);
+    if (isViewmodel && m_VR && m_VR->EmptyHandsForDraw() && m_VR->IsGameplayEligible() && EngineInGame())
     {
         // Gun put away: its model drawn with only its two hands, posed by the
         // gloves (vr_engine_offhand.h); else nothing (the gloves draw). A
@@ -22438,6 +22453,7 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                     {
                         const DWORD nowMs = GetTickCount();
                         MagReload::g_SupportHandFromGunMs.store(nowMs ? nowMs : 1, std::memory_order_relaxed);
+                        EngineOffHand::t_PairHands.gun[0] |= EngineOffHand::t_EyeBit;
                     }
                     else if (!std::strstr(modelName, "v_satchel"))
                     {
@@ -22735,6 +22751,8 @@ void __fastcall Hooks::dDrawModelExecute(void* ecx, void* edx, void* state, cons
                         HideRightHandBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                         MagReload::g_GunWristMs[1].store(0, std::memory_order_release);
                     }
+                    else if (modelName && !std::strstr(modelName, "v_satchel"))
+                        EngineOffHand::t_PairHands.gun[1] |= EngineOffHand::t_EyeBit;
                 }
                 else if (modelName && !std::strstr(modelName, "v_satchel"))
                 {

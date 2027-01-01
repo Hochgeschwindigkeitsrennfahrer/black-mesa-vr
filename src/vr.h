@@ -7,6 +7,7 @@
 #include "vr_virtual_stock.h"
 #include "vr_gun_pivot.h"
 #include "vr_near_clip.h"
+#include "vr_engine_offhand.h"
 #include "openvr.h"
 #include "vector.h"
 #include "openxr_bridge_protocol.h"
@@ -1169,6 +1170,11 @@ public:
     bool m_StereoFramePoseActive = false;
     QAngle m_StereoFrameAngles{};
     Vector m_StereoFrameHmdPosAbs{};
+    // What the gun hand shows, published as one value (RefreshHeldWeaponState) and latched per pair.
+    enum : uint8_t { kHandEmpty = 1, kHandNoGun = 2 };   // empty hands; no gun to see (also: none held, put away for a carry)
+    std::atomic<uint8_t> m_GunHandState{ kHandNoGun };
+    uint8_t m_StereoFrameGunHand = kHandNoGun;
+    unsigned m_StereoFrameEmptySinceMs = 0;
     bool m_StereoFrameLeftCtrlValid = false;
     bool m_StereoFrameRightCtrlValid = false;
     QAngle m_StereoFrameLeftCtrlAng{};
@@ -2208,6 +2214,10 @@ public:
         Vector gunHudShift{};
         // Sync probe: pair counter + tracking seq at capture.
         uint32_t pairId = 0, seq = 0;
+        // Who drew the hands in this pair, and whether the gun hand is the glove's (WantsRightGloveVisible).
+        bool handsOk = false;
+        EngineOffHand::PairHands hands{};
+        bool rightGlove = false;
         // Pair frame toWorld uses on the render thread (CurrentTrackFrame at capture).
         TrackFrame track{};
         // VR panel pointer: the gun-hand controller ray (UpdateSettingsPanel's)
@@ -3247,6 +3257,14 @@ public:
     // for a carry. Gun visuals (laser, ammo panel, gun-hand glove) follow
     // this; input follows m_EmptyHands.
     bool GunOutOfSight() const { return m_EmptyHands || m_GunHolsteredForCarry; }
+    // Empty hands for drawing: one answer for the whole stereo pair (BeginStereoFramePose). With MulticoreMode the switch
+    // comes from the render thread, in the middle of the pair the game thread is recording.
+    bool EmptyHandsForDraw() const;
+    bool JustEmptied() const;   // ... since less than 250 ms
+    // The glove pass: did the game draw this hand (glove role) in the frame being drawn, and did the gun's own left hand?
+    bool HandDrawnByGame(int side, int stereoEye) const;
+    bool LeftHandFromGun(int stereoEye) const;
+    void TraceHandOwners(int stereoEye, bool leftGlove, bool rightGlove) const;
     bool OnTrainControls() const { return m_OnTrainControls; }
     void UpdateWeaponMenu(bool stickClickHeld, float deltaMs);
     // In-VR settings panel (vr_settings_panel.cpp), opened from the weapon

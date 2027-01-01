@@ -965,6 +965,10 @@ namespace bmvr
     // false = glows behind objects show full bright when a sliver peeks out.
     extern bool g_GlowCountDepthFix;
     extern bool g_McHandSnapshot;
+    // Who draws each hand (gun model, game, the mod's glove) is settled per frame (EngineOffHand::PairHands). false = by the
+    // time of the last draw, as up to 98f11472: a frame without hands on R3.
+    extern bool g_HandFrameOwner;
+    extern float g_HandTrace;     // the next N eye draws log HandTrace lines
     extern bool g_SkyWaterPerEye;
     extern bool g_EyeUnderwaterWorld;
     // Eye at the water line (near plane crosses the surface): the eye view drops the engine's
