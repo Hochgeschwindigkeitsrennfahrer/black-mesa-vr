@@ -2693,6 +2693,7 @@ public:
         enum State { kNone, kOut, kArrived, kBack };
         int state = kNone;
         int index = 0;
+        bool refused = false;                // red: it comes and goes back
         double startMs = 0.0, durMs = 0.0;   // of this state
         Vector from{}, to{};                 // the item's centre where it lies, the palm
         float move[12]{};                    // world to world, 3x4 rows: from there to where it is drawn
@@ -2846,6 +2847,8 @@ public:
     mutable std::mutex m_PickupMutex;
     PickupGlow m_PickupGlow[2];             // [0] off hand, [1] gun hand; under m_PickupMutex
     int m_PickupRefused[2]{};               // pointed at, cannot be taken now; no target
+    std::atomic<int> m_PickupRefusedAt[2]{};   // the same by itself per hand: also what the other hand's outline stands for
+    int RefusedForPress(int h);             // the red item a press of that hand (0 left) is meant for, 0 = none
     std::atomic<int> m_PickupTooFar[2]{};   // a prop for both hands pointed at from too far away; no target
     std::atomic<int> m_PickupTarget[2]{};   // entity index per hand ([0] off, [1] gun hand)
     std::atomic<bool> m_PickupTargetCarry[2]{};   // that target is a carriable prop

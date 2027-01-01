@@ -573,7 +573,7 @@ void VR::UpdateHeldProps(bool& leftUse, bool& rightUse)
         if (S.pull[h] && !HeldIn(h).index)
             use[h] = false;
     for (int h = 0; h < 2; ++h)
-        if (bmvr::StashOn() && use[h] && fresh(h) && StashOnUsePress(h))
+        if (bmvr::PickupGrabOn() && use[h] && fresh(h) && StashOnUsePress(h))
         {
             use[h] = false;
             S.pull[h] = true;

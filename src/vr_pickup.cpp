@@ -41,6 +41,7 @@ namespace
     constexpr int kInUse = 0x20;            // IN_USE
     constexpr float kRayRadius = 2.f;       // aim slack at the hand
     constexpr float kConeTan = 0.16f;       // + this per unit along the aim (~9 degrees)
+    constexpr float kInsideSlack = 1.f;     // an item's centre this far out of a prop's box still lies in it
     constexpr float kAimedItemFirst = 10.f; // off the score of an item the aim line hits: before everything the hand only is near
     constexpr float kAimedKeep = 1.5f;      // ... once lit: this much further beside it (~4 cm)
     constexpr float kAimedKeepTan = 0.035f; // + this per unit along the aim (~2 degrees)
@@ -350,6 +351,30 @@ namespace
                 a = l;
         }
         return gap((a + b) * 0.5f);
+    }
+
+    // How far along the aim line the box begins, 0 = the hand is in it, -1 = missed.
+    float AimEntry(const VR::PropBox& box, const Vector& hand, const Vector& aim)
+    {
+        const FingerFit::M34 in = PropWeight::Inverse(HeavyProps::Pose(box.origin, box.angles));
+        const Vector ahead = hand + aim;
+        const FingerFit::V3 a = in.Point({ hand.x, hand.y, hand.z }), b = in.Point({ ahead.x, ahead.y, ahead.z });
+        const float from[3] = { a.x, a.y, a.z }, way[3] = { b.x - a.x, b.y - a.y, b.z - a.z };
+        const float lo[3] = { box.mins.x, box.mins.y, box.mins.z }, hi[3] = { box.maxs.x, box.maxs.y, box.maxs.z };
+        float t0 = 0.f, t1 = 1e6f;
+        for (int k = 0; k < 3; ++k)
+        {
+            if (std::fabs(way[k]) < 1e-6f)
+            {
+                if (from[k] < lo[k] || from[k] > hi[k])
+                    return -1.f;
+                continue;
+            }
+            const float u = (lo[k] - from[k]) / way[k], v = (hi[k] - from[k]) / way[k];
+            t0 = std::max(t0, std::min(u, v));
+            t1 = std::min(t1, std::max(u, v));
+        }
+        return t0 <= t1 ? t0 : -1.f;
     }
 
     int IntField(void* ent, const void* map, const char* name, int fallback)
@@ -1010,6 +1035,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     int target[2]{}, refused[2]{}, tooFar[2]{};
     bool carry[2]{};
     float nearness[2]{}, farBy[2]{};
+    char passed[2][96]{};   // for the log: items that were better and why not
     for (int s = 0; s < 2; ++s)
     {
         const int hand = (s == 0) != bmvr::g_LeftHanded ? 0 : 1;
@@ -1028,9 +1054,11 @@ void VR::UpdatePickupTargets(const Vector& body)
         {
             const PickupCand* c;
             float score, dist;
+            bool boxed, hit;   // hit: a prop the aim line goes through
+            PropBox box;
         };
-        Scored best[8];
-        int nb = 0;
+        static std::vector<Scored> best;   // game thread
+        best.clear();
         for (const PickupCand& c : m_PickupCands)
         {
             if ((c.carry && !carryFor[s]) || c.index == hands.IndexOf(InHands::By::Gun))
@@ -1049,34 +1077,57 @@ void VR::UpdatePickupTargets(const Vector& body)
                 continue;
             const float along = d.Dot(f);
             const float perp = (d - f * along).Length();
-            const bool touch = dist < c.radius + kTouchReach;
+            // At its box, not its ball: a supply crate's ball is 70 cm round, so a hand over an open one counted as touching it
+            // and what lay in it came second (player report 2027-01-01).
+            PropBox itemBox;
+            const bool boxed = ServerPropBox(c.server, itemBox);
+            const bool touch = dist < c.radius + kTouchReach
+                && (!boxed || HeavyProps::Gap({ pos[s].x, pos[s].y, pos[s].z }, itemBox) < kTouchReach);
             const float allowed = (c.radius + kRayRadius + std::max(along, 0.f) * kConeTan) * (lit ? kKeepLit : 1.f);
             if (!touch && (along < 0.f || perp > allowed))
                 continue;
             float score = touch ? dist * 0.01f : perp / allowed + dist / reach * 0.5f;
+            // Props the aim line hits: the first one. By their middles the biggest won, the crate under the lid pointed at.
+            const float at = c.carry && boxed ? AimEntry(itemBox, pos[s], f) : -1.f;
+            if (at >= 0.f && !touch)
+                score = std::min(score, at / reach * 0.5f);
             if (c.index == prev || (!prev && c.index == m_PickupTooFar[s].load(std::memory_order_relaxed)))
                 score *= 0.7f;   // keep the item already lit against a neighbour
             // Aimed at an item (health, ammo, a weapon): that one, also with props around the hand, which count as touched and
             // came first whatever the aim (user 2026-12-28: a smashed crate's boards before what was in it).
             // Once lit it stays so until the aim is clearly off it, also with the hand on top of it: no flicker at the edge.
             const float slack = kRayRadius + (lit ? kAimedKeep + std::max(along, 0.f) * kAimedKeepTan : 0.f);
-            PropBox itemBox;   // not its ball: a health kit is 17 x 16 x 4
-            if (!c.carry && !IsEmptyMagazine(c.index)
-                && (ServerPropBox(c.server, itemBox) ? AimGap(itemBox, pos[s], f, dist + c.radius) <= slack : along > 0.f && perp <= c.radius + slack))
+            if (!c.carry && !IsEmptyMagazine(c.index)   // by its box, not its ball: a health kit is 17 x 16 x 4
+                && (boxed ? AimGap(itemBox, pos[s], f, dist + c.radius) <= slack : along > 0.f && perp <= c.radius + slack))
                 score -= kAimedItemFirst;
-            const Scored sc{ &c, score, dist };
-            if (nb < 8)
-                best[nb++] = sc;
-            else
-            {
-                Scored* worst = std::max_element(best, best + nb, [](const Scored& a, const Scored& b) { return a.score < b.score; });
-                if (sc.score < worst->score)
-                    *worst = sc;
-            }
+            best.push_back({ &c, score, dist, boxed, at >= 0.f, itemBox });
         }
-        std::sort(best, best + nb, [](const Scored& a, const Scored& b) { return a.score < b.score; });
+        // An open crate is pointed into, not at. What lies in a prop goes before that prop: another prop (the crate's lid, half
+        // in it) where it is pointed at, an item wherever in the cone, also before the other props in there.
+        auto liesIn = [](const Scored& a, const Scored& b) {
+            return b.c->carry && b.boxed && a.c != b.c && (!a.c->carry || a.c->radius < b.c->radius)
+                && HeavyProps::Gap({ a.c->centre.x, a.c->centre.y, a.c->centre.z }, b.box) <= kInsideSlack;
+        };
+        for (Scored& prop : best)
+            if (prop.hit)
+                for (const Scored& crate : best)
+                    if (crate.score <= prop.score && liesIn(prop, crate))
+                        prop.score = crate.score - 0.001f;
+        for (Scored& item : best)
+            if (!item.c->carry && !IsEmptyMagazine(item.c->index))
+                for (const Scored& crate : best)
+                    if (liesIn(item, crate))
+                        for (const Scored& prop : best)
+                            if (prop.score <= item.score && (&prop == &crate || (prop.c->carry && liesIn(prop, crate))))
+                                item.score = prop.score - 0.001f;
+        const int nb = std::min(static_cast<int>(best.size()), 8);
+        std::partial_sort(best.begin(), best.begin() + nb, best.end(), [](const Scored& a, const Scored& b) { return a.score < b.score; });
         // The best one the hand can see (no wall between): at most eight traces, and one or two for the hand itself.
         const Vector sight = nb ? SightStart(m_Game, head, pos[s]) : pos[s];
+        auto pass = [&](int index, const char* why) {
+            const size_t n = std::strlen(passed[s]);
+            std::snprintf(passed[s] + n, sizeof(passed[s]) - n, "%s%d %s", n ? ", " : "; before it: ", index, why);
+        };
         for (int i = 0, seen = 0; i < nb && seen < 4; ++i)
         {
             const PickupCand& c = *best[i].c;
@@ -1091,7 +1142,11 @@ void VR::UpdatePickupTargets(const Vector& body)
             const bool boxed = ServerPropBox(c.server, box);
             if (!Sees(m_Game, sight, c.centre, boxed ? &box : nullptr, c.centre, c.radius)
                 && !(boxed && Sees(m_Game, sight, AimedPoint(box, pos[s], f, c.centre), &box, c.centre, c.radius)))
+            {
+                if (!c.carry)
+                    pass(c.index, "not in sight");
                 continue;
+            }
             if (far_)
             {
                 tooFar[s] = c.index;
@@ -1112,6 +1167,7 @@ void VR::UpdatePickupTargets(const Vector& body)
                 if (!(bmvr::StashOn() && IsEmptyMagazine(c.index))
                     && (!map || c.index == m_PickupLeftIndex || !PickupWouldTake(c.server, FindField(map, "m_pfnTouch", kFieldFunction))))
                 {
+                    pass(c.index, "no use for it");
                     if (!refused[s] && map && !hands.Has(c.index))
                     {
                         refused[s] = c.index;
@@ -1130,6 +1186,8 @@ void VR::UpdatePickupTargets(const Vector& body)
     // did nothing on a prop that was lit, user 2026-12-27.)
     const bool same = target[0] && target[0] == target[1];
     // Shown in red, only where nothing can be taken.
+    for (int s = 0; s < 2; ++s)
+        m_PickupRefusedAt[s].store(target[s] ? 0 : refused[s], std::memory_order_release);
     for (int s = 0; s < 2; ++s)
         if (target[s] || refused[s] == target[1 - s])
             refused[s] = 0;
@@ -1282,7 +1340,7 @@ void VR::UpdatePickupTargets(const Vector& body)
         const bool far_ = !target[s] && shown == tooFar[s];
         g.tooFar = far_ ? farBy[s] : 0.f;
         g.carry = carry[s] || far_;
-        g.refused = !target[s] && shown == refused[s] || IsEmptyMagazine(shown);
+        g.refused = !target[s] && (shown == refused[s] || (shown == flying[s] && m_PickupFlight[s].refused)) || IsEmptyMagazine(shown);
         PropBox box;
         g.bothHands = g.carry && PropHandsFor(shown, box) == PropHands::Both;
         if (static int s_logged = 0, s_logs = 0; g.bothHands && shown != s_logged && s_logs < 40)
@@ -1360,8 +1418,8 @@ void VR::UpdatePickupTargets(const Vector& body)
             if (target[s] && s_logs < 60)
             {
                 ++s_logs;
-                Game::logMsg("Pickup target (%s hand): entity %d %s%s, nearness %.2f", s == 0 ? "off" : "gun", target[s],
-                    glow[s].model, carry[s] ? " (carry)" : "", nearness[s]);
+                Game::logMsg("Pickup target (%s hand): entity %d %s%s, nearness %.2f%s", s == 0 ? "off" : "gun", target[s],
+                    glow[s].model, carry[s] ? " (carry)" : "", nearness[s], passed[s]);
                 if (!carry[s])
                     LogBetween(m_Game, pos[s], target[s]);
             }
@@ -1398,6 +1456,24 @@ bool VR::PropMayBeUsed(int h, int index) const
     return !canBeLit || HandTakesProp(h, index, PropAsk::Grip);
 }
 
+// A red item, with nothing there that can be taken: it comes to the hand all the same (user 2027-01-02: only what the game's own
+// Use happened to reach did, which felt broken). Not when the hand points at a button, a door or the like: Use is for that.
+int VR::RefusedForPress(int h)
+{
+    const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+    const int index = m_PickupRefusedAt[s].load(std::memory_order_acquire);
+    if (!index || m_PickupTarget[s].load(std::memory_order_acquire))
+        return 0;
+    if (g_LastLit[s].load(std::memory_order_relaxed) && GetTickCount() - g_LastLitMs[s].load(std::memory_order_relaxed) <= kLitGraceMs)
+        return 0;   // the squeeze moved the aim off something that can be taken
+    const int aim = HandAimEntityIndex(h == 0, nullptr);
+    int caps = 0;
+    if (aim && aim != index && ServerUseCaps(m_Game->ServerEntityByIndex(aim), caps) && (caps & 0x70)   // any kind of Use
+        && std::none_of(m_PickupCands.begin(), m_PickupCands.end(), [&](const PickupCand& c) { return c.index == aim; }))
+        return 0;
+    return index;
+}
+
 bool VR::PickupOnUsePress(bool left)
 {
     if (!bmvr::PickupGrabOn() || PlayerDead())
@@ -1405,13 +1481,16 @@ bool VR::PickupOnUsePress(bool left)
     const bool off = left != bmvr::g_LeftHanded;   // the targets are by role: [0] off, [1] gun hand
     int s = off ? 0 : 1;
     int index = m_PickupTarget[s].load(std::memory_order_acquire);
+    const int red = index ? 0 : RefusedForPress(left ? 0 : 1);
+    if (red)
+        index = red;
     // Use pressed on the hand that points at nothing: the item the other one lit (what glows can be taken).
     if (!index && !m_PickupTargetCarry[1 - s].load(std::memory_order_relaxed))
     {
         s = 1 - s;
         index = m_PickupTarget[s].load(std::memory_order_acquire);
     }
-    bool carry = m_PickupTargetCarry[s].load(std::memory_order_relaxed);
+    bool carry = !red && m_PickupTargetCarry[s].load(std::memory_order_relaxed);
     if (const int own = off ? 0 : 1, last = g_LastLit[own].load(std::memory_order_relaxed); !index && last
         && GetTickCount() - g_LastLitMs[own].load(std::memory_order_relaxed) <= kLitGraceMs)
     {
@@ -1466,6 +1545,7 @@ bool VR::PickupOnUsePress(bool left)
         if (c.index == index && CandLives(c))
         {
             f.index = index;
+            f.refused = red != 0;
             f.from = c.centre;
             ClassName(c.server, cls);
         }
@@ -1488,8 +1568,8 @@ bool VR::PickupOnUsePress(bool left)
     f.move[0] = f.move[5] = f.move[10] = 1.f;
     static int s_logs;
     if (s_logs++ < 40)
-        Game::logMsg("Pickup: entity %d (%s) flies to the %s hand, %.0f u in %.0f ms%s", index, cls, s == 0 ? "off" : "gun",
-            (f.to - f.from).Length(), f.durMs, (s == 0) == off ? "" : ", Use pressed on the other hand");
+        Game::logMsg("Pickup: entity %d (%s) flies to the %s hand, %.0f u in %.0f ms%s%s", index, cls, s == 0 ? "off" : "gun",
+            (f.to - f.from).Length(), f.durMs, (s == 0) == off ? "" : ", Use pressed on the other hand", red ? ", red" : "");
     std::lock_guard<std::mutex> lock(m_PickupMutex);
     m_PickupFlight[s] = f;
     m_PickupFlightEnt[s].store(index, std::memory_order_release);
@@ -1739,17 +1819,23 @@ void VR::StandInServerTick(void* player, double now)
 }
 
 // Use pressed with an item lit for that hand: into the hand with it. False = not one of these, taken at once as before.
+// A red one too, also with "Both": it can be held and let go, its place for putting away says no.
 bool VR::StashOnUsePress(int h)
 {
     int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
     int index = m_PickupTarget[s].load(std::memory_order_acquire);
+    const int red = index ? 0 : RefusedForPress(h);
+    if (red)
+        index = red;
+    else if (!bmvr::StashOn())
+        return false;
     // Lit for the other hand only: the hand that presses gets it (user 2026-12-26: it flew to the other one and was used).
     if (!index && (s == 0 || m_EmptyHands || !m_HasHeldWeapon) && !HandsNow().Full(h))
     {
         s = 1 - s;
         index = m_PickupTarget[s].load(std::memory_order_acquire);
     }
-    if (!index || m_PickupTargetCarry[s].load(std::memory_order_relaxed) || m_StashPull || m_StashWait)
+    if (!index || (!red && m_PickupTargetCarry[s].load(std::memory_order_relaxed)) || m_StashPull || m_StashWait)
         return false;
     void* ent = m_Game->ServerEntityByIndex(index);
     void* player = ServerPlayer(m_Game);
@@ -1759,7 +1845,7 @@ bool VR::StashOnUsePress(int h)
     ClassName(ent, cls);
     const StashPlace place = ItemStashPlace(index);
     const DroppedGun::Def* dropped = DroppedGun::Of(cls);
-    if (dropped && !(OwnsWeapon(player, dropped->weapon, m_Game) && AmmoZoneName()))
+    if (dropped && !(bmvr::StashOn() && OwnsWeapon(player, dropped->weapon, m_Game) && AmmoZoneName()))
         dropped = nullptr;
     // Its magazine or shells come straight out of the lying gun.
     if (dropped)
@@ -1780,8 +1866,8 @@ bool VR::StashOnUsePress(int h)
         // The same magazine, whether out of a gun or off the floor.
         if (!std::strcmp(cls, "item_ammo_mp5") || !std::strcmp(cls, "item_ammo_glock") || !std::strcmp(cls, "item_ammo_crossbow"))
             NotePulledMag(index, ent);
-        Game::logMsg("Put away: entity %d (%s) into the %s hand, goes to the %s", index, cls, h == 0 ? "left" : "right",
-            place == StashPlace::Pouch ? "ammo pouch" : "chest");
+        Game::logMsg("Put away: entity %d (%s) into the %s hand, goes to the %s%s", index, cls, h == 0 ? "left" : "right",
+            place == StashPlace::Pouch ? "ammo pouch" : "chest", red ? " (red: no use for it now)" : "");
     }
     m_PickupSuppressIndex.store(index, std::memory_order_relaxed);
     m_PickupSuppressMs.store(GetTickCount(), std::memory_order_relaxed);
@@ -1791,6 +1877,8 @@ bool VR::StashOnUsePress(int h)
         EndPickupGlowNow(1 - s);
     }
     EndPickupGlowNow(s);
+    if (red)
+        return true;   // no hint where to put it
     if (place == StashPlace::Chest)
         ShowUsageHint(UsageHint::StashHealth, "PUT AWAY AT YOUR CHEST");
     else if (place == StashPlace::Pouch && !IsEmptyMagazine(index))
