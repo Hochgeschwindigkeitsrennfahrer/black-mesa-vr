@@ -44,6 +44,7 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace
@@ -9097,6 +9098,28 @@ namespace
         z.fist = m.fist;
     }
 
+    // Row of a model path in kModels, or -1, remembered per name in the game's memory. The name is kept and compared: after a
+    // map change or a load the same address can hold another one. Not guarded (a game string). Game thread.
+    int ButtonModelOf(const char* model)
+    {
+        struct Known { char name[128]; int row; };
+        static std::unordered_map<const char*, Known> s_known;
+        if (const auto it = s_known.find(model); it != s_known.end() && std::strcmp(it->second.name, model) == 0)
+            return it->second.row;
+        const size_t len = strnlen(model, 260);
+        const int row = bmvr::buttonmodels::Of(model, len);
+        Known k{};
+        if (len < sizeof(k.name))
+        {
+            std::memcpy(k.name, model, len);
+            k.row = row;
+            if (s_known.size() > 4096)
+                s_known.clear();
+            s_known[model] = k;
+        }
+        return row;
+    }
+
     // A prop entity's button model (kModels index), origin and angles; false
     // when it is no prop with a known button model (any more).
     bool ReadButtonModelProp(Game* game, int index, ButtonModelProp& out)
@@ -9112,7 +9135,7 @@ namespace
             || !ReadBytes(ent, FieldOf(map, "m_vecAbsOrigin", kFieldPositionVector), &p.origin, 12)
             || !ReadBytes(ent, FieldOf(map, "m_angAbsRotation", kFieldVector), ang, 12))
             return false;
-        BMVR_TRY { p.model = bmvr::buttonmodels::Of(model, strnlen(model, 260)); }
+        BMVR_TRY { p.model = ButtonModelOf(model); }
         __except (EXCEPTION_EXECUTE_HANDLER) { p.model = -1; }
         if (p.model < 0 || !std::isfinite(p.origin.x) || !std::isfinite(p.origin.y) || !std::isfinite(p.origin.z))
             return false;

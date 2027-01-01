@@ -27,7 +27,6 @@
 namespace
 {
     constexpr DWORD kRecoverDelayMs = 1500;
-    constexpr DWORD kHealthyIntervalMs = 2000;
     constexpr DWORD kRestartGapMs = 60000;
     constexpr DWORD kDsPlaying = 0x00000001;
     constexpr DWORD kDsLost = 0x00000002;
@@ -97,9 +96,6 @@ namespace
         ~Lock() { LeaveCriticalSection(&Mu()); }
     };
 
-    wchar_t g_stableEndpoint[512]{};
-    DWORD g_stableEndpointMs = 0;
-    bool g_stableEndpointOk = false;
     Loss g_loss{};
     bool g_recoverPending = false;
     DWORD g_recoverNotBefore = 0;
@@ -488,37 +484,6 @@ namespace
             return false;
         return v != 0;
     }
-
-    bool ReadDefaultEndpoint(wchar_t* out, size_t outChars)
-    {
-        if (!out || outChars < 2)
-            return false;
-        out[0] = L'\0';
-        ComUse com;
-        if (!com.ok)
-            return false;
-        IMMDeviceEnumerator* en = nullptr;
-        IMMDevice* dev = nullptr;
-        if (FAILED(CoCreateInstance(
-                __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                __uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&en))) || !en)
-            return false;
-        const HRESULT hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev);
-        Release(en);
-        if (FAILED(hr) || !dev)
-            return false;
-        LPWSTR id = nullptr;
-        const HRESULT idHr = dev->GetId(&id);
-        Release(dev);
-        if (FAILED(idHr) || !id || !id[0])
-        {
-            CoTaskMemFree(id);
-            return false;
-        }
-        wcsncpy_s(out, outChars, id, _TRUNCATE);
-        CoTaskMemFree(id);
-        return out[0] != L'\0';
-    }
 }
 
 void VR::NoteAudioFocusTransition(bool activated)
@@ -559,28 +524,7 @@ void VR::TickAudioFocusRecover()
     }
 
     if (!pending)
-    {
-        if (!AppActivated())
-            return;
-        DWORD lastMs = 0;
-        {
-            Lock lock;
-            lastMs = g_stableEndpointMs;
-        }
-        // The attempt counts, not the success: without a sound device it asked Windows again every frame (0.1 ms).
-        static DWORD s_triedMs = 0;
-        if ((lastMs != 0 && now - lastMs < kHealthyIntervalMs) || (s_triedMs != 0 && now - s_triedMs < kHealthyIntervalMs))
-            return;
-        s_triedMs = now ? now : 1;
-        wchar_t endpoint[512]{};
-        if (!ReadDefaultEndpoint(endpoint, 512))
-            return;
-        Lock lock;
-        wcsncpy_s(g_stableEndpoint, endpoint, _TRUNCATE);
-        g_stableEndpointOk = true;
-        g_stableEndpointMs = now;
         return;
-    }
 
     if (now < g_recoverNotBefore || !AppActivated())
         return;
@@ -630,12 +574,7 @@ void VR::TickAudioFocusRecover()
     bool wasPlaying = false;
     {
         Lock lock;
-        if (g_stableEndpointOk && g_stableEndpointMs != 0 && now - g_stableEndpointMs < 15000)
-        {
-            wcsncpy_s(baselineEp, g_stableEndpoint, _TRUNCATE);
-            baselineOk = true;
-        }
-        else if (loss.snap.endpointOk)
+        if (loss.snap.endpointOk)   // the device when the focus was lost
         {
             wcsncpy_s(baselineEp, loss.snap.endpoint, _TRUNCATE);
             baselineOk = true;
