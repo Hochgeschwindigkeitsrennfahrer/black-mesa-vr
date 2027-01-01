@@ -2811,6 +2811,10 @@ public:
     void NoteEmptiedGun(int index, void* server);
     // False when the game would leave it lying now (full health, full ammo, switched off).
     bool PickupWouldTake(void* server, int touchOff) const;
+    // The gun on Blue Shift's armory counter: a prop to the game, its button gives it (vr_valves.cpp). The button while `server`
+    // is that prop and can be taken, else nullptr.
+    void* CounterGunButton(void* server) const;
+    bool TakeCounterGun(void* server, void* player);
     // The gun in use has its magazine out and the game's reload has not paid for the next one yet (it waits for a round left
     // in the chamber): the rounds it will take from the reserve count as room for ammo. As in the flat game, where Reload
     // takes them at once (user 2026-12-26, crossbow: full reserve, no magazine picked up until the next one was in).

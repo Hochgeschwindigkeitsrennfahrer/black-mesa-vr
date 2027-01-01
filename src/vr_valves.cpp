@@ -8751,6 +8751,15 @@ namespace
         return NameHas(ent, map, "func_lobby_alarm");
     }
 
+    // Blue Shift's first gun (bs_c1m0a): the Glock the guard lays on the armory counter is a prop (armory_glock); what gives it
+    // is an invisible button that hangs 12 to 17 units above it. The prop is the item to point at (VR::CounterGunButton), its
+    // button takes no finger and always works by Use (player report 2027-01-02: "could not be picked up").
+    std::atomic<int> g_CounterGunButton{ 0 };
+    bool IsCounterGunButton(void* ent, const void* map)
+    {
+        return ClassIs(map, "CBaseButton") && NameHas(ent, map, "armory_wpn_btn");
+    }
+
     bool ReadButtonAnySize(Game* game, int index, ButtonInfo& out)
     {
         void* ent = game->ServerEntityByIndex(index);
@@ -10018,6 +10027,31 @@ void VR::JammedCrowbarStep(void* player)
         s_pulled = -1;
 }
 
+void* VR::CounterGunButton(void* server) const
+{
+    const int index = g_CounterGunButton.load(std::memory_order_acquire);
+    if (!index || !server || !m_Game)
+        return nullptr;
+    const void* map = DataMapOf(server);
+    const char* name = nullptr;
+    if (!map || !ReadBytes(server, FieldOf(map, "m_iName", kFieldString), &name, 4) || !name || SafeString(name) != "armory_glock")
+        return nullptr;
+    // Locked until the guard has laid it down.
+    void* button = m_Game->ServerEntityByIndex(index);
+    const void* bm = button ? DataMapOf(button) : nullptr;
+    bool locked = true;
+    return bm && IsCounterGunButton(button, bm) && ReadBytes(button, FieldOf(bm, "m_bLocked", kFieldBoolean), &locked, 1) && !locked ? button : nullptr;
+}
+
+bool VR::TakeCounterGun(void* server, void* player)
+{
+    void* button = CounterGunButton(server);
+    if (!button || !player)
+        return false;
+    SendUse(button, player);
+    return true;
+}
+
 void VR::PhysicalButtonServerTick(void* player)
 {
     static std::vector<int> s_usables;   // ReadUsable's, for UsableAhead
@@ -10082,6 +10116,7 @@ void VR::PhysicalButtonServerTick(void* player)
         const std::vector<Vector> wheels = [&] { BMVR_PROF("button scan: wheels"); return WheelProps(m_Game); }();
         const std::vector<Pane> panes = bmvr::ButtonsByHand() ? BreakablePanes(m_Game) : std::vector<Pane>{};
         const std::vector<ButtonModelProp> modelProps = bmvr::ButtonsByHand() ? ButtonModelProps(m_Game) : std::vector<ButtonModelProp>{};
+        int counterGun = 0;
         {
         BMVR_PROF("button scan: entities");
         for (int i = 1; i < kMaxEdicts; ++i)
@@ -10102,6 +10137,8 @@ void VR::PhysicalButtonServerTick(void* player)
                     s_chargers.push_back(i);
                 continue;
             }
+            if (const void* map = ent && !counterGun ? DataMapOf(ent) : nullptr; map && IsCounterGunButton(ent, map))
+                counterGun = i;
             if (!bmvr::ButtonsByHand())   // chargers stay on without it
                 continue;
             if (!ent || !ReadButtonAnySize(m_Game, i, b) || HandOnly(ent)
@@ -10143,6 +10180,7 @@ void VR::PhysicalButtonServerTick(void* player)
         }
         }
         ZonesToNearestButton(m_Game, s_modelZones);
+        g_CounterGunButton.store(counterGun, std::memory_order_release);
         {
             int n = 0;
             auto add = [&](int index) {
@@ -10150,7 +10188,7 @@ void VR::PhysicalButtonServerTick(void* player)
                     g_HandButton[n++].store(e, std::memory_order_relaxed);
             };
             for (int index : s_buttons)
-                if (void* ent = m_Game->ServerEntityByIndex(index); ent && !IsLobbyAlarm(ent, DataMapOf(ent)))
+                if (void* ent = m_Game->ServerEntityByIndex(index); ent && !IsLobbyAlarm(ent, DataMapOf(ent)) && index != counterGun)
                     add(index);
             for (const ModelZone& z : s_modelZones)
                 add(z.button);
@@ -10263,6 +10301,11 @@ void VR::PhysicalButtonServerTick(void* player)
     for (int index : s_buttons)
     {
         ButtonInfo b;
+        if (index == g_CounterGunButton.load(std::memory_order_relaxed))
+        {
+            passBoxes.push_back(index);   // nothing is drawn there
+            continue;
+        }
         if (ReadButton(m_Game, index, b) && ButtonDistance(b, playerPos) < kButtonNearHu)
         {
             b.big = IsBigButton(b);

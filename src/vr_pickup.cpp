@@ -738,6 +738,8 @@ int VR::AmmoRoomNow(void* player, int type) const
 
 bool VR::PickupWouldTake(void* server, int touchOff) const
 {
+    if (CounterGunButton(server))
+        return true;
     PickupTaker taker;
     void* player = ServerPlayer(m_Game);
     const void* map = nullptr;
@@ -2593,6 +2595,13 @@ void VR::TakePickup(void* player, int index, int s)
     }
     else if (MarkedStandIn(ent))
         return;
+    if (TakeCounterGun(ent, player))
+    {
+        m_PickupResult[s].store(1, std::memory_order_release);
+        Buzz(bmvr::haptics::Ev::Pickup, left != bmvr::g_LeftHanded ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+        Game::logMsg("Pickup by pointing (%s hand): the gun on the counter (entity %d) taken, its button pressed", left ? "off" : "gun", index);
+        return;
+    }
     const void* entMap = ent ? DataMapOf(ent) : nullptr;
     const int touchOff = entMap ? FindField(entMap, "m_pfnTouch", kFieldFunction) : -1;
     PickupTaker taker;

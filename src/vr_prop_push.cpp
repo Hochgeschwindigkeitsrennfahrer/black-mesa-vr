@@ -498,12 +498,13 @@ void VR::RefreshNearbyEntities(const Vector& body)
                 if (ReadAt(server, f.phys, phys))
                     KitWatch(e, server, phys);
             }
-            if (pickupNear && f.touch > 0)
+            const bool counterGun = pickupNear && CounterGunButton(server);
+            if (pickupNear && (f.touch > 0 || counterGun))
             {
                 PickupTaker taker;
                 const char* cls = nullptr;
-                if (FindPickupTaker(server, f.touch, taker)
-                    && !(ReadAt(server, f.classname, cls) && cls && std::strcmp(cls, "item_suit") == 0))
+                if (counterGun || (FindPickupTaker(server, f.touch, taker)
+                    && !(ReadAt(server, f.classname, cls) && cls && std::strcmp(cls, "item_suit") == 0)))
                 {
                     PickupCand c;
                     c.client = ent;
