@@ -31886,6 +31886,22 @@ void VR::UpdateMagReload(uint32_t& buttons)
         && (gripEdge || (gripDown && s_gripEdgeMs && now - s_gripEdgeMs < 400));
     bool boltGrab = g_BoltGrab.load();
 
+    // A squeeze at the ammo pouch while the gun has no room (`full`): the same "no" as for an item that does not fit there
+    // (user 2027-01-01). Not one that takes something else: the gun, a part of it, a prop, a rung, a valve.
+    auto refuseAtPouch = [&](bool full, const char* why) {
+        const int h = offLeft ? 0 : 1;
+        if (!full || !gripEdge || w.mag == kInHand || g_SqueezeSpent.load() || TwoHandGripSqueezed() || OffHandSqueezeIsGuns()
+            || m_SqueezeTakesPart || m_SqueezeTakesGrip.load(std::memory_order_relaxed)
+            || m_GripAtProp[h].load(std::memory_order_acquire) || HandHoldsProp(offLeft)
+            || m_LadderTouch[h].load(std::memory_order_acquire) || m_ValveTouch[h].load(std::memory_order_acquire)
+            || m_WeaponMenuOpen || m_SettingsOpen || !OffHandTrackingValid() || !LeftHandInAmmoZone())
+            return;
+        RefuseHaptic(OffHandRole());
+        static int s_logs;
+        if (s_logs++ < 40)
+            Game::logMsg("Mag reload: %s takes no ammo from the pouch now (%s; clip %d, reserve %d)", def.name, why, clip, reserve);
+    };
+
     // Left hip: mirror of the right-hand pistol holster zone.
     auto atLeftHip = [&]() -> bool {
         if (!m_HmdPoseValid || !OffHandTrackingValid())
@@ -31948,6 +31964,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         s_lastNeed = need;
         s_lastRounds = rounds;
         m_AmmoGrabReady = w.mag == kEmpty && rounds != 0;
+        refuseAtPouch(w.mag != kEmpty, "loaded");
         if (w.mag == kEmpty && gripEdge && atLeftHip() && rounds == 0)
             outOfAmmo("rocket");
         else if (const bool held = w.mag == kEmpty && TakeHeldMagazineForGun(weapon);
@@ -32093,6 +32110,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         const int tubeCap = def.maxClip + (bmvr::g_ChamberPlusOne && shotgunChambered ? 1 : 0);
         m_AmmoGrabReady = !boltGrab && w.mag != kInHand && w.shells < tubeCap
             && !(tubeRounds >= 0 && w.shells >= tubeRounds);
+        refuseAtPouch(!boltGrab && w.shells >= tubeCap, "tube full");
         if (!boltGrab && handOnPump && w.mag != kInHand)
         {
             boltGrab = true;
@@ -32407,6 +32425,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
             }
         }
         m_AmmoGrabReady = !emptiesIn && w.mag == kEmpty && s_phase == 2 && gameRounds != 0;
+        refuseAtPouch(emptiesIn || w.mag != kEmpty, emptiesIn ? "empties in the cylinder" : "cylinder closed");
         if (emptiesIn && gripEdge && atLeftHip())
         {
             static int s_log;
@@ -32576,6 +32595,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         && (w.chambered ? (bmvr::g_ActionGrabAnyTime && BoltWins())
             : (RackWins() || XbowHandleFirst()));
     m_SqueezeTakesPart = magInReach || boltInReach;
+    refuseAtPouch(w.mag != kEmpty, "magazine in");
     // Single round: nothing to eject (a loaded bolt stays on the rail).
     if (!def.singleShot && (w.mag == kLoaded || w.mag == kDry) && reload && !s_reloadWas)
     {
