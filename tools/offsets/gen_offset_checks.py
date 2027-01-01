@@ -105,7 +105,7 @@ MODULES = {
         kMaterialSystemFindMaterialRva kMaterialSystemFindTextureRva kCMaterialVarGetTextureValueRva
         kCMaterialVarSetMatrixValueRva kCMaterialVarGetMatrixValueRva kCMaterialIsPrecachedRva kCMaterialPrecacheRva
         kCMaterialArtificialAddRefRva kCMaterialGetRealTimeVersionRva kCMaterialQueueFriendlyGetRealTimeVersionRva
-        kMatQueuedVertexStackMaxPushInsnRva''',
+        kMatQueuedVertexStackMaxPushInsnRva kMatCallQueueStackMaxPushInsnRva''',
     'vphysics': 'kCPhysicsObject_SetVelocity_VPhysics kCPhysicsObject_SetPosition_VPhysics kCPhysicsObject_GetPosition_VPhysics kCPhysicsObject_GetVelocity_VPhysics'
         ' kCPhysicsObject_IsMoveable_VPhysics kCPhysicsObject_EnableMotion_VPhysics kCPhysicsObject_RecheckCollisionFilter_VPhysics kCPhysicsObject_GetMass_VPhysics kCPhysicsObject_ApplyForceOffset_VPhysics',
     'datacache': 'kMdlCacheGetStudioHdrRva kMdlCacheGetHardwareDataRva kStudioCacheVertexDataRva',
@@ -159,7 +159,8 @@ DEBUG_ONLY = set('''kEngineWorldBatchRva kEngineWorldStaticMeshesRva
 MOD_PATCHED = {'kReloadOrSwitchNoAutoSwitchInsn_Server': (0,), 'kBmWeaponEquipSwitchJeInsn_Server': (0,),
                'kShotgunEmptyHevPushInsn_Server': (0, 1),
                'kCanSwitchToAmmoJneInsn_Server': (0,), 'kDefaultDeployAmmoJneInsn_Server': (0,),
-               'kMatQueuedVertexStackMaxPushInsnRva': (1, 2, 3, 4)}
+               'kMatQueuedVertexStackMaxPushInsnRva': (1, 2, 3, 4),
+               'kMatCallQueueStackMaxPushInsnRva': (1, 2, 3, 4)}
 # Constants in offsets.h that are game values, not offsets (flags, limits >= 0x10000): skipped.
 NOT_OFFSETS = {'kBoneUsedByAnything'}
 # Mid-function addresses (an instruction or a return address, not a function start).

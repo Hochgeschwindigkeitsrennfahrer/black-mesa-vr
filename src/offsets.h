@@ -1455,6 +1455,9 @@ public:
     // max prints "AllocVertices( %d, %d ) on %p failed" and writes to 0 (0x63E96). Constant = the
     // `push imm32` opcode; bmvr_queued_space.cpp raises the imm (MOD_PATCHED in gen_offset_checks).
     static inline uint32_t kMatQueuedVertexStackMaxPushInsnRva = 0x65623; // beta 26768221
+    // CMatCallQueue init: `push 0x10000; push 0x800000 (max); mov ecx,esi; call CMemoryStack::Init`: the queue of render
+    // commands. Full: null write at 0x432C1. Constant = the `push imm32` opcode, raised by bmvr_queued_space.cpp too.
+    static inline uint32_t kMatCallQueueStackMaxPushInsnRva = 0x43E0F; // same in all builds 25844216..27526170
     static constexpr int kIVModelRender_ForcedMaterialOverride = 0x4;
     static inline uint32_t kModelRenderForcedMaterialOverrideRva = 0x117030; // beta 27526170 (was 0x116FF0)
     static constexpr int kIMaterialSystem_GetRTFBDimensionsVt = 143; // +0x23C
