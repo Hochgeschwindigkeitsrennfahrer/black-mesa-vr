@@ -166,7 +166,7 @@ namespace PropGrip
         }
 
         // A flare is held with its fuse up at the thumb (user 2026-12-28: it burned in the palm). Model space: the fuse is at z +6.
-        constexpr float kFlareInPalm = -1.5f;
+        constexpr float kFlareInPalm = -3.5f;
         bool IsFlare(const std::string& model)
         {
             return model.size() >= 9 && _stricmp(model.c_str() + model.size() - 9, "flare.mdl") == 0;

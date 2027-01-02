@@ -1746,14 +1746,7 @@ public:
     // The gun hand's aim is the command's while the other hand carries: nothing of the carry goes by those angles.
     bool CarryLeavesAimToGun() const;
     std::atomic<bool> m_OffGripSpent{ false };   // the off hand's grip closed round a prop: no grip on the gun until let go
-    // A flare's throw uses the grenade estimator (TryGetThrowVelocity)
-    // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
-    // Release at the grip open, End after the throw.
     static float ThrowSpeedScale();
-    void CarryThrowBegin(bool left);
-    void CarryThrowRelease();
-    void CarryThrowEnd();
-    std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
     bool CarryHandPose(bool left, Vector& origin, QAngle& angles, bool wanted = false) const;   // wanted: as the prop is to follow it, not held up by what that is against
     // Any other prop carried in that hand (the glove closes round it, vr_prop_grip_game.h).
     bool CarryPropInHand(bool physicalLeft) const;

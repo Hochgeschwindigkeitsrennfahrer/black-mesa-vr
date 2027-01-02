@@ -16803,10 +16803,7 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
         // Satchel (VrSatchelHands): thrown from the left hand.
         // m_ThrowFromLeft = from the off hand (satchel bag): the right hand
         // in the left-handed mode.
-        // Physical carry: the carrying hand.
-        const int carryHand = m_CarryThrowHand.load(std::memory_order_acquire);
-        const bool aimLeftHand = carryHand >= 0 ? carryHand == 1
-            : m_ThrowFromLeft.load(std::memory_order_relaxed) ? !GunHandIsLeft() : GunHandIsLeft();
+        const bool aimLeftHand = m_ThrowFromLeft.load(std::memory_order_relaxed) ? !GunHandIsLeft() : GunHandIsLeft();
         if ((aimLeftHand ? 1 : 0) != m_ThrowSampleHand)
         {
             // Other hand: its samples must not join the old hand's.
