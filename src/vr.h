@@ -3851,6 +3851,7 @@ private:
     float m_TwoHandGrabGx = 0.f;
     float m_TwoHandGrabGy = 0.f;
     float m_TwoHandGrabGz = 0.f;
+    Vector m_TwoHandAimOff{ 0.f, 0.f, 0.f };   // MP5: the hand beside the grip spot when it took hold (gun axes)
     Vector m_TwoHandDrawPos{};
     QAngle m_TwoHandDrawAng{};
     bool m_TwoHandDrawValid = false;

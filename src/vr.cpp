@@ -21191,6 +21191,8 @@ void VR::ApplyTwoHandWeaponAim()
             supH1[i] = (std::max)(base1[i] + zoneTune.ext[i] * cmS, 0.2f * cmS);
         }
         supH[leftHanded ? 2 : 3] += farSide;
+        supH[1] += zoneTune.farFront * cmS;
+        supH[4] += zoneTune.farDown * cmS;
     }
     const float supC1[3] = { pistol ? gx : (alongMin + alongMax1) * 0.5f, gy, gz };
     const float supHand[3] = { along, dz.Dot(ZR), dz.Dot(ZU) };
@@ -21390,6 +21392,15 @@ void VR::ApplyTwoHandWeaponAim()
             m_TwoHandGrabGx = gx;
             m_TwoHandGrabGy = gy;
             m_TwoHandGrabGz = gz;
+            // MP5: its front grip is close to the trigger hand, so a hand a few cm beside the spot swung the gun 10 degrees
+            // as it took hold. The aim goes on from where the hand really is (the glove is still drawn on the grip).
+            m_TwoHandAimOff = Vector(0.f, 0.f, 0.f);
+            if (m_VmClass.mp5)
+            {
+                const float most = 0.06f * scale;
+                m_TwoHandAimOff.y = std::clamp(d.Dot(R0) - gy, -most, most);
+                m_TwoHandAimOff.z = std::clamp(d.Dot(U0) - gz, -most, most);
+            }
             m_TwoHandSmoothValid = false;
             Buzz(bmvr::haptics::Ev::TwoHandGrab, leftHanded
                 ? vr::TrackedControllerRole_RightHand
@@ -21739,14 +21750,15 @@ void VR::ApplyTwoHandWeaponAim()
     if (gxSlide > gxMax)
         gxSlide = gxMax;
 
+    const float aimY = gy + (m_VmClass.mp5 ? m_TwoHandAimOff.y : 0.f), aimZ = gz + (m_VmClass.mp5 ? m_TwoHandAimOff.z : 0.f);
     if (pivotW.LengthSqr() > 0.01f)
     {
-        if (!bmvr::gunpivot::Aim(dg, gy - pivotG.y, gz - pivotG.z, U0, F))
+        if (!bmvr::gunpivot::Aim(dg, aimY - pivotG.y, aimZ - pivotG.z, U0, F))
             return;
         if (!rebuild(F, R, U))
             return;
     }
-    Vector corrected = dg - (R * (gy - pivotG.y) + U * (gz - pivotG.z));
+    Vector corrected = dg - (R * (aimY - pivotG.y) + U * (aimZ - pivotG.z));
     const float corrected0 = VectorNormalize(corrected);   // gun hand to the front point
     if (corrected0 > 0.01f)
         F = corrected;

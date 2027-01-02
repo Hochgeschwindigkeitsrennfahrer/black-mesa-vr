@@ -19,6 +19,8 @@ namespace bmvr::grabzones
         // kSupport only: cm added on the gun hand's side alone (right, left-handed: left, the gun is mirrored).
         // Takes the gun, but never a squeeze from the bolt / magazine (not in the 1x score).
         float farSide = 0.f;
+        // The same toward the muzzle and below the gun.
+        float farFront = 0.f, farDown = 0.f;
     };
     // Box test: 0 at the centre, 1 on its surface (each side with its own
     // half size: base * size + ext, cm -> units by cm).
