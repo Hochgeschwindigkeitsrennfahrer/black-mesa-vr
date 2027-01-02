@@ -11354,7 +11354,17 @@ namespace
                     along = (std::max)(0.f, along - on) * end / (end - on);
                 return bmvr::grabzones::BoxScore(along, dd.Dot(r), dd.Dot(u), 3.f * vmScale + boltR, boltR, boltR, boltTune, zoneCm);
             };
-            const float boltScore = (std::min)(boltBox(anchor), boltBox(fistCentre));
+            float boltScore = (std::min)(boltBox(anchor), boltBox(fistCentre));
+            // MP5: the handle is a few cm above and ahead of where the front grip is taken, and with a round in the chamber
+            // it took squeezes meant for the grip (nothing was racked). With nothing to rack only a hand really at the
+            // handle takes it: not one below it or further back (MagReload::BoltWins needs less than 0.7).
+            if (weapon == MagReload::kWeaponMp5 && !MagReload::g_NeedRack.load(std::memory_order_relaxed)
+                && !MagReload::g_BoltGrab.load(std::memory_order_relaxed) && !MagReload::g_SlideLocked.load(std::memory_order_relaxed))
+            {
+                const Vector e = boltPos - anchor;
+                if (e.Dot(u) > 1.8f * zoneCm || e.Dot(f) > 6.f * zoneCm)
+                    boltScore = (std::max)(boltScore, 0.75f);
+            }
             const bool atBolt = handOk && boltScore < 1.f;
             MagReload::g_NearBolt.store(atBolt);
             MagReload::g_BoltScore.store(handOk ? boltScore : 9.f);
