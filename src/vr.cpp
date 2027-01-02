@@ -30881,7 +30881,7 @@ const MagReload::WeaponDef& MagReload::BaseDef(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -8.93f, -8.32f }, { 1.04f, -14.23f, 1.49f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 0.8f, -1, 0.85f, 40.f, 3.f },
+          0.f, 5.26f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 3.f, -1, 0.85f, 40.f, 3.f },
         // Slide locks back when fired dry (user 2026-11-24: realistic, and
         // shows the gun is empty); a short rack with the new magazine seated
         // lets it forward.
@@ -30936,7 +30936,7 @@ const MagReload::WeaponDef& MagReload::BaseDef(int weapon)
         { "mp5", "Clip_New", "Bolt_New", 30, 4.0f, false,
           "weapons/mp5/empty.wav", "weapons/smg1/switch_single.wav",
           { 0.00f, -0.39f, 0.94f }, { 0.67f, -0.07f, -0.02f }, false, nullptr, { 0, 0, 0 }, nullptr,
-          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 0.8f, -1, 0.85f, 40.f, 3.f },
+          0.f, 5.31f, 0.f, nullptr, nullptr, nullptr, nullptr, -1, false, nullptr, {}, 0.f, 3.f, -1, 0.85f, 40.f, 3.f },
         // Magazine (bodygroup mag, carries its top round) only drawn while
         // the hands need it (BlueShiftMagBody in hooks.cpp). Its reload pose
         // holds it deep in the palm (user 2026-12-01: hard to bring up to the
@@ -32357,7 +32357,20 @@ void VR::UpdateMagReload(uint32_t& buttons)
         static DWORD s_phaseMs = 0;
         // Blue Shift: gun_reload_empty1, the same clip timing (Def).
         auto scrub = [&](float a, float b, float secs) {
-            const float t = std::clamp((now - s_phaseMs) * 0.001f / secs, 0.f, 1.f);
+            // Per frame: `now` steps ~16 ms and the cylinder moved in jerks.
+            static DWORD s_ofMs = 0;
+            static int s_ofPhase = 0;
+            static LARGE_INTEGER s_from{};
+            LARGE_INTEGER t1, fq;
+            QueryPerformanceCounter(&t1);
+            QueryPerformanceFrequency(&fq);
+            if (s_ofMs != s_phaseMs || s_ofPhase != s_phase)
+            {
+                s_ofMs = s_phaseMs;
+                s_ofPhase = s_phase;
+                s_from.QuadPart = t1.QuadPart - static_cast<LONGLONG>(now - s_phaseMs) * fq.QuadPart / 1000;
+            }
+            const float t = std::clamp(static_cast<float>(double(t1.QuadPart - s_from.QuadPart) / double(fq.QuadPart)) / secs, 0.f, 1.f);
             g_ScrubSeq.store(def.scrubSeq ? def.scrubSeq : "gun_reload1");
             g_ScrubCycle.store(a + (b - a) * t);
             return t >= 1.f;
@@ -32758,7 +32771,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // Black Mesa crossbow: held at its catch (70 % in, hooks.cpp), let go
         // there it clicks home too (it fell out: user 2026-12-03, did not lock
         // in when put back).
-        const float seatAt = (weapon == kWeaponCrossbow && !def.singleShot) ? 0.69f : def.slideSeat;
+        const float seatAt = (weapon == kWeaponCrossbow && !def.singleShot) ? 0.69f : def.tipSnapCm > 0.f ? 0.4f : def.slideSeat;
         if (g_NearWell.load() || (released && onRail && slide >= seatAt))
         {
             // Used up: the draw code only sets it while a magazine is in the

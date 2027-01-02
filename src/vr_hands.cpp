@@ -3591,7 +3591,8 @@ bool BmVrGloves::DrawForEye(
         {
             static bool s_railTurnWas = false;
             static float s_railRel[3][3];
-            static DWORD s_railOffMs = 0;
+            static float s_railOffT = -1.f;   // OverlaySeconds
+            const float frameT = g_Game && g_Game->m_VR ? g_Game->m_VR->OverlaySeconds() : 0.f;
             const unsigned rms = MagReload::g_GloveRailTurnMs.load(std::memory_order_relaxed);
             const DWORD nowT = GetTickCount();
             const bool on = rms && nowT - rms < 100;
@@ -3601,10 +3602,10 @@ bool BmVrGloves::DrawForEye(
                 s += VrHandMath::Get(world, r, 0) * VrHandMath::Get(world, r, 0);
             s = std::sqrt(s);
             if (!on && s_railTurnWas)
-                s_railOffMs = nowT ? nowT : 1;
+                s_railOffT = frameT;
             // Let go: back to the controller's turn over 0.15 s (it snapped).
-            const float offW = (!on && s_railOffMs && nowT - s_railOffMs < 150)
-                ? 1.f - (nowT - s_railOffMs) / 150.f : 0.f;
+            const float offW = (!on && s_railOffT >= 0.f && frameT >= s_railOffT && frameT - s_railOffT < 0.15f)
+                ? 1.f - (frameT - s_railOffT) / 0.15f : 0.f;
             float ctrl[16];
             if (offW > 0.f)
                 std::memcpy(ctrl, world.m.data(), sizeof(ctrl));
@@ -3667,11 +3668,19 @@ bool BmVrGloves::DrawForEye(
         {
             const unsigned ms = MagReload::g_GloveShiftMs.load(std::memory_order_relaxed);
             const DWORD age = ms ? GetTickCount() - ms : 0xFFFFFFFFu;
+            // Timed per frame: GetTickCount steps ~16 ms, and the hand came back in jerks.
+            static float s_shiftT = -1.f;
+            const float t = g_Game && g_Game->m_VR ? g_Game->m_VR->OverlaySeconds() : 0.f;
             float w = 0.f;
             if (age < 60)
+            {
                 w = 1.f;
-            else if (age < 260)
-                w = 1.f - (age - 60) / 200.f, w = w * w;
+                s_shiftT = t;
+            }
+            else if (s_shiftT >= 0.f && t >= s_shiftT && t - s_shiftT < 0.2f)
+                w = 1.f - MagPalm::Smooth((t - s_shiftT) / 0.2f);
+            else
+                s_shiftT = -1.f;
             if (w > 0.f)
             {
                 const Vector sh(MagReload::g_GloveShift[0].load(std::memory_order_relaxed),
