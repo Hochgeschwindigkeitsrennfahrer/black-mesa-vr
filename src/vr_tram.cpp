@@ -798,6 +798,40 @@ bool TramLever::PinSlide(Game* game, const Vector& body, Vector& moved)
     return true;
 }
 
+// A rail tram: its train carries a prop_train_* (CBasePropTrain). Lifts, the slammer pistons of bm_c2a3b and much else are
+// func_tracktrain too: whoever stepped or jumped off one of those was put back on it every tick (user 2027-01-02, flattened).
+static bool IsRailTram(Game* game, void* train, const void* map)
+{
+    static const void* s_train = nullptr;   // game thread
+    static ULONGLONG s_ms = 0;
+    static bool s_is = false;
+    const ULONGLONG now = GetTickCount64();
+    if (s_train == train && now - s_ms < 1000)
+        return s_is;
+    s_train = train;
+    s_ms = now;
+    s_is = false;
+    uint32_t h = 0xFFFFFFFFu;
+    ReadAt(train, FindField(map, "m_hMoveChild", kFieldEHandle), h);
+    for (int n = 0; n < 128 && h != 0xFFFFFFFFu && !s_is; ++n)
+    {
+        void* child = game->ServerEntityByIndex(static_cast<int>(h & kHandleEntityMask));
+        const void* cm = child ? DataMapOf(child) : nullptr;
+        s_is = cm && DataMapChainHas(cm, "CBasePropTrain");
+        if (!cm || !ReadAt(child, FindField(cm, "m_hMovePeer", kFieldEHandle), h))
+            break;
+    }
+    static const void* s_told = nullptr;
+    if (s_told != train)
+    {
+        s_told = train;
+        static int s_logs = 0;
+        if (s_logs++ < 20)
+            Game::logMsg("Tram hold: the player stands on %s", s_is ? "a rail tram" : "a train that is no rail tram (lift, piston): left to the game");
+    }
+    return s_is;
+}
+
 void TramLever::HoldRider(Game* game, void* player, bool walking)
 {
     std::lock_guard<std::recursive_mutex> lock(g_Lock);
@@ -861,6 +895,8 @@ void TramLever::HoldRider(Game* game, void* player, bool walking)
             else if (!ReadAt(e, FindField(m, "m_hMoveParent", kFieldEHandle), h))
                 break;
         }
+    if (tram && !IsRailTram(game, tram, tm))
+        tram = nullptr;
     const bool held = (g_Held[0] || g_Held[1]) && g_On && g_Near.prop && !walking;
     // Off its floor for a moment while pinned (a bump): still on it.
     static int s_air = 0;

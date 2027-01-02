@@ -61,6 +61,7 @@ namespace TramLever
     // Put back where they stood on it, a little further from the console.
     // With a hand on the lever the player is pinned to their place on the tram
     // instead, clear of the console. walking = the stick or jump is used: no pin.
+    // Rail trams only (with a prop_train_*), not lifts or pistons.
     void HoldRider(Game* game, void* player, bool walking);
     bool Pinned();                              // pinned now: the body does not walk after the head
     // Per frame, pinned: how far the player (body, drawn) moved on the tram since
