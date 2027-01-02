@@ -54,6 +54,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   **Dynamic holsters** keep the weapon you put there: a short grip draws it, holding grip puts the one in your hand there
   instead (an empty zone takes it at once). A weapon with its own fixed zone is never stored in a Dynamic one.
 - **Crowbar swinging** that hits where you swing (HL2VR style); the claw can pull props.
+- **Free crowbar:** hold the crowbar with both hands, pass it from hand to hand, drop it and pick it up again. On by default
+  on Index and Steam Frame controllers; set Hands & Weapons > Crowbar > **Free crowbar** to **On** to use it with any controller.
 - **Weapons collide with world (beta):** guns lower or stop at walls, railings, pipes, floors and props, the crowbar stops instead of swinging through, and the controller vibrates on contact. One toggle, on by default.
 - **Two-handed aiming around the trigger hand (beta):** a gun held in both hands turns around the hand on the trigger, so the drawn hand stays on yours. On by default; **Guns turn around the trigger hand** (Hands & weapons > Betas) turns it off.
 - **HL2VR-style weapon wheel** with a hologram look; guns with no ammo at all show red and can still be drawn. Tilt,
@@ -109,6 +111,8 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   your own controller and the button to press on it. It goes once you have done the step. General tab > Usage hints.
 - **Aim marker and laser:** one preset: off, a red dot only on guns without sights (tau, gluon, crossbow; default), a red dot on every gun, or a red dot with a laser beam. Dot and beam glow in the world itself: water reflects them, and haze and dust light up in the beam.
 - **Flashlight** on the right grip (an empty hand at something it can take grabs that instead), optionally in the left hand or on the left Square/X button.
+  While the free crowbar is on for your controller it needs the grip, so the flashlight's default moves to X: right X on
+  Steam Frame, left X/Square on Touch-style controllers (hold it for the previous weapon), left A on Index. Vive and G2 keep the grip.
 - Snap or smooth turning, crouch while held or toggle, sprint toggle, recenter. Cutscene cameras can take your view
   with them as the scene was made; turn that off if it is too much for your VR legs.
 - **Trains and trams turn your view with them** in corners, so you keep facing the same way inside (on by default).

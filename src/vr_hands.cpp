@@ -944,18 +944,48 @@ struct BmVrGloves::Impl
         return true;
     }
 
+    // Only what hangs on that bone, and its box.
+    static bool OnlyBone(VrHandMeshAsset& mesh, int bone, float lo[3], float hi[3])
+    {
+        std::vector<std::uint16_t> kept;
+        for (int k = 0; k < 3; ++k)
+            lo[k] = 1e9f, hi[k] = -1e9f;
+        auto on = [&](size_t i) { return mesh.vertices[mesh.indices[i]].joints[0] == bone; };
+        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
+            if (on(i) && on(i + 1) && on(i + 2))
+                for (size_t n = i; n < i + 3; ++n)
+                {
+                    kept.push_back(mesh.indices[n]);
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        lo[k] = std::min(lo[k], mesh.vertices[mesh.indices[n]].position[k]);
+                        hi[k] = std::max(hi[k], mesh.vertices[mesh.indices[n]].position[k]);
+                    }
+                }
+        if (kept.empty() || mesh.jointNames.size() <= static_cast<size_t>(bone))
+            return false;
+        Game::logMsg("Pickup highlight: only bone %s, %zu of %zu triangles", mesh.jointNames[bone].c_str(), kept.size() / 3, mesh.indices.size() / 3);
+        mesh.indices.swap(kept);
+        mesh.sourcePath += "#bone" + std::to_string(bone);   // the renderer's key
+        return true;
+    }
+
     bool LoadPickup(int s, const VR::PickupGlow& g)
     {
         const char* model = g.model;
         std::string path = model;
         if (g.end)
             path += "#" + std::to_string(g.index);
+        if (g.onlyBone >= 0)
+            path += "#bone" + std::to_string(g.onlyBone);
         if (pickupPath[s] == path)
             return pickupOk[s];
         pickupPath[s] = path;
         float lo[3]{}, hi[3]{};
         std::string error;
         pickupOk[s] = BmHands::PickupMesh(model, pickup[s], lo, hi, error) && (!g.end || OnlyEnd(pickup[s], g, path));
+        if (pickupOk[s] && g.onlyBone >= 0)
+            pickupOk[s] = OnlyBone(pickup[s], g.onlyBone, lo, hi);
         if (pickupOk[s])
         {
             int order[3] = { 0, 1, 2 };

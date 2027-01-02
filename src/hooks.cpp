@@ -22926,9 +22926,10 @@ void __fastcall Hooks::DrawModelBody(void* ecx, void* edx, void* state, const Mo
                 }
                 if (bmvr::g_NearClipAdaptive && m_VR->m_StereoEye != 2)
                     NoteGunForNearClip(m_VR, hdr, modelName, info.body, &g_ScaledViewmodelBones[slot][0][0][0], nBones, o, gf, gr, gu);
-                if (m_VR->m_VmClass.crowbar)
+                if (m_VR->m_VmClass.crowbar && !m_VR->PoseFreeBar(&g_ScaledViewmodelBones[slot][0][0][0],
+                        nBones, FindStudioBoneIndex(hdr, "crowbar_new")))
                     NoteDrawnCrowbarBar(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
-                if (gunRightHand || m_VR->m_VmClass.crowbar)
+                if ((gunRightHand || m_VR->m_VmClass.crowbar) && !m_VR->FreeBarActive())
                     NoteDrawnPalm(m_VR, hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones, pivot);
                 if (bmvr::g_ScopePip >= 0.5f && modelName && std::strstr(modelName, "v_crossbow"))
                 {
@@ -22962,7 +22963,7 @@ void __fastcall Hooks::DrawModelBody(void* ecx, void* edx, void* state, const Mo
                         HideRightHandBones(hdr, &g_ScaledViewmodelBones[slot][0][0][0], nBones);
                         MagReload::g_GunWristMs[1].store(0, std::memory_order_release);
                     }
-                    else if (modelName && !std::strstr(modelName, "v_satchel"))
+                    else if (modelName && !std::strstr(modelName, "v_satchel") && !(m_VR->m_VmClass.crowbar && m_VR->FreeBarActive()))
                         EngineOffHand::t_PairHands.gun[1] |= EngineOffHand::t_EyeBit;
                 }
                 else if (modelName && !std::strstr(modelName, "v_satchel"))

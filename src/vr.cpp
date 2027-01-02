@@ -7973,7 +7973,8 @@ void VR::UpdateButtonMap()
     for (int phys = 0; phys < 2; ++phys)
         ctx.gripInGestureZone[phys] = (phys == offPhys ? m_GestureZoneLeft : m_GestureZoneRight) || onLadderNow
             || m_LadderTouch[phys].load(std::memory_order_acquire) || m_ValveTouch[phys].load(std::memory_order_acquire)
-            || m_GripAtProp[phys].load(std::memory_order_acquire);
+            || m_GripAtProp[phys].load(std::memory_order_acquire)
+            || FreeBarInHand(phys) || m_BarNear[phys].load();   // the squeeze is the crowbar's
     ctx.stickBlocked = m_WeaponMenuOpen;
     m_ButtonMapper.Update(in, ctx, GetTickCount());
 
@@ -8310,7 +8311,7 @@ void VR::ProcessInput()
         // No weapon at all (start of the game, drag scene) counts as bare
         // hands: the right-stick tap cannot holster then, so R2 stayed fire
         // with nothing to fire and only L2 could use.
-        const bool emptyHands = m_EmptyHands || !m_HasHeldWeapon;
+        const bool emptyHands = GunHandBare();
         bool leftUse = PressedDigitalAction(m_ActionUse);
         m_OffTriggerSpent = m_OffTriggerSpent && leftUse;
         // Satchel (VrSatchelHands, user 2026-11-18): bag in the left hand,
@@ -8509,6 +8510,8 @@ void VR::ProcessInput()
             s_gunUseOff = false;
         if (bool& offUse = bmvr::g_LeftHanded ? rightUse : leftUse; UseTakesGunPart(offUse && !satchelHands && !m_OnGun && !gunPins))
             offUse = false;
+        if (!m_OnGun && gunPins == 0)
+            TakeBarOnTrigger(leftUse, rightUse);
         UpdateGripGrab(leftUse, rightUse, m_OnGun || gunPins != 0);
         // Any hand on the gun is one Use hold, on the hand that latched it: as
         // a "free hand" the second one sent the gun its own Use, and letting go
@@ -17104,7 +17107,7 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s, bool forGameBody)
             s.doorOk[h] = HeldDoorForDraw(h, s.door[h]);
             s.valvePin[h] = m_ValvePin[h];
             s.ladderPin[h] = m_LadderPin[h];
-            s.barPin[h] = m_BarPin[h];
+            s.barPin[h] = CurrentBarPin(h);
         }
         s.gunHudTwoHand = TwoHandGunHudAngles(
             bmvr::g_LeftHanded ? s.leftAng : s.rightAng, s.gunHudAng, s.gunHudShift);
@@ -17143,7 +17146,8 @@ void VR::CaptureHandDrawSnap(HandDrawSnap& s, bool forGameBody)
     s.handsOk = m_StereoFramePoseActive;
     s.hands = EngineOffHand::t_PairHands;
     // As WantsRightGloveVisible, for this pair.
-    s.rightGlove = (m_StereoFrameGunHand & kHandNoGun) || (SatchelHandsActive() && !s.hands.radio);
+    s.rightGlove = (m_StereoFrameGunHand & kHandNoGun) || (SatchelHandsActive() && !s.hands.radio)
+        || (FreeBarActive() && ViewmodelIsCrowbar() && !s.hands.gun[1]);   // the free crowbar is held by the gloves
     s.pairId = m_OpenXrStereoPairs;
     s.seq = m_StereoFramePoseActive ? m_StereoFrameSeq : m_TrackingUpdateSeq.load(std::memory_order_relaxed);
     {
@@ -17558,7 +17562,7 @@ const VR::LadderPin& VR::LadderPinForDraw(int h) const
 
 const VR::LadderPin& VR::BarPinForDraw(int h) const
 {
-    return t_HandSnap ? t_HandSnap->barPin[h] : m_BarPin[h];
+    return t_HandSnap ? t_HandSnap->barPin[h] : CurrentBarPin(h);
 }
 
 bool VR::TramHandleNow(int h, int index, HeldDoorPose& p) const
@@ -20680,7 +20684,7 @@ void VR::ApplyGunWeight()
     const bool twoHand = m_TwoHandActive;
     // Droop: a long gun in one hand sags, most when level (gravity's lever).
     // About up x forward a positive turn takes the muzzle down.
-    if (!twoHand && m_VmClass.twoHand && !m_VmClass.offhandPistol && bmvr::g_GunWeightDroop > 0.f)
+    if (!twoHand && !m_VmClass.crowbar && m_VmClass.twoHand && !m_VmClass.offhandPistol && bmvr::g_GunWeightDroop > 0.f)
     {
         Vector ax = CrossProduct(Vector(0.f, 0.f, 1.f), Tt[0]);
         const float level = VectorNormalize(ax);
@@ -20717,7 +20721,7 @@ void VR::ApplyGunWeight()
         // lifts the muzzle slower than gravity lets it fall, more with weight
         // and droop; for 0.6 s after the support hand lets go the lift is
         // slower still and a long gun first dips (the weight lands on the wrist).
-        const bool longGun = m_VmClass.twoHand && !m_VmClass.offhandPistol;
+        const bool longGun = !m_VmClass.crowbar && m_VmClass.twoHand && !m_VmClass.offhandPistol;
         const bool lift = bmvr::g_GunWeightLift && !twoHand;
         const float droopDeg = longGun ? std::clamp(bmvr::g_GunWeightDroop, 0.f, 12.f) : 0.f;
         float liftScale = 1.f;
@@ -22584,7 +22588,7 @@ bool VR::UpdateShoulderGestures(bool paused)
                 || m_LadderPin[0].valid || m_LadderPin[1].valid);
         // The gun's handle / bolt / magazine takes the squeeze first
         // (MagReload::OffHandSqueezeIsGuns), so no slot arms there.
-        const bool in = leftOn(z) && OffHandTrackingValid() && !TwoHandGripSqueezed() && !ladderBlocked
+        const bool in = leftOn(z) && !FreeBarInHand(GunHandIsLeft() ? 1 : 0) && OffHandTrackingValid() && !TwoHandGripSqueezed() && !ladderBlocked
             && !MagReload::OffHandSqueezeIsGuns() && LeftHandInSlotZone(z);
         leftAny = leftAny || in;
         leftTakes = leftTakes || (in && (a != bmvr::kGestureAmmo || m_AmmoGrabReady));
@@ -22734,6 +22738,16 @@ bool VR::UpdateShoulderGestures(bool paused)
                 Game::logMsg("Grab gesture: %s already active, hands -> weapon", label);
                 return;
             }
+            // The crowbar that was let go of: its holster gives it back. Not out of the other hand.
+            if (ViewmodelIsCrowbar() && FreeBarAway())
+            {
+                if (!FreeBarInHand(GunHandIsLeft() ? 1 : 0))
+                {
+                    m_BarRecall.store(true);
+                    Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
+                }
+                return;
+            }
             // The grip in the zone of the weapon in the hand puts it back
             // there, like the right-stick tap (that tap then draws it
             // again). Always on since 2026-11-24 (was the VrHolsterBack
@@ -22766,6 +22780,19 @@ bool VR::UpdateShoulderGestures(bool paused)
         && !m_ValveTouch[GunHandIsLeft() ? 0 : 1].load(std::memory_order_acquire);
     const float rightGrip = PhysicalGripValue(GunHandIsLeft() ? 0 : 1);
     bool anyRightIn = false;
+    // The crowbar let go of in its zone, by either hand (StepFreeBar).
+    if (const int at = m_BarStow.exchange(0); at > 0 && at <= bmvr::kGestureWeaponZoneCount && !m_EmptyHands && ViewmodelIsCrowbar())
+    {
+        const int z = at - 1;
+        if (storesHere(z))
+            storeHeld(z, heldW, false);
+        else if (bmvr::GestureWeaponAt(z) == 0)
+        {
+            ToggleEmptyHands();
+            Buzz(bmvr::haptics::Ev::ZoneAction, GunHandRole());
+            Game::logMsg("Holster gesture: crowbar let go of at the %s, empty hands", bmvr::GestureZoneName(z));
+        }
+    }
     // Long grip (g_DynamicHolsterLongSwap, user 2026-12-18): in a Dynamic
     // zone that holds a carried weapon, the grip only decides on the way:
     // let go (or pull the hand out of the zone) within tapMs = draw that
@@ -22775,7 +22802,7 @@ bool VR::UpdateShoulderGestures(bool paused)
     // buzz = nothing (a way out). Nothing is drawn before the choice is made.
     for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
     {
-        const bool in = rightOk && rightSetting(z) >= 0 && RightHandInSlotZone(z) && zoneLive(z);
+        const bool in = rightOk && !FreeBarInHand(GunHandIsLeft() ? 0 : 1) && rightSetting(z) >= 0 && RightHandInSlotZone(z) && zoneLive(z);
         anyRightIn = anyRightIn || in;
         const bool pressed = step(s_right[z], in, rightGrip, GunHandRole(), 0, 0);
         if (s_swap.zone == z)
@@ -23173,7 +23200,7 @@ bool VR::TryGetLadderPinDrawPos(bool physicalLeft, const Vector& body, Vector& t
         trackingPos += dv;
         return true;
     }
-    const LadderPin& bar = m_BarPin[physicalLeft ? 0 : 1];
+    const LadderPin& bar = CurrentBarPin(physicalLeft ? 0 : 1);
     const LadderPin& pin = bar.valid ? bar : m_LadderPin[physicalLeft ? 0 : 1];
     if (!pin.valid || (!bar.valid && !bmvr::LaddersByHand()))
         return false;
@@ -23784,7 +23811,8 @@ bool VR::WantsRightGloveVisible() const
 {
     if (const HandDrawSnap* snap = t_HandSnap; snap && snap->handsOk && bmvr::g_HandFrameOwner)
         return snap->rightGlove;
-    // Weapons (including crowbar): no gun-hand glove. Empty hands match the left.
+    if (FreeBarActive() && ViewmodelIsCrowbar()) return true;
+    // Weapons (including the crowbar in the game's own hand): no gun-hand glove. Empty hands match the left.
     if (GunOutOfSight() || !m_HasHeldWeapon)
         return true;
     // Satchel before its first charge: no detonator viewmodel yet, so the
@@ -24194,7 +24222,7 @@ bool VR::GetDefaultRightHandWeaponCurls(float curls[5]) const
     // Crowbar holstered by the game for a carry: the right glove is an empty
     // hand then (user 2026-12-07: it stayed a clenched fist while the left
     // hand carried a prop).
-    if (!curls || !IsCrowbarEquipped() || m_GunHolsteredForCarry)
+    if (!curls || !IsCrowbarEquipped() || m_GunHolsteredForCarry || (FreeBarActive() && !FreeBarInHand(bmvr::g_LeftHanded ? 0 : 1)))
         return false;
     // HL2VR closedPose fist, clenched tight on the crowbar handle.
     curls[0] = 0.88f;
@@ -24364,6 +24392,7 @@ void VR::UpdateHandTraces(bool paused)
         body = BodyOrigin();
     }
     RefreshNearbyEntities(body);
+    StepFreeBar(body);
     UpdatePickupTargets(body);
     if (!MenuGameplayBlocked() && !m_WeaponMenuOpen && !m_EmptyHands)
         UpdateCrowbarMelee();

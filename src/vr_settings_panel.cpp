@@ -621,6 +621,10 @@ namespace
             // Developer rows (user 2026-12-22, headset feel test), vr_virtual_stock.h.
             { "Virtual stock", RowKind::Choice, "VirtualStock", nullptr, &bmvr::g_VirtualStock, 1.f, 0.f, 2.f, "Off|Light|Strong" },
             { "Virtual stock: tau and gluon too", RowKind::Toggle, "VirtualStockXen", &bmvr::g_VirtualStockXen, nullptr, 0, 0, 0, nullptr },
+            { "CROWBAR", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Free crowbar (two hands, drop)", RowKind::Choice, "FreeCrowbar", nullptr, &bmvr::g_FreeCrowbar, 1.f, 0.f, 2.f, "Off|Index and Steam Frame|On" },
+            { "Call dropped crowbar with trigger", RowKind::Toggle, "FreeCrowbarPull", &bmvr::g_FreeCrowbarPull, nullptr, 0, 0, 0, nullptr },
+            { "Let go at holster puts it away", RowKind::Toggle, "FreeCrowbarStow", &bmvr::g_FreeCrowbarStow, nullptr, 0, 0, 0, nullptr },
             { "AIMING", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // One preset for dot + beam (user 2026-11-27); "without sights" = tau, gluon,
             // crossbow unscoped. Dot size and beam width are developer rows.
@@ -3211,6 +3215,8 @@ namespace
             return r.f && *r.f == kEngUnread;   // not read (or the game no longer has it)
         if (is({ "HevrStretch", "HevrAdaptiveReach" }))
             return !g_HevrNativeBody || !g_HevrShowArms;
+        if (is({ "FreeCrowbarPull", "FreeCrowbarStow" }))
+            return !FreeCrowbar(g_PanelFamily);
         if (is({ "HevrTiptoe" }))
             return !g_HevrNativeBody || !g_HevrBank;
         if (r.key && std::strncmp(r.key, "Hevr", 4) == 0 && r.b != &g_HevrNativeBody)

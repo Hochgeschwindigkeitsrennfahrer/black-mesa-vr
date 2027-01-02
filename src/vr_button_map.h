@@ -171,6 +171,7 @@ namespace bmvr
         void LogLayout(const L4D2VROpenXrInputStateDesc& in) const;
 
         InputState m_State[kBindHands][kBindInputCount + 1]{}; // +1: menu button (fixed Pause, left)
+        int m_LightOnX = -1;   // where the flashlight default was last (free crowbar on: X)
         int8_t m_ActionHand[kBindActionCount] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
             -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
         static_assert(kBindActionCount == 20, "m_ActionHand initializer: one -1 per action");
