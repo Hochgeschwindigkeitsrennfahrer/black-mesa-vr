@@ -32477,7 +32477,10 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         // Gun wrist rotation speed from the raw tracking pose (smooth/snap
         // turning does not count).
-        float flickRate = 0.f;
+        // Without a new reading (GetTickCount moves every ~16 ms: every other update at 144 fps) it stays as it was: counted as
+        // a hand at rest, no flick ever lasted two updates there.
+        static float flickRate = 0.f;
+        bool flickRead = false;
         {
             static float s_prevR[3][3]{};
             static DWORD s_prevMs = 0;
@@ -32497,6 +32500,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
                             tr += s_prevR[i][j] * R[i][j];
                     const float ang = std::acos(std::clamp((tr - 1.f) * 0.5f, -1.f, 1.f));
                     flickRate = ang * 57.2958f * 1000.f / static_cast<float>(dtMs);
+                    flickRead = true;
                 }
                 if (!s_prevValid || dtMs >= 4)
                 {
@@ -32529,7 +32533,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
             static int s_fastUpdates = 0;
             static float s_peak = 0.f;
             static DWORD s_peakLogMs = 0;
-            s_fastUpdates = flickRate > bmvr::g_Vr357FlickSpeed ? s_fastUpdates + 1 : 0;
+            if (flickRead)
+                s_fastUpdates = flickRate > bmvr::g_Vr357FlickSpeed ? s_fastUpdates + 1 : 0;
             s_peak = (std::max)(s_peak, flickRate);
             if (now - s_peakLogMs > 1000)
             {
