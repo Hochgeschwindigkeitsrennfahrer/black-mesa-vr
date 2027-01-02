@@ -218,18 +218,25 @@ namespace
         return wine;
     }
 
-    // New WoW64 (Proton PROTON_USE_WOW64=1 / WINEARCH=wow64): the Linux side is
-    // a 64-bit process, the 32-bit game code has no i386 Linux ABI under it.
-    // Wine traps a raw int 0x80 as a Windows syscall and the thread crashes.
-    bool NewWow64()
+    // Only use int 0x80 where the game has an i386 Linux syscall ABI.
+    const char* LinuxMapsSkipReason()
     {
-        static const bool wow64 = []
-        {
-            char v[16] = {};
-            const DWORD n = GetEnvironmentVariableA("WINEARCH", v, sizeof(v));
-            return n > 0 && n < sizeof(v) && _stricmp(v, "wow64") == 0;
-        }();
-        return wow64;
+        char arch[16] = {};
+        const DWORD n = GetEnvironmentVariableA("WINEARCH", arch, sizeof(arch));
+        if (n > 0 && n < sizeof(arch) && _stricmp(arch, "wow64") == 0)
+            return "new WoW64 (WINEARCH=wow64)";
+
+        // Steam Frame's ARM64 Proton runs WoW64 without setting WINEARCH.
+        // int 0x80 faults with STATUS_ILLEGAL_INSTRUCTION there. Wine can
+        // report AMD64 via GetNativeSystemInfo even on an ARM64 host.
+        const auto query = reinterpret_cast<decltype(&IsWow64Process2)>(
+            GetProcAddress(GetModuleHandleA("kernel32.dll"), "IsWow64Process2"));
+        USHORT processMachine = 0, nativeMachine = 0;
+        if (!query || !query(GetCurrentProcess(), &processMachine, &nativeMachine))
+            return "unknown native architecture";
+        if (nativeMachine != IMAGE_FILE_MACHINE_I386 && nativeMachine != IMAGE_FILE_MACHINE_AMD64)
+            return "non-x86 host";
+        return nullptr;
     }
 
     std::string ReadLinuxMaps()
@@ -237,13 +244,16 @@ namespace
         std::string text;
         // Wine's ReadFile returns nothing for procfs files (size 0), so read
         // with Linux open/read/close (i386: 5/3/6). O_RDONLY = 0.
-        static int s_state = 0;   // 0 untried, 1 ok, -1 failed
-        if (s_state == 0 && UnderWine() && NewWow64())
+        if (!UnderWine())
+            return text;
+        static const char* const skipReason = LinuxMapsSkipReason();
+        static int s_state = 0;   // 0 untried, 1 ok, -1 failed or unsupported
+        if (s_state == 0 && skipReason)
         {
             s_state = -1;
-            Log("VA: Linux maps skipped: new WoW64 (WINEARCH=wow64), Windows view only");
+            Log("VA: Linux maps skipped: %s, Windows view only", skipReason);
         }
-        if (s_state >= 0 && UnderWine())
+        if (s_state >= 0)
         {
             static const char kPath[] = "/proc/self/maps";
             const long fd = LinuxSyscall3(5, reinterpret_cast<long>(kPath), 0, 0);
