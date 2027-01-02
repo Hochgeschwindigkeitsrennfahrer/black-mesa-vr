@@ -607,6 +607,7 @@ namespace
             { "Highlight health, ammo and guns", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
             // Props too, also the two-hand outlines; "items": players do not know "props" (user 2026-12-29).
             { "Highlight items you can grab", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
+            { "Finger tracking (Index, Steam Frame)", RowKind::Toggle, "FingerTracking", &bmvr::g_FingerTracking, nullptr, 0, 0, 0, nullptr },
             { "FLASHLIGHT", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Flashlight from", RowKind::Choice, "FlashlightFrom", nullptr, &bmvr::g_FlashlightFrom, 1.f, 0.f, 2.f, "Right hand|Left hand|Head" },
             // Support hand on the gun. Grip area scale sizes the zone where a squeeze takes the gun

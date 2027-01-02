@@ -1,4 +1,5 @@
 #include "vr.h"
+#include "vr_finger_curls.h"
 #include "vr_close_layers.h"
 #include "vr_heavy_props.h"
 #include "hevr_gibs.h"
@@ -16949,9 +16950,15 @@ float VR::PhysicalGripValue(int hand) const
     if (GetAnalogActionData(hand ? m_ActionFlashlight : m_ActionInventoryGripLeft, analog))
         return std::clamp(analog.x, 0.f, 1.f);
     float curls[5]{};
-    if (GetFingerCurls(hand ? m_ActionSkeletonRight : m_ActionSkeletonLeft, curls))
+    if (!FingersTracked(hand) && GetFingerCurls(hand ? m_ActionSkeletonRight : m_ActionSkeletonLeft, curls))
         return (std::max)(curls[2], (std::max)(curls[3], curls[4]));
     return 0.f;
+}
+
+bool VR::FingersTracked(int hand) const
+{
+    const L4D2VROpenXrHandTrackingDesc& ht = m_OpenXrLastInputState.handTracking[hand ? 1 : 0];
+    return m_OpenXrHelperBridgeActive && ht.valid && ht.active && ht.jointCount > 0 && bmvr::g_FingerTracking;
 }
 
 bool VR::GetFingerCurls(vr::VRActionHandle_t skeletonAction, float outCurls[5]) const
@@ -16996,10 +17003,13 @@ bool VR::GetFingerCurls(vr::VRActionHandle_t skeletonAction, float outCurls[5]) 
             ? L4D2VR_OPENXR_HAND_RIGHT
             : L4D2VR_OPENXR_HAND_LEFT;
         const L4D2VROpenXrHandTrackingDesc& ht = m_OpenXrLastInputState.handTracking[hand];
-        if (ht.valid && ht.active && ht.jointCount > 0)
+        if (FingersTracked(rightHand ? 1 : 0))
         {
             for (int i = 0; i < 5; ++i)
                 outCurls[i] = std::clamp(ht.fingerCurls[i], 0.f, 1.f);
+            const L4D2VROpenXrRawHandDesc& raw = m_OpenXrLastInputState.rawHands[hand];
+            if (raw.valid)
+                finger_curls::WithButtons(outCurls, raw.trigger, raw.grip);
             return finishOk();
         }
         const vr::VRActionHandle_t triggerAction = rightHand

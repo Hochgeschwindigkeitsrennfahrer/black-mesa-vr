@@ -3588,6 +3588,8 @@ public:
     int PlaybackEye();                                             // eye of the draw being played back (0 = none)
     IDirect3DBaseTexture9* EyeRtSubstitute(IDirect3DBaseTexture9* texture);
     IDirect3DBaseTexture9* SceneCubemap() const { return m_SceneCubemap; }
+    // This hand's fingers come from the controller's finger sensors (0 = physical left).
+    bool FingersTracked(int hand) const;
     bool GetFingerCurls(vr::VRActionHandle_t skeletonAction, float outCurls[5]) const;
 
 private:

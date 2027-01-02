@@ -237,8 +237,10 @@ OpenXrHelperLaunchConfig L4D2VR_ReadOpenXrHelperLaunchConfig()
         config.swapGameEyeOrigins = ParseBool(value, config.swapGameEyeOrigins);
     if (const std::string value = get("OpenXRHelperDisableQuadOverlays"); !value.empty())
         config.disableQuadOverlays = ParseBool(value, config.disableQuadOverlays);
+    // Finger tracking: the helper reads it on Index and Steam Frame controllers also while the setting is off (it can be
+    // turned on in the game). This file-only key overrides: false = never ask the runtime, true = every controller.
     if (const std::string value = get("OpenXRHelperHandTracking"); !value.empty())
-        config.enableHandTracking = ParseBool(value, config.enableHandTracking);
+        config.handTracking = ParseBool(value, true) ? 2 : 0;
     if (const std::string value = get("OpenXRHelperSubmitTestFrames"); !value.empty())
         config.submitTestFrames = ParseUint(value, config.submitTestFrames, 0, 1000000);
     if (const std::string value = get("OpenXRHelperWaitReadySeconds"); !value.empty())
@@ -385,7 +387,7 @@ bool L4D2VR_StartOpenXrHelper(const OpenXrHelperLaunchConfig& config)
         << L" --force-mono-projection-view " << config.forceMonoProjectionView
         << L" --flip-submit-y " << config.flipSubmitY
         << L" --disable-quad-overlays " << (config.disableQuadOverlays ? 1 : 0)
-        << L" --enable-hand-tracking " << (config.enableHandTracking ? 1 : 0)
+        << L" --enable-hand-tracking " << config.handTracking
         << L" --log " << QuoteArg(helperLog);
 
     std::wstring commandLineText = commandLine.str();

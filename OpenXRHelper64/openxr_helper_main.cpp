@@ -17,6 +17,7 @@
 #include "../third_party/openxr/include/openxr/openxr_platform.h"
 #include "../src/openxr_bridge_protocol.h"
 #include "frame_smoother.h"
+#include "../src/vr_finger_curls.h"
 
 #include <algorithm>
 #include <array>
@@ -128,7 +129,7 @@ namespace
         bool swapProjectionViewOrder = false;
         bool mirrorProjectionHorizontal = false;
         bool disableQuadOverlays = false;
-        bool enableHandTracking = false;
+        uint32_t handTracking = 1;   // 0 never, 1 Index and Steam Frame controllers, 2 all
         bool disableProjectionLayer = false;
         bool useSymmetricProjectionFov = false;
         // The game rendered each eye at exactly the runtime's per-eye FOV
@@ -1083,9 +1084,9 @@ namespace
             }
             else if (const wchar_t* value = needsValue(L"--enable-hand-tracking"))
             {
-                uint32_t enabled = 0;
-                if (ParseUintArg(value, enabled))
-                    options.enableHandTracking = enabled != 0;
+                uint32_t mode = 0;
+                if (ParseUintArg(value, mode))
+                    options.handTracking = mode;
             }
             else if (const wchar_t* value = needsValue(L"--disable-projection-layer"))
             {
@@ -2628,6 +2629,7 @@ namespace
         // the input state (eyeGaze) for eye-tracked foveated rendering; also
         // logged once a second.
         void SetEyeGazeEnabled(bool enabled) { m_EyeGazeEnabled = enabled; }
+        void SetHandTracking(uint32_t mode, bool motionRange) { m_HandTrackingMode = mode; m_HandMotionRange = motionRange; }
         // XrSystemProperties.systemName, published with the input state so the
         // DLL can name buttons (PS VR2 Sense reports the Touch profile).
         void SetSystemName(const char* name) { std::snprintf(m_SystemName, sizeof(m_SystemName), "%s", name ? name : ""); }
@@ -2656,13 +2658,6 @@ namespace
             L4D2VROpenXrActionId id;
             const char* name;
             const char* localizedName;
-        };
-
-        struct Vec3
-        {
-            float x = 0.0f;
-            float y = 0.0f;
-            float z = 0.0f;
         };
 
         static constexpr size_t Index(L4D2VROpenXrActionId id)
@@ -2708,20 +2703,8 @@ namespace
         void PublishDerivedDpadActions(L4D2VROpenXrInputStateDesc& outState);
         void SynthesizeControllerFingerCurls(L4D2VROpenXrInputStateDesc& outState);
         void LocateControllerPoses(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState, Logger& log);
-        static Vec3 JointPos(const XrHandJointLocationEXT& joint);
-        static Vec3 Sub(Vec3 a, Vec3 b);
-        static float Dot(Vec3 a, Vec3 b);
-        static float Length(Vec3 value);
-        static float Angle(Vec3 a, Vec3 b);
-        static bool JointPositionValid(const XrHandJointLocationEXT& joint);
-        static float ComputeCurl(
-            const std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT>& joints,
-            XrHandJointEXT j0,
-            XrHandJointEXT j1,
-            XrHandJointEXT j2,
-            XrHandJointEXT j3,
-            XrHandJointEXT j4);
-        void LocateHandTracking(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState);
+        void EnsureHandTrackers(uint32_t family, Logger& log);
+        void LocateHandTracking(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState, Logger& log);
         void PumpHaptics(BridgeWriter& bridge, Logger& log);
         void DestroyAction(XrAction& action);
 
@@ -2758,6 +2741,12 @@ namespace
         std::array<XrSpace, L4D2VR_OPENXR_HAND_COUNT> m_HandSpaces{};
         std::array<XrSpace, L4D2VR_OPENXR_HAND_COUNT> m_AimSpaces{};
         std::array<XrHandTrackerEXT, L4D2VR_OPENXR_HAND_COUNT> m_HandTrackers{};
+        bool m_HandTrackersTried = false;
+        bool m_HandTrackingEnabled = false;   // the extension
+        bool m_HandMotionRange = false;       // XR_EXT_hand_joints_motion_range
+        uint32_t m_HandTrackingMode = 1;      // Options::handTracking
+        std::array<ULONGLONG, L4D2VR_OPENXR_HAND_COUNT> m_FingerLogMs{};
+        std::array<int, L4D2VR_OPENXR_HAND_COUNT> m_FingerLogs{};
         std::array<XrAction, L4D2VR_OPENXR_ACTION_COUNT> m_BooleanActions{};
         std::array<XrAction, L4D2VR_OPENXR_ACTION_COUNT> m_FloatDigitalActions{};
         std::array<XrAction, L4D2VR_OPENXR_ACTION_COUNT> m_AnalogActions{};
@@ -5860,30 +5849,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             return false;
 
         m_FeatureFlags = L4D2VR_OPENXR_INPUT_FEATURE_CONTROLLERS | L4D2VR_OPENXR_INPUT_FEATURE_HAPTICS;
-        if (handTrackingEnabled && m_Xr->xrCreateHandTrackerEXT && m_Xr->xrLocateHandJointsEXT)
-        {
-            for (uint32_t hand = 0; hand < L4D2VR_OPENXR_HAND_COUNT; ++hand)
-            {
-                XrHandTrackerCreateInfoEXT createInfo{ XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT };
-                createInfo.hand = (hand == L4D2VR_OPENXR_HAND_LEFT) ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT;
-                createInfo.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
-                const XrResult result = m_Xr->xrCreateHandTrackerEXT(session, &createInfo, &m_HandTrackers[hand]);
-                if (XR_FAILED(result))
-                {
-                    m_HandTrackers[hand] = XR_NULL_HANDLE;
-                    log.Print("xrCreateHandTrackerEXT(%s) failed: %s (%d)",
-                        hand == L4D2VR_OPENXR_HAND_LEFT ? "left" : "right",
-                        XrResultName(result),
-                        static_cast<int>(result));
-                }
-            }
-
-            if (m_HandTrackers[L4D2VR_OPENXR_HAND_LEFT] != XR_NULL_HANDLE ||
-                m_HandTrackers[L4D2VR_OPENXR_HAND_RIGHT] != XR_NULL_HANDLE)
-            {
-                m_FeatureFlags |= L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING;
-            }
-        }
+        m_HandTrackingEnabled = handTrackingEnabled;
+        m_HandTrackersTried = false;
 
         m_SessionInitialized = true;
         log.Print("OpenXR input initialized features=0x%X", m_FeatureFlags);
@@ -6053,7 +6020,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         PublishDerivedDpadActions(state);
         SynthesizeControllerFingerCurls(state);
         LocateControllerPoses(displayTime, state, log);
-        LocateHandTracking(displayTime, state);
+        EnsureHandTrackers(CurrentControllerFamily(), log);
+        LocateHandTracking(displayTime, state, log);
         ReadEyeGaze(displayTime, syncResult == XR_SUCCESS, state.eyeGaze, log);
         ReadRawHands(state);
         state.reserved0 = CurrentControllerFamily();
@@ -6293,68 +6261,31 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         }
     }
 
-    OpenXrInputBridge::Vec3 OpenXrInputBridge::JointPos(const XrHandJointLocationEXT& joint)
+    // Asked for once the controllers are known: nobody else's runtime is bothered with it.
+    void OpenXrInputBridge::EnsureHandTrackers(uint32_t family, Logger& log)
     {
-        return Vec3{ joint.pose.position.x, joint.pose.position.y, joint.pose.position.z };
-    }
-
-    OpenXrInputBridge::Vec3 OpenXrInputBridge::Sub(Vec3 a, Vec3 b)
-    {
-        return Vec3{ a.x - b.x, a.y - b.y, a.z - b.z };
-    }
-
-    float OpenXrInputBridge::Dot(Vec3 a, Vec3 b)
-    {
-        return a.x * b.x + a.y * b.y + a.z * b.z;
-    }
-
-    float OpenXrInputBridge::Length(Vec3 value)
-    {
-        return std::sqrt(Dot(value, value));
-    }
-
-    float OpenXrInputBridge::Angle(Vec3 a, Vec3 b)
-    {
-        const float denom = Length(a) * Length(b);
-        if (denom <= 0.000001f)
-            return 0.0f;
-        return std::acos(std::clamp(Dot(a, b) / denom, -1.0f, 1.0f));
-    }
-
-    bool OpenXrInputBridge::JointPositionValid(const XrHandJointLocationEXT& joint)
-    {
-        return (joint.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
-    }
-
-    float OpenXrInputBridge::ComputeCurl(
-        const std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT>& joints,
-        XrHandJointEXT j0,
-        XrHandJointEXT j1,
-        XrHandJointEXT j2,
-        XrHandJointEXT j3,
-        XrHandJointEXT j4)
-    {
-        const XrHandJointLocationEXT& a = joints[static_cast<size_t>(j0)];
-        const XrHandJointLocationEXT& b = joints[static_cast<size_t>(j1)];
-        const XrHandJointLocationEXT& c = joints[static_cast<size_t>(j2)];
-        const XrHandJointLocationEXT& d = joints[static_cast<size_t>(j3)];
-        const XrHandJointLocationEXT& e = joints[static_cast<size_t>(j4)];
-        if (!JointPositionValid(a) || !JointPositionValid(b) || !JointPositionValid(c) ||
-            !JointPositionValid(d) || !JointPositionValid(e))
+        if (m_HandTrackersTried || !m_HandTrackingEnabled || !m_Xr->xrCreateHandTrackerEXT || !m_Xr->xrLocateHandJointsEXT
+            || family == L4D2VR_OPENXR_CONTROLLER_FAMILY_UNKNOWN
+            || (m_HandTrackingMode < 2 && family != L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES && family != L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME))
+            return;
+        m_HandTrackersTried = true;
+        for (uint32_t hand = 0; hand < L4D2VR_OPENXR_HAND_COUNT; ++hand)
         {
-            return 0.0f;
+            XrHandTrackerCreateInfoEXT createInfo{ XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT };
+            createInfo.hand = (hand == L4D2VR_OPENXR_HAND_LEFT) ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT;
+            createInfo.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
+            const XrResult result = m_Xr->xrCreateHandTrackerEXT(m_Session, &createInfo, &m_HandTrackers[hand]);
+            if (XR_FAILED(result))
+                m_HandTrackers[hand] = XR_NULL_HANDLE;
+            else
+                m_FeatureFlags |= L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING;
+            log.Print("Finger tracking %s: %s", hand == L4D2VR_OPENXR_HAND_LEFT ? "left" : "right", XrResultName(result));
         }
-
-        const float curl =
-            Angle(Sub(JointPos(c), JointPos(b)), Sub(JointPos(b), JointPos(a))) +
-            Angle(Sub(JointPos(d), JointPos(c)), Sub(JointPos(c), JointPos(b))) +
-            Angle(Sub(JointPos(e), JointPos(d)), Sub(JointPos(d), JointPos(c)));
-        return std::clamp(curl / 3.20f, 0.0f, 1.0f);
     }
 
-    void OpenXrInputBridge::LocateHandTracking(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState)
+    void OpenXrInputBridge::LocateHandTracking(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState, Logger& log)
     {
-        if ((m_FeatureFlags & L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING) == 0 || !m_Xr->xrLocateHandJointsEXT)
+        if ((m_FeatureFlags & L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING) == 0)
             return;
 
         for (uint32_t hand = 0; hand < L4D2VR_OPENXR_HAND_COUNT; ++hand)
@@ -6367,11 +6298,38 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             locations.jointCount = XR_HAND_JOINT_COUNT_EXT;
             locations.jointLocations = joints.data();
 
+            // The hand as if the controller were not there, so a closed hand is a fist and not stopped at the handle.
+            XrHandJointsMotionRangeInfoEXT range{ XR_TYPE_HAND_JOINTS_MOTION_RANGE_INFO_EXT };
+            range.handJointsMotionRange = XR_HAND_JOINTS_MOTION_RANGE_UNOBSTRUCTED_EXT;
             XrHandJointsLocateInfoEXT locateInfo{ XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT };
+            locateInfo.next = m_HandMotionRange ? &range : nullptr;
             locateInfo.baseSpace = m_AppSpace;
             locateInfo.time = displayTime;
-            if (XR_FAILED(m_Xr->xrLocateHandJointsEXT(m_HandTrackers[hand], &locateInfo, &locations)) || !locations.isActive)
+            const XrResult result = m_Xr->xrLocateHandJointsEXT(m_HandTrackers[hand], &locateInfo, &locations);
+            float at[XR_HAND_JOINT_COUNT_EXT][3];
+            bool whole = XR_SUCCEEDED(result) && locations.isActive;
+            for (uint32_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i)
+            {
+                at[i][0] = joints[i].pose.position.x;
+                at[i][1] = joints[i].pose.position.y;
+                at[i][2] = joints[i].pose.position.z;
+                if (i >= XR_HAND_JOINT_THUMB_METACARPAL_EXT && (joints[i].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) == 0)
+                    whole = false;
+            }
+            // Now and then the raw bends, to check a controller's range against finger_curls::FromBend.
+            const ULONGLONG now = GetTickCount64();
+            const bool say = m_FingerLogs[hand] < 40 && now - m_FingerLogMs[hand] >= (whole ? 3000u : 15000u);
+            if (say)
+            {
+                m_FingerLogMs[hand] = now;
+                ++m_FingerLogs[hand];
+            }
+            if (!whole)
+            {
+                if (say)
+                    log.Print("Finger tracking %s: no fingers (%s, active %d)", hand ? "right" : "left", XrResultName(result), locations.isActive ? 1 : 0);
                 continue;
+            }
 
             L4D2VROpenXrHandTrackingDesc& out = outState.handTracking[hand];
             out.valid = 1;
@@ -6381,45 +6339,22 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             {
                 out.joints[i].locationFlags = static_cast<uint64_t>(joints[i].locationFlags);
                 out.joints[i].radius = joints[i].radius;
-                out.joints[i].position[0] = joints[i].pose.position.x;
-                out.joints[i].position[1] = joints[i].pose.position.y;
-                out.joints[i].position[2] = joints[i].pose.position.z;
+                std::memcpy(out.joints[i].position, at[i], sizeof(at[i]));
                 out.joints[i].orientation[0] = joints[i].pose.orientation.x;
                 out.joints[i].orientation[1] = joints[i].pose.orientation.y;
                 out.joints[i].orientation[2] = joints[i].pose.orientation.z;
                 out.joints[i].orientation[3] = joints[i].pose.orientation.w;
             }
-
-            out.fingerCurls[0] = ComputeCurl(joints,
-                XR_HAND_JOINT_THUMB_METACARPAL_EXT,
-                XR_HAND_JOINT_THUMB_PROXIMAL_EXT,
-                XR_HAND_JOINT_THUMB_DISTAL_EXT,
-                XR_HAND_JOINT_THUMB_TIP_EXT,
-                XR_HAND_JOINT_THUMB_TIP_EXT);
-            out.fingerCurls[1] = ComputeCurl(joints,
-                XR_HAND_JOINT_INDEX_METACARPAL_EXT,
-                XR_HAND_JOINT_INDEX_PROXIMAL_EXT,
-                XR_HAND_JOINT_INDEX_INTERMEDIATE_EXT,
-                XR_HAND_JOINT_INDEX_DISTAL_EXT,
-                XR_HAND_JOINT_INDEX_TIP_EXT);
-            out.fingerCurls[2] = ComputeCurl(joints,
-                XR_HAND_JOINT_MIDDLE_METACARPAL_EXT,
-                XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT,
-                XR_HAND_JOINT_MIDDLE_INTERMEDIATE_EXT,
-                XR_HAND_JOINT_MIDDLE_DISTAL_EXT,
-                XR_HAND_JOINT_MIDDLE_TIP_EXT);
-            out.fingerCurls[3] = ComputeCurl(joints,
-                XR_HAND_JOINT_RING_METACARPAL_EXT,
-                XR_HAND_JOINT_RING_PROXIMAL_EXT,
-                XR_HAND_JOINT_RING_INTERMEDIATE_EXT,
-                XR_HAND_JOINT_RING_DISTAL_EXT,
-                XR_HAND_JOINT_RING_TIP_EXT);
-            out.fingerCurls[4] = ComputeCurl(joints,
-                XR_HAND_JOINT_LITTLE_METACARPAL_EXT,
-                XR_HAND_JOINT_LITTLE_PROXIMAL_EXT,
-                XR_HAND_JOINT_LITTLE_INTERMEDIATE_EXT,
-                XR_HAND_JOINT_LITTLE_DISTAL_EXT,
-                XR_HAND_JOINT_LITTLE_TIP_EXT);
+            float bend[5];
+            for (int f = 0; f < 5; ++f)
+            {
+                bend[f] = finger_curls::Bend(at, f);
+                out.fingerCurls[f] = finger_curls::FromBend(bend[f], f);
+            }
+            if (say)
+                log.Print("Finger tracking %s: bends %.2f %.2f %.2f %.2f %.2f curls %.2f %.2f %.2f %.2f %.2f", hand ? "right" : "left",
+                    bend[0], bend[1], bend[2], bend[3], bend[4],
+                    out.fingerCurls[0], out.fingerCurls[1], out.fingerCurls[2], out.fingerCurls[3], out.fingerCurls[4]);
         }
     }
 
@@ -6525,7 +6460,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         {
             m_FlipSubmitYOption = options.flipSubmitY;
             m_SwapProjectionEyesOption = options.swapProjectionEyes;
-            m_WantHandTracking = options.enableHandTracking;
+            m_HandTrackingMode = options.handTracking;
             m_Bridge.Open(options.mappingName, m_Log);
             m_ParentPid = options.parentPid;
             m_ParentProcess = OpenParentProcess(options.parentPid);
@@ -6686,7 +6621,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
             std::vector<const char*> enabledExtensions;
             enabledExtensions.push_back(XR_KHR_VULKAN_ENABLE_EXTENSION_NAME);
-            if (hasHandTracking && m_WantHandTracking)
+            if (hasHandTracking && m_HandTrackingMode != 0)
             {
                 enabledExtensions.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
                 m_HandTrackingExtensionEnabled = true;
@@ -6705,6 +6640,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 m_Log.Print("%s is not supported by the active runtime", XR_KHR_VISIBILITY_MASK_EXTENSION_NAME);
             }
             AppendInteractionProfileExtensions(extensions, enabledExtensions, m_Log);
+            bool hasMotionRange = false;
+            for (const XrExtensionProperties& extension : extensions)
+                hasMotionRange |= m_HandTrackingExtensionEnabled
+                    && std::strcmp(extension.extensionName, XR_EXT_HAND_JOINTS_MOTION_RANGE_EXTENSION_NAME) == 0;
+            if (hasMotionRange)
+                enabledExtensions.push_back(XR_EXT_HAND_JOINTS_MOTION_RANGE_EXTENSION_NAME);
+            m_InputBridge.SetHandTracking(m_HandTrackingMode, hasMotionRange);
             if (hasEyeGaze)
                 enabledExtensions.push_back(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
             m_InputBridge.SetEyeGazeEnabled(hasEyeGaze);
@@ -11826,7 +11768,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         OpenXrInputBridge m_InputBridge;
         bool m_SessionRunning = false;
         bool m_HandTrackingExtensionEnabled = false;
-        bool m_WantHandTracking = false;
+        uint32_t m_HandTrackingMode = 1;
         bool m_VisibilityMaskExtensionEnabled = false;
         bool m_VisibilityMaskDirty = false;
         bool m_VisibilityMaskLogged = false;
@@ -11956,7 +11898,7 @@ int wmain(int argc, wchar_t** argv)
         ForceMonoProjectionEyeName(options.forceMonoProjectionView),
         options.forceMonoProjectionView);
     log.Print("OpenXR quad overlays: %s", options.disableQuadOverlays ? "disabled" : "enabled");
-    log.Print("OpenXR EXT_hand_tracking: %s", options.enableHandTracking ? "enabled" : "disabled");
+    log.Print("OpenXR EXT_hand_tracking: %s", options.handTracking == 0 ? "never" : options.handTracking == 1 ? "Index and Steam Frame controllers" : "all controllers");
     log.Print("OpenXR submit Y-flip option: %s", FlipSubmitYOptionName(options.flipSubmitY));
 
     OpenXrVulkanSubmitProbe probe(log);
