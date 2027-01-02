@@ -15,7 +15,7 @@ struct OpenXrHelperLaunchConfig
     bool mirrorProjectionHorizontal = false;
     bool swapGameEyeOrigins = false;
     bool disableQuadOverlays = false;
-    bool enableHandTracking = false;
+    uint32_t handTracking = 1;   // 0 never, 1 Index and Steam Frame, 2 every controller
     bool disableProjectionLayer = false;
     bool useSymmetricProjectionFov = false;
     bool gameRendersRuntimeFov = false;

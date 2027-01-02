@@ -535,6 +535,8 @@ namespace bmvr
     // pointed at, and Use carries the lit one (the game's own carry). Player
     // row, on (user 2026-12-29).
     extern bool g_PickupCarryGlow;
+    // The gloves' fingers follow the player's own, on controllers with finger sensors (Index, Steam Frame).
+    extern bool g_FingerTracking;
     // Off hand (and the ammo it holds) stops at the held gun and the gun
     // hand instead of passing through; never near a grab spot, the magazine
     // well, or while racking / holding a magazine (developer row, off).

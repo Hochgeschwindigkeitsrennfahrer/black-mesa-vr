@@ -3043,7 +3043,9 @@ bool BmVrGloves::DrawForEye(
             float straightMiddle = 0.f;
             if (!gripCurl && g_Game && g_Game->m_VR && (g_Game->m_VR->GmanGestureActive() || bmvr::g_VrGmanGestureForce))
             {
-                const float grip = std::max({ summary.flFingerCurl[2], summary.flFingerCurl[3], summary.flFingerCurl[4] });
+                // Tracked fingers rest round the controller without a squeeze.
+                const float grip = g_Game->m_VR->FingersTracked(physLeft ? 0 : 1) ? g_Game->m_VR->PhysicalGripValue(physLeft ? 0 : 1)
+                    : std::max({ summary.flFingerCurl[2], summary.flFingerCurl[3], summary.flFingerCurl[4] });
                 if (grip > 0.05f)
                 {
                     const float fold = std::min(1.f, grip / 0.5f);

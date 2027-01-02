@@ -274,6 +274,7 @@ namespace bmvr
     float g_PickupMode = 0.f;         // player row and setup page: 0 by hand (default, user 2026-12-29), 1 walk over, 2 both
     bool g_PickupGlow = true;         // developer row: health, ammo and guns light up too (only with g_PickupCarryGlow)
     bool g_PickupCarryGlow = true;    // player row, on (user 2026-12-29)
+    bool g_FingerTracking = true;
     bool g_OffhandGunCollision = false;
     float g_TwoHandGripScale = 1.f;
     // On by default since the 2026-11-26 defaults review (user: immersive VR play).
@@ -1689,6 +1690,8 @@ namespace bmvr
                 g_PickupGlow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PickupCarryGlow") == 0)
                 g_PickupCarryGlow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FingerTracking") == 0)
+                g_FingerTracking = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "GunWallHaptics") == 0 || std::strcmp(n, "GunWallBlock") == 0)
                 ;   // retired 2026-12-08: one WeaponCollision toggle (contact buzz + stop)
             else if (std::strcmp(n, "FlashlightPitchOffset") == 0 || std::strcmp(n, "FlashlightYawOffset") == 0
