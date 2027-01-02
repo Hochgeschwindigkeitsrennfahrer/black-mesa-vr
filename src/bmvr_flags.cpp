@@ -621,6 +621,8 @@ namespace bmvr
     float g_GlowHideMs = 20.f;
     float g_GlowFadeMode = 1.f;
     bool g_LoadingCard = true;
+    bool g_BlackLoadingScreen = true;
+    bool g_LoadingText3D = true;
     float g_LoadEndSteadyPairs = 8.f;
     bool g_TitleLevel = true;
     bool g_TitleGlow = true;
@@ -1665,6 +1667,10 @@ namespace bmvr
                 g_WeaponMenuOldLook = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponMenuSettingsGear") == 0)
                 g_WeaponMenuSettingsGear = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "BlackLoadingScreen") == 0)
+                g_BlackLoadingScreen = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "LoadingText3D") == 0)
+                g_LoadingText3D = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "MenuRoomFront") == 0)
                 g_MenuRoomFront = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponMenuTilt") == 0)

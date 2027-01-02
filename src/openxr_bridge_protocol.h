@@ -93,7 +93,9 @@ enum : uint32_t
 {
     L4D2VR_OPENXR_INPUT_FEATURE_CONTROLLERS = 1u << 0,
     L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING = 1u << 1,
-    L4D2VR_OPENXR_INPUT_FEATURE_HAPTICS = 1u << 2
+    L4D2VR_OPENXR_INPUT_FEATURE_HAPTICS = 1u << 2,
+    // The helper has the floating LOADING letters and shows them while bit 30 of helperReadWaitUs is set (2027-01-01).
+    L4D2VR_OPENXR_INPUT_FEATURE_LOADING_LETTERS = 1u << 3
 };
 
 // L4D2VROpenXrInputStateDesc.reserved0. G2/WMR defaults stay on UNKNOWN.
@@ -589,5 +591,6 @@ struct L4D2VROpenXrBridgeState
     // Frame capture ("Save last frames" gesture): bit 19 = keep the ring of
     // recent images; bits 20-27 = request counter, a change writes the ring out.
     // Bits 28-29 (2026-12-28) = headset smoothing: 0 off, 1 when slow, 2 always.
+    // Bit 30 (2027-01-01) = an in-game load: show the floating LOADING letters.
     uint32_t helperReadWaitUs = 0;
 };

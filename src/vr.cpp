@@ -4279,6 +4279,7 @@ void VR::UpdateVrPhase(bool inGame)
     {
         m_LoadingCardShown = false;
         m_LoadingCardForcePublish = false;
+        L4D2VR_SetOpenXrHelperLoading(false);
         if (std::strcmp(m_ToastText, "LOADING") == 0)
             m_ToastUntilMs = 0;
     }
@@ -29983,20 +29984,43 @@ void VR::SubmitVRTextures()
             {
                 m_LoadingCardShown = true;
                 m_LoadingCardForcePublish = true;
-                ShowToast("LOADING", 120000);
-                Game::logMsg("Loading card: in-game load, LOADING painted on the held eye pair");
+                // The helper keeps drawing while the game stalls: its letters have depth and answer to the head moving. Text on
+                // the held eye pair is part of one still picture (user 2027-01-01: flat, weird to look at).
+                m_LoadingLetters = bmvr::g_LoadingText3D && L4D2VR_OpenXrHelperHasLoadingLetters();
+                if (m_LoadingLetters)
+                    L4D2VR_SetOpenXrHelperLoading(true);
+                else
+                    ShowToast("LOADING", 120000);
+                Game::logMsg("Loading card: in-game load, black background=%d, floating letters=%d",
+                    bmvr::g_BlackLoadingScreen ? 1 : 0, m_LoadingLetters ? 1 : 0);
             }
-            if (UseVrMsaa() && g_D3DVR9)
+            // The held pair keeps the pose it was drawn for, so the compositor turns it right, but it ends at its edges and does
+            // not answer to the head moving sideways: disorienting at load zones. Black has neither.
+            IDirect3DDevice9* cardDev = nullptr;
+            if (SUCCEEDED(m_D9LeftEyeSurface->GetDevice(&cardDev)) && cardDev)
             {
-                IDirect3DDevice9* cardDev = nullptr;
-                if (SUCCEEDED(g_D3DVR9->GetD3DDevice(&cardDev)) && cardDev)
+                MsaaEyesTo1x(cardDev);
+                HRESULT l = S_OK, r = S_OK;
+                if (bmvr::g_BlackLoadingScreen)
                 {
-                    MsaaEyesTo1x(cardDev);
-                    cardDev->Release();
+                    const D3DCOLOR black = D3DCOLOR_XRGB(0, 0, 0);
+                    l = cardDev->ColorFill(m_D9LeftEyeSurface, nullptr, black);
+                    r = cardDev->ColorFill(m_D9RightEyeSurface, nullptr, black);
+                }
+                cardDev->Release();
+                if (FAILED(l) || FAILED(r))
+                {
+                    static bool warned = false;
+                    if (!warned)
+                        Game::logMsg("Loading card clear failed (%08X, %08X)", (unsigned)l, (unsigned)r);
+                    warned = true;
                 }
             }
-            DrawToastOnEyeSurface(m_D9LeftEyeSurface, 1);
-            DrawToastOnEyeSurface(m_D9RightEyeSurface, 2);
+            if (!m_LoadingLetters)
+            {
+                DrawToastOnEyeSurface(m_D9LeftEyeSurface, 1);
+                DrawToastOnEyeSurface(m_D9RightEyeSurface, 2);
+            }
             if (m_LoadingCardForcePublish)
             {
                 m_LoadingCardForcePublish = false;
