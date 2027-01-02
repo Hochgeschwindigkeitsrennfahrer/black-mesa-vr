@@ -484,6 +484,8 @@ namespace
             // VR::FollowRideYaw: player row, default on (user 2026-12-12); smoothing stays a developer row.
             { "Trains turn the view", RowKind::Toggle, "FollowRideYaw", &bmvr::g_FollowRideYaw, nullptr, 0, 0, 0, nullptr },
             { "Train turn smoothing", RowKind::Number, "RideYawSmoothSec", nullptr, &bmvr::g_RideYawSmoothSec, 0.01f, 0.f, 1.f, "%.2f s" },
+            { "Black loading screen", RowKind::Toggle, "BlackLoadingScreen", &bmvr::g_BlackLoadingScreen, nullptr, 0, 0, 0, nullptr },
+            { "3D loading text", RowKind::Toggle, "LoadingText3D", &bmvr::g_LoadingText3D, nullptr, 0, 0, 0, nullptr },
             // Main + pause menu at the room's front (STAGE forward) instead of the head (user 2026-11-24: off by default).
             { "Room-anchored menus", RowKind::Toggle, "MenuRoomFront", &bmvr::g_MenuRoomFront, nullptr, 0, 0, 0, nullptr },
             // HeightOffset in cm; applies live to the view and hands.

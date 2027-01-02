@@ -563,13 +563,30 @@ bool L4D2VR_ReadOpenXrHelperSubmittedFrames(uint32_t& submittedFrames)
     return true;
 }
 
+bool L4D2VR_OpenXrHelperHasLoadingLetters()
+{
+    std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
+    return g_OpenXrBridgeState && (g_OpenXrBridgeState->inputState.featureFlags & L4D2VR_OPENXR_INPUT_FEATURE_LOADING_LETTERS) != 0;
+}
+
+void L4D2VR_SetOpenXrHelperLoading(bool on)
+{
+    std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
+    L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
+    if (!state)
+        return;
+    const uint32_t v = 0x80000000u | (on ? state->helperReadWaitUs | 0x40000000u : state->helperReadWaitUs & ~0x40000000u);
+    std::atomic_thread_fence(std::memory_order_release);
+    state->helperReadWaitUs = v;
+}
+
 void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs, bool stopBeforePickup, uint32_t phaseMode, uint32_t smoothingMode)
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
     L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
     if (!state)
         return;
-    const uint32_t v = 0x80000000u | (capUs > 0xFFFFu ? 0xFFFFu : capUs)
+    const uint32_t v = 0x80000000u | (state->helperReadWaitUs & 0x40000000u) | (capUs > 0xFFFFu ? 0xFFFFu : capUs)
         | (stopBeforePickup ? 0x10000u : 0u) | ((phaseMode & 3u) << 17)
         | (bmvr::GestureHasAction(bmvr::kGestureSaveFrames) ? 0x80000u : 0u)
         | ((g_SaveFramesSeq.load(std::memory_order_relaxed) & 0xFFu) << 20)

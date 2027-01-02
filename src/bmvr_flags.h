@@ -1165,6 +1165,8 @@ namespace bmvr
     // LOADING card on in-game loads (bmvr_loading_card, default on). Test switch
     // for the 2026-11-11 stuck-head-pose-after-load report.
     extern bool g_LoadingCard;
+    extern bool g_BlackLoadingScreen;
+    extern bool g_LoadingText3D;   // in-game loads: the helper's floating letters instead of text on the frozen picture
     // Close the finished loading screen once this many eye pairs in a row came
     // on time (VR::TickLoadEnd); 0 = wait for Black Mesa's own fade.
     extern float g_LoadEndSteadyPairs;

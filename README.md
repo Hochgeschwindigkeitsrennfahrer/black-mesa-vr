@@ -124,7 +124,11 @@ A macOS version lives here: https://github.com/armax9/black-mesa-vr-macos
   grime of a fight. Bare hands until you get the HEV suit (and throughout Blue Shift), HEV gloves after that.
 - **VR main menu and pause menu** in the world, with a motion-controller pointer: pull the trigger or press
   Cross/A on what you point at, Circle/B or Triangle/Y goes back a page. Works with the game's new menu and with the
-  classic one (`-oldgameui`). Black Mesa's loading screens show as a flat panel.
+  classic one (`-oldgameui`).
+- **Black loading screens with 3D text:** when you walk into a new area, you see a plain black space with solid LOADING
+  letters floating in front of you. Before, the game's last picture stood still until the load was done: turn your head and
+  you saw its edges, lean and the world did not follow. That was disorienting. Both parts are on by default and can be
+  turned off separately: General > View > **Black loading screen** and **3D loading text**.
 
 ### Image quality and performance
 - **True stereo rendering** with each eye's own field of view, so no pixels are wasted outside the lenses, at the

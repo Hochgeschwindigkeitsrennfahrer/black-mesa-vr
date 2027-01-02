@@ -3622,6 +3622,7 @@ private:
     // as flat Black Mesa shows its small LOADING box. Painted on the eyes
     // published during the load's forced Presents; cleared when it ends.
     bool m_LoadingCardShown = false;
+    bool m_LoadingLetters = false;   // this load: shown by the helper
     bool m_LoadingCardForcePublish = false;
     // engine scr_drawloading byte, from IVEngineClient slot 29
     // (IsDrawingLoadingImage = mov al,[abs]; ret). nullptr = not found yet,

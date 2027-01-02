@@ -42,6 +42,7 @@ target_link_libraries(OpenXRHelper64 PRIVATE
   d3d11
   d3dcompiler
   dxgi
+  gdi32
 )
 
 set_target_properties(OpenXRHelper64 PROPERTIES
