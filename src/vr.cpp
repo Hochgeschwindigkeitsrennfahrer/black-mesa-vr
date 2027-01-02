@@ -10103,6 +10103,29 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         m_LadderActive.store(tNow < s_activeUntil, std::memory_order_release);
     }
 
+    // A load while on a ladder (bm_c1a1a -> bm_c1a1b, user 2027-01-01): the game puts the player back on it and runs while
+    // the picture is still black. The climb went on from the old map's anchor (50 u up, unseen), and a hand opened during
+    // the load dropped them as the picture came back. So nothing moves until the world shows; then the ladder keeps them
+    // until a hand takes hold (one still squeezed at a rung does at once) or they jump off.
+    static unsigned s_loadEpoch = 0;
+    static bool s_loadHold = false;
+    const bool loadingNow = m_VrPhase == VrPhase::Loading;
+    if (loadingNow || s_loadEpoch != m_LoadEpoch)
+    {
+        if (!loadingNow)
+            s_loadEpoch = m_LoadEpoch;
+        s_climbHand = -1;
+        s_anchored = false;
+        s_prevGrip[0] = s_prevGrip[1] = false;
+        s_mountUntil = s_dropAt = s_pullOverUntil = 0;
+        m_LadderPin[0].valid = m_LadderPin[1].valid = false;
+        if (onLadder && !s_loadHold)
+            Game::logMsg("Ladder: loaded on a ladder, held there until a hand takes hold (feet at %.0f)", origin.z);
+        s_loadHold = onLadder;
+        if (loadingNow)
+            return onLadder;
+    }
+
     auto role = [](int h) {
         return h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand;
     };
@@ -10322,6 +10345,24 @@ bool VR::PhysicalLadderStep(PhysicalLadderCmd& out)
         }
         else
             s_offLadderSince = 0;
+    }
+    if (s_loadHold)
+    {
+        const float f = m_WalkForward.load(std::memory_order_acquire);
+        const float sd = m_WalkSide.load(std::memory_order_acquire);
+        if (!onLadder || s_climbHand >= 0 || (bmvr::LaddersByStick() && f * f + sd * sd > 0.2f * 0.2f))
+        {
+            s_loadHold = false;
+            Game::logMsg("Ladder: load hold over (%s, feet at %.0f)",
+                !onLadder ? "off the ladder" : s_climbHand >= 0 ? "a hand holds" : "stick", origin.z);
+        }
+        else
+        {
+            for (int h = 0; h < 2; ++h)
+                if (!touch[h])
+                    s_prevGrip[h] = false;   // squeezed since before the load: holds on once it is at a rung
+            return true;
+        }
     }
     if (s_climbHand >= 0 && !grip[s_climbHand])
     {
