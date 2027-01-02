@@ -16753,11 +16753,15 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
             {
                 weaponLeft = aimLeft;
                 copyOrientation(aimLeft, physLeft);
+                if (bmvr::FrameGunFit(family))
+                    weaponLeft = physLeft;
             }
             if (aimRight.valid)
             {
                 weaponRight = aimRight;
                 copyOrientation(aimRight, physRight);
+                if (bmvr::FrameGunFit(family))
+                    weaponRight = physRight;
             }
         }
     }
@@ -16790,6 +16794,18 @@ void VR::UpdateControllerTracking(const vr::TrackedDevicePose_t& hmdPose)
         stampVel(weaponRight);
     }
     m_ControllerFamily = family;
+    // Pitch the pistol and its shot direction together, leaving the glove and non-pistol tools alone.
+    if (bmvr::FrameGunFit(family) && ViewmodelIsGlock())
+    {
+        for (Sample* s : { &weaponLeft, &weaponRight })
+        {
+            if (!s->valid) continue;
+            s->fwd = VectorRotate(s->fwd, s->right, bmvr::kFramePistolPitch);
+            s->up = VectorRotate(s->up, s->right, bmvr::kFramePistolPitch);
+            QAngle::VectorAngles(s->fwd, s->up, s->ang);
+            s->ang.y = WrapYaw(s->ang.y);
+        }
+    }
     const Sample& aim = (AimControllerRole() == vr::TrackedControllerRole_LeftHand) ? weaponLeft : weaponRight;
     if (!aim.valid)
         return;
@@ -21158,18 +21174,21 @@ void VR::ApplyTwoHandWeaponAim()
     // Tau / gluon: only their side handle (user 2026-12-02), no under-grip spot.
     const bool xenHandle = m_VmClass.numpadKey == "gauss" || m_VmClass.numpadKey == "gluon";
     const bmvr::grabzones::Tune zoneTune2 = bmvr::grabzones::Get(m_VmClass.numpadKey.c_str(), bmvr::grabzones::kSupport2);
-    const float underX = -0.071f * scale + (gx - m_VmClass.offhandMetersX * scale)
+    // The built-in support trims assume Touch's forward aim origin. Frame uses the physical grip.
+    const bool frameCup = bmvr::FrameGunFit(m_ControllerFamily) && (m_VmClass.glock || m_VmClass.revolver);
+    const float underX = (frameCup ? -0.038f : -0.071f) * scale + (gx - m_VmClass.offhandMetersX * scale)
         - zoneTune.fwd * 0.01f * scale + zoneTune2.fwd * 0.01f * scale;
     // Left-handed mode: mirrored (the gun is).
     const float underY = (leftHanded ? 0.01f : -0.01f) * scale + zoneTune2.right * 0.01f * scale;
-    const float underZ = -0.127f * scale + zoneTune2.up * 0.01f * scale;
+    const float underZ = (frameCup ? -0.084f : -0.127f) * scale + zoneTune2.up * 0.01f * scale;
     // Back on (user 2026-12-04: it was switched off in 76def5a for another
     // issue and not switched on again before the release; the cupping hand
     // under the grip is sorely missed).
     const float distUnder = (pistol && !xenHandle)
         ? (dz - (ZF * underX + ZR * underY + ZU * underZ)).Length() : 1e9f;
-    const float underR = 0.08f * scale * zoneTune2.size * zoneScale;
-    const float underR1 = 0.08f * scale * zoneTune2.size * refScale;
+    const float cupRadius = frameCup ? 0.105f : 0.08f;
+    const float underR = cupRadius * scale * zoneTune2.size * zoneScale;
+    const float underR1 = cupRadius * scale * zoneTune2.size * refScale;
     // The grip zone as a box in the gun's frame, each side tuned
     // (vr_grab_zones.cpp): pistols around the grip spot, long guns along
     // their rail.
@@ -22941,6 +22960,8 @@ bool VR::ResolveOffhandGripLocal(float& gx, float& gy, float& gz) const
             vis = 1.5f;
     }
     gx = m_VmClass.offhandMetersX * scale * vis + trim;
+    if (bmvr::FrameGunFit(m_ControllerFamily) && (m_VmClass.glock || m_VmClass.revolver))
+        gx += 0.10f * scale;
     gy = m_VmClass.offhandMetersY * scale * vis;
     gz = m_VmClass.offhandMetersZ * scale * vis;
     // Left-handed mode: the gun is drawn mirrored, so a fixed support spot
@@ -24254,7 +24275,8 @@ void VR::ResolveWeaponViewmodelPose(float& ox, float& oy, float& oz, float& ax, 
     ox += bmvr::g_ViewmodelPosOffsetX;
     oy += bmvr::g_ViewmodelPosOffsetY;
     oz += bmvr::g_ViewmodelPosOffsetZ;
-    if (L4D2VR_ControllerFamilyPoseTuning(family) == L4D2VR_OPENXR_CONTROLLER_FAMILY_TOUCH)
+    // Not the Steam Frame: its guns sit at the handle (FrameGunFit).
+    if (L4D2VR_ControllerFamilyPoseTuning(family) == L4D2VR_OPENXR_CONTROLLER_FAMILY_TOUCH && !bmvr::FrameGunFit(family))
     {
         ox += bmvr::g_ViewmodelPosOffsetXTouch;
         static bool s_loggedTouchOx;
