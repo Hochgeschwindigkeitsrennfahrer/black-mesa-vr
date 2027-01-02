@@ -21347,6 +21347,8 @@ void VR::ApplyTwoHandWeaponAim()
         // Nor while the hand holds the seated magazine (the same squeeze
         // took both, user 2026-12-03).
         && !MagReload::g_MagHold.load(std::memory_order_relaxed)
+        // Nor while an ejected magazine falls past the hand: that first (the grace above takes the gun after it).
+        && !MagReload::FallingMagNear()
         // Shotgun: the attached support hand works the pump
         // (UpdateMagReload), so a squeeze on a pump that needs racking
         // attaches as usual instead of being a separate pump grab.
@@ -30495,6 +30497,15 @@ std::atomic<bool> MagReload::g_MagHold{ false };
 std::atomic<bool> MagReload::g_MagHoldFromSeat{ false };
 std::atomic<unsigned> MagReload::g_MagHoldSerial{ 0 };
 std::atomic<unsigned> MagReload::g_MagUnlatchMs{ 0 };
+std::atomic<float> MagReload::g_FallScore{ 9.f };
+std::atomic<unsigned> MagReload::g_FallMs{ 0 }, MagReload::g_FallTick{ 0 };
+bool MagReload::FallingMagNear(float within)
+{
+    constexpr unsigned kFreshMs = 60;
+    return g_State.load(std::memory_order_relaxed) == kEmpty && g_FallScore.load(std::memory_order_relaxed) < within
+        && g_FallTick.load(std::memory_order_relaxed) == g_DropTick.load(std::memory_order_relaxed)
+        && GetTickCount() - g_FallMs.load(std::memory_order_relaxed) < kFreshMs;
+}
 std::atomic<unsigned> MagReload::g_MagRelatchMs{ 0 };
 std::atomic<bool> MagReload::g_BoltRearm{ false };
 std::atomic<float> MagReload::g_GloveShift[3]{};
@@ -31219,6 +31230,8 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // Picked up: the rounds in the one in the hand (> 0), already credited to the reserve; it goes in with just those
         // (user 2026-12-28: it was filled up). -1 = one the game's reload fills.
         int ownRounds = -1;
+        // What was in the magazine the reload button dropped last, for one caught as it falls.
+        int fellRounds = 0;
         // The count it went in with: the game's own reload, begun at the eject, may still end and fill the gun. Watched for
         // capMs + 4 s. -1 = not one of those.
         int cap = -1;
@@ -32595,7 +32608,7 @@ void VR::UpdateMagReload(uint32_t& buttons)
 
     // The magazine in the hand has no rounds: picked up empty, or pulled out of an empty gun.
     const auto emptyInHand = [&]() {
-        return dropsItems && w.mag == kInHand && (w.handEmpty || (w.magPulled && clip <= ((chamberWithoutMag && w.chambered) ? 1 : 0)));
+        return w.mag == kInHand && (w.handEmpty || (dropsItems && w.magPulled && clip <= ((chamberWithoutMag && w.chambered) ? 1 : 0)));
     };
     // What a squeeze takes where the off hand is now (below; the Use button does too, UseTakesGunPart).
     const bool freeForPart = !boltGrab && !TwoHandGripSqueezed();
@@ -32609,6 +32622,25 @@ void VR::UpdateMagReload(uint32_t& buttons)
             : (RackWins() || XbowHandleFirst()));
     m_SqueezeTakesPart = magInReach || boltInReach;
     refuseAtPouch(w.mag != kEmpty, "magazine in");
+    // An ejected magazine caught as it falls: a new squeeze with the off hand at it, also one a moment too early or too late.
+    // A hand that was closed already takes nothing (user 2027-01-02: grabbed as anything else, not by itself).
+    static DWORD s_catchEdgeMs = 0, s_catchNearMs = 0;
+    static unsigned s_catchNearTick = 0;
+    if (gripEdge)
+        s_catchEdgeMs = now ? now : 1;
+    else if (!gripDown)
+        s_catchEdgeMs = 0;
+    const bool fallsInHand = FallingMagNear(1.f);
+    if (fallsInHand)
+    {
+        s_catchNearMs = now;
+        s_catchNearTick = g_DropTick.load();
+    }
+    constexpr DWORD kCatchEarlyMs = 150, kCatchLateMs = 80;
+    const bool catches = w.mag == kEmpty && !boltGrab && !TwoHandGripSqueezed() && !HandHoldsProp(!bmvr::g_LeftHanded)
+        && ((fallsInHand && s_catchEdgeMs && now - s_catchEdgeMs < kCatchEarlyMs)
+            || (gripEdge && s_catchNearTick && s_catchNearTick == g_DropTick.load() && now - s_catchNearMs < kCatchLateMs));
+    int caughtRounds = w.fellRounds;
     // Single round: nothing to eject (a loaded bolt stays on the rail).
     if (!def.singleShot && (w.mag == kLoaded || w.mag == kDry) && reload && !s_reloadWas)
     {
@@ -32621,6 +32653,9 @@ void VR::UpdateMagReload(uint32_t& buttons)
         // 2026-11-19: every magazine cost double).
         g_DropFrom.store(0);
         g_DropTick.store(now ? now : 1);
+        // (Just seated, the game's reload still to fill it: what it will have.)
+        w.fellRounds = w.mag != kLoaded ? 0 : (std::clamp)((w.seatShow >= 0 && clip == w.seatFrom ? w.seatShow : clip)
+            - (chamberWithoutMag && w.chambered && !w.parked ? 1 : 0), 0, def.maxClip);
         if (w.mag == kLoaded)
             discardMagRounds((chamberWithoutMag && w.chambered) ? 1 : 0, "magazine ejected", true,
                 w.seatShow >= 0 && clip == w.seatFrom);
@@ -32652,6 +32687,23 @@ void VR::UpdateMagReload(uint32_t& buttons)
         }
         Buzz(bmvr::haptics::Ev::MagEject, GunHandRole());
         Game::logMsg("Mag reload: %s ejected (clip %d, chambered %d)", def.name, clip, w.chambered ? 1 : 0);
+    }
+    // In the hand as one off the floor: with its own rounds, which are in the reserve (or come back out of the gun's count).
+    else if (catches && CatchFallingMag(g_DropTick.load(), dropsItems, caughtRounds))
+    {
+        w.mag = kInHand;
+        w.magPulled = false;
+        w.handEmpty = caughtRounds <= 0;
+        w.ownRounds = caughtRounds > 0 ? (std::min)(caughtRounds, def.maxClip) : -1;
+        s_magOfHand = true;
+        s_catchEdgeMs = s_gripEdgeMs = 0;
+        s_catchNearTick = 0;
+        g_MagSlide.store(-1.f);
+        g_NearWell.store(false);
+        g_SqueezeSpent.store(true);
+        Buzz(bmvr::haptics::Ev::Pickup, OffHandRole());
+        Game::logMsg("Mag reload: %s magazine caught %u ms after the eject, %d rounds in it (clip %d, reserve %d)", def.name,
+            static_cast<unsigned>(now - g_DropTick.load()), caughtRounds, clip, reserve);
     }
     // MP5 / crossbow: a squeeze on the seated magazine holds it (pulled down,
     // it comes out: g_MagPulled from the draw code).

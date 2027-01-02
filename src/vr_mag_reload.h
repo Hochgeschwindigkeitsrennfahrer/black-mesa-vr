@@ -313,11 +313,18 @@ namespace MagReload
     // (user 2026-12-06: the toggle-grip press that let go of the crossbow
     // briefly took its handle through the 0.4 s grab grace).
     extern std::atomic<bool> g_SqueezeSpent;
+    // An ejected magazine still falling (draw -> game): the off hand's distance to it over the reach it is caught in, when that
+    // was drawn and of which eject (g_DropTick). A squeeze there catches it, wherever the gun is.
+    extern std::atomic<float> g_FallScore;
+    extern std::atomic<unsigned> g_FallMs, g_FallTick;
+    inline constexpr float kFallReachCm = 13.f;
+    // The off hand is about there: its squeeze waits for the magazine, the gun's grip and things behind it come after.
+    bool FallingMagNear(float within = 1.6f);
     inline bool OffHandSqueezeIsGuns()
     {
         if (g_Weapon.load(std::memory_order_relaxed) == kWeaponNone)
             return false;
-        return g_BoltGrab.load(std::memory_order_relaxed) || g_MagHold.load(std::memory_order_relaxed)
+        return FallingMagNear() || g_BoltGrab.load(std::memory_order_relaxed) || g_MagHold.load(std::memory_order_relaxed)
             || XbowHandleFirst() || (g_NeedRack.load(std::memory_order_relaxed) && RackWins());
     }
     // The hands reload this gun (in the hand or put away with empty hands):

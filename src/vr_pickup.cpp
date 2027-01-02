@@ -2194,6 +2194,55 @@ void VR::NoteMagFallDrawn(unsigned dropTick)
     m_FallDrawnTick.store(dropTick, std::memory_order_release);
 }
 
+void VR::NoteFallingMag(unsigned dropTick, const float bone[12], float score)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_GunMagLock);
+        std::memcpy(m_FallingMag, bone, sizeof(m_FallingMag));
+    }
+    MagReload::g_FallScore.store(score, std::memory_order_relaxed);
+    MagReload::g_FallMs.store(GetTickCount(), std::memory_order_relaxed);
+    MagReload::g_FallTick.store(dropTick, std::memory_order_relaxed);
+}
+
+bool VR::CatchFallingMag(unsigned dropTick, bool asItem, int& rounds)
+{
+    int index = 0;
+    if (asItem)
+    {
+        void* player = ServerPlayer(m_Game);
+        const auto waits = std::find_if(m_AmmoDrops.begin(), m_AmmoDrops.end(), [&](const AmmoDrop& d) { return d.tick == dropTick; });
+        if (waits != m_AmmoDrops.end())
+        {
+            int have = 0;
+            if (waits->rounds > 0 && (!player || waits->type < 0 || !ReadAt(player, Offsets::kServerPlayer_Ammo + waits->type * 4, have)
+                || !m_Game->WriteServerReserve(waits->type, have + waits->rounds)))
+                return false;
+            rounds = waits->rounds;
+            m_AmmoDrops.erase(waits);
+        }
+        else
+        {
+            index = DropHasItem(dropTick) ? m_DropItemIndex.load(std::memory_order_acquire) : 0;
+            void* mag = index > 0 ? m_Game->ServerEntityByIndex(index) : nullptr;
+            const int in = mag ? MarkedRounds(mag) : -1;
+            if (!player || in < 0 || (in > 0 && CreditDroppedMagazine(player, mag) != in))
+                return false;
+            rounds = in;
+            SendEntityInput(mag, "Kill", player);
+        }
+    }
+    // Drawn from where it was into the hand; the client still has its item for a moment.
+    {
+        std::lock_guard<std::mutex> lock(m_GunMagLock);
+        std::memcpy(m_MagTakenAt, m_FallingMag, sizeof(m_MagTakenAt));
+    }
+    m_MagInGunMs.store(GetTickCount(), std::memory_order_relaxed);
+    m_MagInGun.store(index, std::memory_order_release);
+    m_MagTaken.fetch_add(1, std::memory_order_release);
+    return true;
+}
+
 // The falling drawing keeps the gun's or hand's speed and its angle; the item, new at the player and moved there, turned and
 // swung into place where it took over at once (user 2026-12-28).
 bool VR::EjectedMagOnItsWay() const

@@ -2765,6 +2765,12 @@ public:
     void NoteMagFree(unsigned dropTick, const float bone[12], const Vector& vel, const Vector& body);
     // That drawing goes on until the item, which follows the same path, has hit something (the client shows it ~0.1 s late).
     void NoteMagFallDrawn(unsigned dropTick);
+    // An ejected one falling past the off hand: where it is drawn, and how far off over its reach (render thread).
+    void NoteFallingMag(unsigned dropTick, const float bone[12], float score);
+    // The hand caught it: its item, made or still to be made, is gone and the rounds in that are back in the reserve.
+    // False: that item is no longer there to be caught.
+    bool CatchFallingMag(unsigned dropTick, bool asItem, int& rounds);
+    float m_FallingMag[12]{};                                 // under m_GunMagLock
     bool DropHasItem(unsigned dropTick) const { return dropTick && m_DropItemTick.load(std::memory_order_acquire) == dropTick; }
     bool DroppedMagStillFalls(int entityIndex);               // the item is not drawn yet
     bool DroppedMagIsItem(unsigned dropTick) const { return dropTick && m_DropDrawnTick.load(std::memory_order_acquire) == dropTick; }

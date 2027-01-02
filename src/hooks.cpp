@@ -12640,6 +12640,12 @@ namespace
             {
                 // Falls for ~0.5 s (gravity 386 in/s^2, at most 4 ft), then lies still.
                 fall(t);
+                // The off hand can catch it (UpdateMagReload).
+                if (handOk && MagReload::g_DropFrom.load() == 0)
+                {
+                    const float upm = vr->m_VRScale > 1.f ? vr->m_VRScale : 39.37f;
+                    vr->NoteFallingMag(dropTick, m, (local(m, def.magCenter) - fistCentre).Length() / (MagReload::kFallReachCm * 0.01f * upm));
+                }
                 return;
             }
             for (int i = 0; i < 3; ++i)
