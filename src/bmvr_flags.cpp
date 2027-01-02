@@ -3430,6 +3430,11 @@ namespace bmvr
         }
     }
 
+    bool FrameGunFit(uint32_t controllerFamily)
+    {
+        return controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME;
+    }
+
     float EffectiveControllerPitchTilt(uint32_t controllerFamily)
     {
         // The per-family tilt matches each controller's shape; the player's

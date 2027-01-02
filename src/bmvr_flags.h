@@ -228,6 +228,9 @@ namespace bmvr
     // (GunPitchOffset in config.txt, bmvr_gun_pitch / Options -> Game).
     extern float g_GunPitchOffset;
     float EffectiveControllerPitchTilt(uint32_t controllerFamily);
+    // Steam Frame: guns sit at the controller's handle instead of its aim point. No other controller is touched.
+    constexpr float kFramePistolPitch = -14.f;   // degrees, negative = muzzle down
+    bool FrameGunFit(uint32_t controllerFamily);
     // Trim applied to the firing pitch only, in degrees, positive = shoot
     // higher. Leaves the viewmodel alone, so it corrects a grip that aims low
     // without disturbing tuned weapon poses. Live-tune with Ctrl+Numpad +/-.
