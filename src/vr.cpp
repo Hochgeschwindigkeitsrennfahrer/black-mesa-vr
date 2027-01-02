@@ -7975,7 +7975,8 @@ void VR::UpdateButtonMap()
     for (int phys = 0; phys < 2; ++phys)
         ctx.gripInGestureZone[phys] = (phys == offPhys ? m_GestureZoneLeft : m_GestureZoneRight) || onLadderNow
             || m_LadderTouch[phys].load(std::memory_order_acquire) || m_ValveTouch[phys].load(std::memory_order_acquire)
-            || m_GripAtProp[phys].load(std::memory_order_acquire);
+            || m_GripAtProp[phys].load(std::memory_order_acquire)
+            || FreeBarInHand(phys) || m_BarNear[phys].load();   // the squeeze is the crowbar's
     ctx.stickBlocked = m_WeaponMenuOpen;
     m_ButtonMapper.Update(in, ctx, GetTickCount());
 

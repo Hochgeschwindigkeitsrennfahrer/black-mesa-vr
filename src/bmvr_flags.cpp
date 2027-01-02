@@ -3460,6 +3460,12 @@ namespace bmvr
             && (controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES || controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME));
     }
 
+    bool FreeCrowbar(uint32_t controllerFamily)
+    {
+        return g_FreeCrowbar >= 1.5f || (g_FreeCrowbar >= 0.5f && (controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME
+            || controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES));
+    }
+
     bool FrameGunFit(uint32_t controllerFamily)
     {
         return g_FrameGunFitOn && controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME;

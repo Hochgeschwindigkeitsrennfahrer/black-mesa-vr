@@ -94,6 +94,17 @@ namespace bmvr
             return hand == JumpCrouchStickHand(family);
         }
 
+        // The free crowbar needs the grip: while it is on for this controller the
+        // flashlight's default is X (Steam Frame right X, Touch left X / Square with
+        // Previous weapon on its hold, Index left A). Vive and G2 have no such button
+        // here and keep the grip, which the crowbar then withholds (gripInGestureZone).
+        thread_local int t_FreeBarAs = -1;   // FollowFreeCrowbar: the layout as with the setting at 0 / 1
+        bool FlashlightOnX(uint32_t family)
+        {
+            return family != L4D2VR_OPENXR_CONTROLLER_FAMILY_VIVE && family != L4D2VR_OPENXR_CONTROLLER_FAMILY_HP_G2
+                && (t_FreeBarAs >= 0 ? t_FreeBarAs != 0 : FreeCrowbar(family));
+        }
+
         bool IsPlayStation(const char* systemName)
         {
             return systemName && (L4D2VR_TextContainsI(systemName, "PlayStation")
@@ -218,9 +229,10 @@ namespace bmvr
         const bool knuckles = family == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES;
         // Steam Frame = the Touch layout: right A/B as on Touch, left D-pad
         // down / up where Touch has X / Y (the helper's AddFrameFaceButtonBindings).
-        // Right X toggles the flashlight. Bumpers, right Y and D-pad left/right start free.
+        // Bumpers, right X/Y and D-pad left/right start free (X may have the flashlight: FlashlightOnX).
         const bool frame = family == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME;
         const bool faces = family == L4D2VR_OPENXR_CONTROLLER_FAMILY_TOUCH || knuckles || frame;
+        const bool lightOnX = FlashlightOnX(family);
         // Fixed since 2026-11-18. The old switches that changed these defaults
         // (FlashlightOnSquare, SettingsTriangleHold, CrouchStickHold) are
         // turned into mappings once (MigrateLegacyBindSettings) and only
@@ -236,6 +248,11 @@ namespace bmvr
             case BindInput::Face1:
                 if (faces && !knuckles)
                     s.press = BindAction::PrevWeapon;
+                if (lightOnX && !frame)
+                {
+                    s.hold = s.press;
+                    s.press = BindAction::Flashlight;
+                }
                 break;
             case BindInput::Face2:
                 if (faces && !frame)
@@ -260,8 +277,8 @@ namespace bmvr
             switch (input)
             {
             case BindInput::Trigger: s.press = BindAction::Fire; break;
-            case BindInput::Grip: if (!frame) s.press = BindAction::Flashlight; break;
-            case BindInput::Face3: if (frame) s.press = BindAction::Flashlight; break;
+            case BindInput::Grip: if (!lightOnX) s.press = BindAction::Flashlight; break;
+            case BindInput::Face3: if (lightOnX && frame) s.press = BindAction::Flashlight; break;
             case BindInput::Face1: if (faces) s.press = BindAction::Reload; break;
             case BindInput::Face2: if (faces) s.press = BindAction::AltFire; break;
             // Click: bare hands <-> last weapon; held: the weapon menu
@@ -597,6 +614,23 @@ namespace bmvr
             L4D2VR_ControllerFamilyName(StorageFamily(family)));
     }
 
+    // The left-handed preset is stored as differences from the defaults: when the
+    // free crowbar moves the flashlight's default, an untouched one is applied again.
+    static void FollowFreeCrowbar(uint32_t family)
+    {
+        const bool onX = FlashlightOnX(family);
+        t_FreeBarAs = onX ? 0 : 1;
+        if (FlashlightOnX(family) == onX)   // not a controller whose flashlight moves
+        {
+            t_FreeBarAs = -1;
+            return;
+        }
+        const int was = MatchBindPreset(family);
+        t_FreeBarAs = -1;
+        if (was >= 0 && was == BindPresetLeftHanded())
+            ApplyBindPreset(family, was);
+    }
+
     void CollectBindConfig(uint32_t family, std::vector<std::pair<std::string, std::string>>& set,
         std::vector<std::string>& drop)
     {
@@ -670,11 +704,17 @@ namespace bmvr
         std::memset(m_Held, 0, sizeof(m_Held));
 
         const uint32_t family = in.reserved0;
+        const int lightOnX = FlashlightOnX(family) ? 1 : 0;
+        if (lightOnX != m_LightOnX || family != m_Family)
+        {
+            m_LightOnX = lightOnX;
+            FollowFreeCrowbar(family);
+        }
         // Re-log on a family change and on every bind change (panel).
         uint32_t bindGen;
         {
             std::lock_guard<std::mutex> lock(g_BindMutex);
-            bindGen = static_cast<uint32_t>(g_BindOverrides.size()) * 7919u;
+            bindGen = static_cast<uint32_t>(g_BindOverrides.size()) * 7919u + static_cast<uint32_t>(lightOnX);
             for (const auto& [k, v] : g_BindOverrides)
                 bindGen = bindGen * 31u + static_cast<uint32_t>(v) + static_cast<uint32_t>(k.size());
             for (const auto& [f, right] : g_MoveStickRight)

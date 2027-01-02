@@ -527,7 +527,7 @@ void VR::CancelMeleeForWeaponSwitch()
 
 bool VR::FreeCrowbarOn() const
 {
-    return bmvr::g_FreeCrowbar >= 1.5f || (bmvr::g_FreeCrowbar >= 0.5f && m_ControllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME);
+    return bmvr::FreeCrowbar(m_ControllerFamily);
 }
 
 bool VR::FreeBarAway() const

@@ -1169,6 +1169,7 @@ namespace bmvr
     extern bool g_LoadingText3D;   // in-game loads: the helper's floating letters instead of text on the frozen picture
     // The crowbar held in either hand or both, dropped and picked up (VR::StepFreeBar): 0 off, 1 Steam Frame, 2 every controller.
     extern float g_FreeCrowbar;
+    bool FreeCrowbar(uint32_t controllerFamily);
     extern bool g_FreeCrowbarPull;    // lying out of reach it lights up and the trigger calls it
     extern bool g_FreeCrowbarStow;    // let go of at its holster it is put away, not dropped
     // The gloves' fingers follow the player's own (the controllers' finger sensors): 0 off, 1 Index and Steam Frame, 2 every controller.

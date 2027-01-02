@@ -626,7 +626,7 @@ namespace
             { "Virtual stock", RowKind::Choice, "VirtualStock", nullptr, &bmvr::g_VirtualStock, 1.f, 0.f, 2.f, "Off|Light|Strong" },
             { "Virtual stock: tau and gluon too", RowKind::Toggle, "VirtualStockXen", &bmvr::g_VirtualStockXen, nullptr, 0, 0, 0, nullptr },
             { "CROWBAR", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
-            { "Free crowbar (two hands, drop)", RowKind::Choice, "FreeCrowbar", nullptr, &bmvr::g_FreeCrowbar, 1.f, 0.f, 2.f, "Off|Steam Frame only|On" },
+            { "Free crowbar (two hands, drop)", RowKind::Choice, "FreeCrowbar", nullptr, &bmvr::g_FreeCrowbar, 1.f, 0.f, 2.f, "Off|Index and Steam Frame|On" },
             { "Call dropped crowbar with trigger", RowKind::Toggle, "FreeCrowbarPull", &bmvr::g_FreeCrowbarPull, nullptr, 0, 0, 0, nullptr },
             { "Let go at holster puts it away", RowKind::Toggle, "FreeCrowbarStow", &bmvr::g_FreeCrowbarStow, nullptr, 0, 0, 0, nullptr },
             { "STEAM FRAME GUNS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
@@ -3223,7 +3223,7 @@ namespace
         if (is({ "HevrStretch", "HevrAdaptiveReach" }))
             return !g_HevrNativeBody || !g_HevrShowArms;
         if (is({ "FreeCrowbarPull", "FreeCrowbarStow" }))
-            return g_FreeCrowbar < 0.5f || (g_FreeCrowbar < 1.5f && g_PanelFamily != L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME);
+            return !FreeCrowbar(g_PanelFamily);
         if (is({ "FrameGunFit", "FramePistolPitch" }))
             return g_PanelFamily != L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME || (!g_FrameGunFitOn && is({ "FramePistolPitch" }));
         if (is({ "HevrTiptoe" }))
