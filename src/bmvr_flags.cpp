@@ -535,8 +535,8 @@ namespace bmvr
     float g_ScopePipEvery = 1.f;
     float g_ScopePipCoarse = 2.f;
     bool g_ScopePipMsaa = false;
-    float g_ScopePipStartCm = 36.f;
-    float g_ScopePipFadeCm = 24.f;
+    float g_ScopePipStartCm = 75.f;
+    float g_ScopePipFadeCm = 25.f;
     bool g_ScopePipLens = true;
     float g_ScopePipEyebox = 0.f;
     bool g_ScopePipReticle = true;

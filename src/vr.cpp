@@ -25754,13 +25754,10 @@ void VR::UpdateScopePip(const Vector& setupOrigin)
     const float t = std::clamp((bmvr::g_ScopePipStartCm - distCm) / fadeCm, 0.f, 1.f);
     // ... and only from behind the scope: held at the hip it is nearer than that too. One value for both eyes.
     m_ScopePipBlend = bmvr::g_ScopePip >= 1.5f ? 1.f : ScopeFade::Smooth(t) * ScopeFade::Angle(onLine);
-    // Near plane down to 1 unit only when the fade is almost done (80 %
-    // through it, off again below 70 %), in every mode: switched at a fixed
-    // ~40 cm, before the fade even started, the far world shimmered (depth
-    // precision) with the gun still held out (user 2026-12-17). The back of
-    // the gun may be cut a little before that. Also when the lens itself
-    // comes within 3 units of the normal near plane.
-    m_ScopeNearClip = dist < 1e8f && (t >= (wasNear ? 0.7f : 0.8f) || dist < bmvr::g_VrNearZ + 3.f);
+    // Near plane down to 1 unit only with the lens really close, in every mode: with it at ~40 cm the far world shimmered
+    // (depth precision, user 2026-12-17). By distance, not by the fade: the picture is there well before that now. The back
+    // of the gun may be cut a little before it. Also when the lens itself comes within 3 units of the normal near plane.
+    m_ScopeNearClip = dist < 1e8f && (distCm <= (wasNear ? 19.2f : 16.8f) || dist < bmvr::g_VrNearZ + 3.f);
     m_ScopePipOn = seen && m_ScopePipBlend > 0.004f;
     if (m_ScopePipOn && !was)
         m_ScopePipFrame = 0;   // first frame always gets a new picture
