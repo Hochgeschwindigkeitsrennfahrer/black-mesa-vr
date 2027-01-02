@@ -535,8 +535,8 @@ namespace bmvr
     float g_ScopePipEvery = 1.f;
     float g_ScopePipCoarse = 2.f;
     bool g_ScopePipMsaa = false;
-    float g_ScopePipStartCm = 36.f;
-    float g_ScopePipFadeCm = 24.f;
+    float g_ScopePipStartCm = 75.f;
+    float g_ScopePipFadeCm = 25.f;
     bool g_ScopePipLens = true;
     float g_ScopePipEyebox = 0.f;
     bool g_ScopePipReticle = true;
@@ -621,6 +621,14 @@ namespace bmvr
     float g_GlowHideMs = 20.f;
     float g_GlowFadeMode = 1.f;
     bool g_LoadingCard = true;
+    bool g_BlackLoadingScreen = true;
+    bool g_LoadingText3D = true;
+    float g_FreeCrowbar = 1.f;
+    bool g_FreeCrowbarPull = true;
+    bool g_FreeCrowbarStow = true;
+    float g_FingerTracking = 1.f;
+    bool g_FrameGunFitOn = true;
+    float g_FramePistolPitch = -14.f;
     float g_LoadEndSteadyPairs = 8.f;
     bool g_TitleLevel = true;
     bool g_TitleGlow = true;
@@ -1665,6 +1673,22 @@ namespace bmvr
                 g_WeaponMenuOldLook = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponMenuSettingsGear") == 0)
                 g_WeaponMenuSettingsGear = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "BlackLoadingScreen") == 0)
+                g_BlackLoadingScreen = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "LoadingText3D") == 0)
+                g_LoadingText3D = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FreeCrowbar") == 0)
+                g_FreeCrowbar = std::clamp(static_cast<float>(std::atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "FreeCrowbarPull") == 0)
+                g_FreeCrowbarPull = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FreeCrowbarStow") == 0)
+                g_FreeCrowbarStow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FingerTracking") == 0)
+                g_FingerTracking = std::clamp(static_cast<float>(std::atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "FrameGunFit") == 0)
+                g_FrameGunFitOn = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FramePistolPitch") == 0)
+                g_FramePistolPitch = std::clamp(static_cast<float>(std::atof(val)), -35.f, 10.f);
             else if (std::strcmp(n, "MenuRoomFront") == 0)
                 g_MenuRoomFront = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponMenuTilt") == 0)
@@ -3428,6 +3452,17 @@ namespace bmvr
         default:
             return g_ControllerPitchTilt;
         }
+    }
+
+    bool FingerTracking(uint32_t controllerFamily)
+    {
+        return g_FingerTracking >= 1.5f || (g_FingerTracking >= 0.5f
+            && (controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES || controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME));
+    }
+
+    bool FrameGunFit(uint32_t controllerFamily)
+    {
+        return g_FrameGunFitOn && controllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME;
     }
 
     float EffectiveControllerPitchTilt(uint32_t controllerFamily)

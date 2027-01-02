@@ -484,6 +484,8 @@ namespace
             // VR::FollowRideYaw: player row, default on (user 2026-12-12); smoothing stays a developer row.
             { "Trains turn the view", RowKind::Toggle, "FollowRideYaw", &bmvr::g_FollowRideYaw, nullptr, 0, 0, 0, nullptr },
             { "Train turn smoothing", RowKind::Number, "RideYawSmoothSec", nullptr, &bmvr::g_RideYawSmoothSec, 0.01f, 0.f, 1.f, "%.2f s" },
+            { "Black loading screen", RowKind::Toggle, "BlackLoadingScreen", &bmvr::g_BlackLoadingScreen, nullptr, 0, 0, 0, nullptr },
+            { "3D loading text", RowKind::Toggle, "LoadingText3D", &bmvr::g_LoadingText3D, nullptr, 0, 0, 0, nullptr },
             // Main + pause menu at the room's front (STAGE forward) instead of the head (user 2026-11-24: off by default).
             { "Room-anchored menus", RowKind::Toggle, "MenuRoomFront", &bmvr::g_MenuRoomFront, nullptr, 0, 0, 0, nullptr },
             // HeightOffset in cm; applies live to the view and hands.
@@ -607,6 +609,8 @@ namespace
             { "Highlight health, ammo and guns", RowKind::Toggle, "PickupGlow", &bmvr::g_PickupGlow, nullptr, 0, 0, 0, nullptr },
             // Props too, also the two-hand outlines; "items": players do not know "props" (user 2026-12-29).
             { "Highlight items you can grab", RowKind::Toggle, "PickupCarryGlow", &bmvr::g_PickupCarryGlow, nullptr, 0, 0, 0, nullptr },
+            // The controllers' finger sensors, through the headset's software. "All controllers" is asked for at game start.
+            { "Finger tracking", RowKind::Choice, "FingerTracking", nullptr, &bmvr::g_FingerTracking, 1.f, 0.f, 2.f, "Off|Index and Steam Frame|All controllers (restart)" },
             { "FLASHLIGHT", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             { "Flashlight from", RowKind::Choice, "FlashlightFrom", nullptr, &bmvr::g_FlashlightFrom, 1.f, 0.f, 2.f, "Right hand|Left hand|Head" },
             // Support hand on the gun. Grip area scale sizes the zone where a squeeze takes the gun
@@ -621,6 +625,13 @@ namespace
             // Developer rows (user 2026-12-22, headset feel test), vr_virtual_stock.h.
             { "Virtual stock", RowKind::Choice, "VirtualStock", nullptr, &bmvr::g_VirtualStock, 1.f, 0.f, 2.f, "Off|Light|Strong" },
             { "Virtual stock: tau and gluon too", RowKind::Toggle, "VirtualStockXen", &bmvr::g_VirtualStockXen, nullptr, 0, 0, 0, nullptr },
+            { "CROWBAR", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Free crowbar (two hands, drop)", RowKind::Choice, "FreeCrowbar", nullptr, &bmvr::g_FreeCrowbar, 1.f, 0.f, 2.f, "Off|Steam Frame only|On" },
+            { "Call dropped crowbar with trigger", RowKind::Toggle, "FreeCrowbarPull", &bmvr::g_FreeCrowbarPull, nullptr, 0, 0, 0, nullptr },
+            { "Let go at holster puts it away", RowKind::Toggle, "FreeCrowbarStow", &bmvr::g_FreeCrowbarStow, nullptr, 0, 0, 0, nullptr },
+            { "STEAM FRAME GUNS", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
+            { "Fit guns to Steam Frame grip", RowKind::Toggle, "FrameGunFit", &bmvr::g_FrameGunFitOn, nullptr, 0, 0, 0, nullptr },
+            { "Steam Frame pistol angle", RowKind::Number, "FramePistolPitch", nullptr, &bmvr::g_FramePistolPitch, 1.f, -35.f, 10.f, "%+.0f\xB0" },
             { "AIMING", RowKind::Section, nullptr, nullptr, nullptr, 0, 0, 0, nullptr },
             // One preset for dot + beam (user 2026-11-27); "without sights" = tau, gluon,
             // crossbow unscoped. Dot size and beam width are developer rows.
@@ -3211,6 +3222,10 @@ namespace
             return r.f && *r.f == kEngUnread;   // not read (or the game no longer has it)
         if (is({ "HevrStretch", "HevrAdaptiveReach" }))
             return !g_HevrNativeBody || !g_HevrShowArms;
+        if (is({ "FreeCrowbarPull", "FreeCrowbarStow" }))
+            return g_FreeCrowbar < 0.5f || (g_FreeCrowbar < 1.5f && g_PanelFamily != L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME);
+        if (is({ "FrameGunFit", "FramePistolPitch" }))
+            return g_PanelFamily != L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME || (!g_FrameGunFitOn && is({ "FramePistolPitch" }));
         if (is({ "HevrTiptoe" }))
             return !g_HevrNativeBody || !g_HevrBank;
         if (r.key && std::strncmp(r.key, "Hevr", 4) == 0 && r.b != &g_HevrNativeBody)

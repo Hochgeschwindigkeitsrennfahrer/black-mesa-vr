@@ -1165,6 +1165,19 @@ namespace bmvr
     // LOADING card on in-game loads (bmvr_loading_card, default on). Test switch
     // for the 2026-11-11 stuck-head-pose-after-load report.
     extern bool g_LoadingCard;
+    extern bool g_BlackLoadingScreen;
+    extern bool g_LoadingText3D;   // in-game loads: the helper's floating letters instead of text on the frozen picture
+    // The crowbar held in either hand or both, dropped and picked up (VR::StepFreeBar): 0 off, 1 Steam Frame, 2 every controller.
+    extern float g_FreeCrowbar;
+    extern bool g_FreeCrowbarPull;    // lying out of reach it lights up and the trigger calls it
+    extern bool g_FreeCrowbarStow;    // let go of at its holster it is put away, not dropped
+    // The gloves' fingers follow the player's own (the controllers' finger sensors): 0 off, 1 Index and Steam Frame, 2 every controller.
+    extern float g_FingerTracking;
+    bool FingerTracking(uint32_t controllerFamily);
+    // Steam Frame: guns sit at the controller's handle instead of its aim point. No other controller is touched.
+    extern bool g_FrameGunFitOn;
+    extern float g_FramePistolPitch;  // degrees, negative = muzzle down
+    bool FrameGunFit(uint32_t controllerFamily);
     // Close the finished loading screen once this many eye pairs in a row came
     // on time (VR::TickLoadEnd); 0 = wait for Black Mesa's own fade.
     extern float g_LoadEndSteadyPairs;

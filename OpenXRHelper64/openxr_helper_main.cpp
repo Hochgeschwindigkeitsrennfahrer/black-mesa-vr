@@ -17,6 +17,8 @@
 #include "../third_party/openxr/include/openxr/openxr_platform.h"
 #include "../src/openxr_bridge_protocol.h"
 #include "frame_smoother.h"
+#include "../src/vr_finger_curls.h"
+#include "loading_letters.h"
 
 #include <algorithm>
 #include <array>
@@ -128,7 +130,7 @@ namespace
         bool swapProjectionViewOrder = false;
         bool mirrorProjectionHorizontal = false;
         bool disableQuadOverlays = false;
-        bool enableHandTracking = false;
+        uint32_t handTracking = 1;   // 0 never, 1 Index and Steam Frame controllers, 2 all
         bool disableProjectionLayer = false;
         bool useSymmetricProjectionFov = false;
         // The game rendered each eye at exactly the runtime's per-eye FOV
@@ -1083,9 +1085,9 @@ namespace
             }
             else if (const wchar_t* value = needsValue(L"--enable-hand-tracking"))
             {
-                uint32_t enabled = 0;
-                if (ParseUintArg(value, enabled))
-                    options.enableHandTracking = enabled != 0;
+                uint32_t mode = 0;
+                if (ParseUintArg(value, mode))
+                    options.handTracking = mode;
             }
             else if (const wchar_t* value = needsValue(L"--disable-projection-layer"))
             {
@@ -2628,6 +2630,8 @@ namespace
         // the input state (eyeGaze) for eye-tracked foveated rendering; also
         // logged once a second.
         void SetEyeGazeEnabled(bool enabled) { m_EyeGazeEnabled = enabled; }
+        void SetHandTracking(uint32_t mode, bool motionRange) { m_HandTrackingMode = mode; m_HandMotionRange = motionRange; }
+        void AddFeature(uint32_t flag) { m_FeatureFlags |= flag; }
         // XrSystemProperties.systemName, published with the input state so the
         // DLL can name buttons (PS VR2 Sense reports the Touch profile).
         void SetSystemName(const char* name) { std::snprintf(m_SystemName, sizeof(m_SystemName), "%s", name ? name : ""); }
@@ -2656,13 +2660,6 @@ namespace
             L4D2VROpenXrActionId id;
             const char* name;
             const char* localizedName;
-        };
-
-        struct Vec3
-        {
-            float x = 0.0f;
-            float y = 0.0f;
-            float z = 0.0f;
         };
 
         static constexpr size_t Index(L4D2VROpenXrActionId id)
@@ -2708,20 +2705,8 @@ namespace
         void PublishDerivedDpadActions(L4D2VROpenXrInputStateDesc& outState);
         void SynthesizeControllerFingerCurls(L4D2VROpenXrInputStateDesc& outState);
         void LocateControllerPoses(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState, Logger& log);
-        static Vec3 JointPos(const XrHandJointLocationEXT& joint);
-        static Vec3 Sub(Vec3 a, Vec3 b);
-        static float Dot(Vec3 a, Vec3 b);
-        static float Length(Vec3 value);
-        static float Angle(Vec3 a, Vec3 b);
-        static bool JointPositionValid(const XrHandJointLocationEXT& joint);
-        static float ComputeCurl(
-            const std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT>& joints,
-            XrHandJointEXT j0,
-            XrHandJointEXT j1,
-            XrHandJointEXT j2,
-            XrHandJointEXT j3,
-            XrHandJointEXT j4);
-        void LocateHandTracking(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState);
+        void EnsureHandTrackers(uint32_t family, Logger& log);
+        void LocateHandTracking(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState, Logger& log);
         void PumpHaptics(BridgeWriter& bridge, Logger& log);
         void DestroyAction(XrAction& action);
 
@@ -2758,6 +2743,12 @@ namespace
         std::array<XrSpace, L4D2VR_OPENXR_HAND_COUNT> m_HandSpaces{};
         std::array<XrSpace, L4D2VR_OPENXR_HAND_COUNT> m_AimSpaces{};
         std::array<XrHandTrackerEXT, L4D2VR_OPENXR_HAND_COUNT> m_HandTrackers{};
+        bool m_HandTrackersTried = false;
+        bool m_HandTrackingEnabled = false;   // the extension
+        bool m_HandMotionRange = false;       // XR_EXT_hand_joints_motion_range
+        uint32_t m_HandTrackingMode = 1;      // Options::handTracking
+        std::array<ULONGLONG, L4D2VR_OPENXR_HAND_COUNT> m_FingerLogMs{};
+        std::array<int, L4D2VR_OPENXR_HAND_COUNT> m_FingerLogs{};
         std::array<XrAction, L4D2VR_OPENXR_ACTION_COUNT> m_BooleanActions{};
         std::array<XrAction, L4D2VR_OPENXR_ACTION_COUNT> m_FloatDigitalActions{};
         std::array<XrAction, L4D2VR_OPENXR_ACTION_COUNT> m_AnalogActions{};
@@ -5860,30 +5851,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             return false;
 
         m_FeatureFlags = L4D2VR_OPENXR_INPUT_FEATURE_CONTROLLERS | L4D2VR_OPENXR_INPUT_FEATURE_HAPTICS;
-        if (handTrackingEnabled && m_Xr->xrCreateHandTrackerEXT && m_Xr->xrLocateHandJointsEXT)
-        {
-            for (uint32_t hand = 0; hand < L4D2VR_OPENXR_HAND_COUNT; ++hand)
-            {
-                XrHandTrackerCreateInfoEXT createInfo{ XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT };
-                createInfo.hand = (hand == L4D2VR_OPENXR_HAND_LEFT) ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT;
-                createInfo.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
-                const XrResult result = m_Xr->xrCreateHandTrackerEXT(session, &createInfo, &m_HandTrackers[hand]);
-                if (XR_FAILED(result))
-                {
-                    m_HandTrackers[hand] = XR_NULL_HANDLE;
-                    log.Print("xrCreateHandTrackerEXT(%s) failed: %s (%d)",
-                        hand == L4D2VR_OPENXR_HAND_LEFT ? "left" : "right",
-                        XrResultName(result),
-                        static_cast<int>(result));
-                }
-            }
-
-            if (m_HandTrackers[L4D2VR_OPENXR_HAND_LEFT] != XR_NULL_HANDLE ||
-                m_HandTrackers[L4D2VR_OPENXR_HAND_RIGHT] != XR_NULL_HANDLE)
-            {
-                m_FeatureFlags |= L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING;
-            }
-        }
+        m_HandTrackingEnabled = handTrackingEnabled;
+        m_HandTrackersTried = false;
 
         m_SessionInitialized = true;
         log.Print("OpenXR input initialized features=0x%X", m_FeatureFlags);
@@ -6053,7 +6022,8 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         PublishDerivedDpadActions(state);
         SynthesizeControllerFingerCurls(state);
         LocateControllerPoses(displayTime, state, log);
-        LocateHandTracking(displayTime, state);
+        EnsureHandTrackers(CurrentControllerFamily(), log);
+        LocateHandTracking(displayTime, state, log);
         ReadEyeGaze(displayTime, syncResult == XR_SUCCESS, state.eyeGaze, log);
         ReadRawHands(state);
         state.reserved0 = CurrentControllerFamily();
@@ -6293,68 +6263,31 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         }
     }
 
-    OpenXrInputBridge::Vec3 OpenXrInputBridge::JointPos(const XrHandJointLocationEXT& joint)
+    // Asked for once the controllers are known: nobody else's runtime is bothered with it.
+    void OpenXrInputBridge::EnsureHandTrackers(uint32_t family, Logger& log)
     {
-        return Vec3{ joint.pose.position.x, joint.pose.position.y, joint.pose.position.z };
-    }
-
-    OpenXrInputBridge::Vec3 OpenXrInputBridge::Sub(Vec3 a, Vec3 b)
-    {
-        return Vec3{ a.x - b.x, a.y - b.y, a.z - b.z };
-    }
-
-    float OpenXrInputBridge::Dot(Vec3 a, Vec3 b)
-    {
-        return a.x * b.x + a.y * b.y + a.z * b.z;
-    }
-
-    float OpenXrInputBridge::Length(Vec3 value)
-    {
-        return std::sqrt(Dot(value, value));
-    }
-
-    float OpenXrInputBridge::Angle(Vec3 a, Vec3 b)
-    {
-        const float denom = Length(a) * Length(b);
-        if (denom <= 0.000001f)
-            return 0.0f;
-        return std::acos(std::clamp(Dot(a, b) / denom, -1.0f, 1.0f));
-    }
-
-    bool OpenXrInputBridge::JointPositionValid(const XrHandJointLocationEXT& joint)
-    {
-        return (joint.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
-    }
-
-    float OpenXrInputBridge::ComputeCurl(
-        const std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT>& joints,
-        XrHandJointEXT j0,
-        XrHandJointEXT j1,
-        XrHandJointEXT j2,
-        XrHandJointEXT j3,
-        XrHandJointEXT j4)
-    {
-        const XrHandJointLocationEXT& a = joints[static_cast<size_t>(j0)];
-        const XrHandJointLocationEXT& b = joints[static_cast<size_t>(j1)];
-        const XrHandJointLocationEXT& c = joints[static_cast<size_t>(j2)];
-        const XrHandJointLocationEXT& d = joints[static_cast<size_t>(j3)];
-        const XrHandJointLocationEXT& e = joints[static_cast<size_t>(j4)];
-        if (!JointPositionValid(a) || !JointPositionValid(b) || !JointPositionValid(c) ||
-            !JointPositionValid(d) || !JointPositionValid(e))
+        if (m_HandTrackersTried || !m_HandTrackingEnabled || !m_Xr->xrCreateHandTrackerEXT || !m_Xr->xrLocateHandJointsEXT
+            || family == L4D2VR_OPENXR_CONTROLLER_FAMILY_UNKNOWN
+            || (m_HandTrackingMode < 2 && family != L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES && family != L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME))
+            return;
+        m_HandTrackersTried = true;
+        for (uint32_t hand = 0; hand < L4D2VR_OPENXR_HAND_COUNT; ++hand)
         {
-            return 0.0f;
+            XrHandTrackerCreateInfoEXT createInfo{ XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT };
+            createInfo.hand = (hand == L4D2VR_OPENXR_HAND_LEFT) ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT;
+            createInfo.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
+            const XrResult result = m_Xr->xrCreateHandTrackerEXT(m_Session, &createInfo, &m_HandTrackers[hand]);
+            if (XR_FAILED(result))
+                m_HandTrackers[hand] = XR_NULL_HANDLE;
+            else
+                m_FeatureFlags |= L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING;
+            log.Print("Finger tracking %s: %s", hand == L4D2VR_OPENXR_HAND_LEFT ? "left" : "right", XrResultName(result));
         }
-
-        const float curl =
-            Angle(Sub(JointPos(c), JointPos(b)), Sub(JointPos(b), JointPos(a))) +
-            Angle(Sub(JointPos(d), JointPos(c)), Sub(JointPos(c), JointPos(b))) +
-            Angle(Sub(JointPos(e), JointPos(d)), Sub(JointPos(d), JointPos(c)));
-        return std::clamp(curl / 3.20f, 0.0f, 1.0f);
     }
 
-    void OpenXrInputBridge::LocateHandTracking(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState)
+    void OpenXrInputBridge::LocateHandTracking(XrTime displayTime, L4D2VROpenXrInputStateDesc& outState, Logger& log)
     {
-        if ((m_FeatureFlags & L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING) == 0 || !m_Xr->xrLocateHandJointsEXT)
+        if ((m_FeatureFlags & L4D2VR_OPENXR_INPUT_FEATURE_HAND_TRACKING) == 0)
             return;
 
         for (uint32_t hand = 0; hand < L4D2VR_OPENXR_HAND_COUNT; ++hand)
@@ -6367,11 +6300,38 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             locations.jointCount = XR_HAND_JOINT_COUNT_EXT;
             locations.jointLocations = joints.data();
 
+            // The hand as if the controller were not there, so a closed hand is a fist and not stopped at the handle.
+            XrHandJointsMotionRangeInfoEXT range{ XR_TYPE_HAND_JOINTS_MOTION_RANGE_INFO_EXT };
+            range.handJointsMotionRange = XR_HAND_JOINTS_MOTION_RANGE_UNOBSTRUCTED_EXT;
             XrHandJointsLocateInfoEXT locateInfo{ XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT };
+            locateInfo.next = m_HandMotionRange ? &range : nullptr;
             locateInfo.baseSpace = m_AppSpace;
             locateInfo.time = displayTime;
-            if (XR_FAILED(m_Xr->xrLocateHandJointsEXT(m_HandTrackers[hand], &locateInfo, &locations)) || !locations.isActive)
+            const XrResult result = m_Xr->xrLocateHandJointsEXT(m_HandTrackers[hand], &locateInfo, &locations);
+            float at[XR_HAND_JOINT_COUNT_EXT][3];
+            bool whole = XR_SUCCEEDED(result) && locations.isActive;
+            for (uint32_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i)
+            {
+                at[i][0] = joints[i].pose.position.x;
+                at[i][1] = joints[i].pose.position.y;
+                at[i][2] = joints[i].pose.position.z;
+                if (i >= XR_HAND_JOINT_THUMB_METACARPAL_EXT && (joints[i].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) == 0)
+                    whole = false;
+            }
+            // Now and then the raw bends, to check a controller's range against finger_curls::FromBend.
+            const ULONGLONG now = GetTickCount64();
+            const bool say = m_FingerLogs[hand] < 40 && now - m_FingerLogMs[hand] >= (whole ? 3000u : 15000u);
+            if (say)
+            {
+                m_FingerLogMs[hand] = now;
+                ++m_FingerLogs[hand];
+            }
+            if (!whole)
+            {
+                if (say)
+                    log.Print("Finger tracking %s: no fingers (%s, active %d)", hand ? "right" : "left", XrResultName(result), locations.isActive ? 1 : 0);
                 continue;
+            }
 
             L4D2VROpenXrHandTrackingDesc& out = outState.handTracking[hand];
             out.valid = 1;
@@ -6381,45 +6341,22 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             {
                 out.joints[i].locationFlags = static_cast<uint64_t>(joints[i].locationFlags);
                 out.joints[i].radius = joints[i].radius;
-                out.joints[i].position[0] = joints[i].pose.position.x;
-                out.joints[i].position[1] = joints[i].pose.position.y;
-                out.joints[i].position[2] = joints[i].pose.position.z;
+                std::memcpy(out.joints[i].position, at[i], sizeof(at[i]));
                 out.joints[i].orientation[0] = joints[i].pose.orientation.x;
                 out.joints[i].orientation[1] = joints[i].pose.orientation.y;
                 out.joints[i].orientation[2] = joints[i].pose.orientation.z;
                 out.joints[i].orientation[3] = joints[i].pose.orientation.w;
             }
-
-            out.fingerCurls[0] = ComputeCurl(joints,
-                XR_HAND_JOINT_THUMB_METACARPAL_EXT,
-                XR_HAND_JOINT_THUMB_PROXIMAL_EXT,
-                XR_HAND_JOINT_THUMB_DISTAL_EXT,
-                XR_HAND_JOINT_THUMB_TIP_EXT,
-                XR_HAND_JOINT_THUMB_TIP_EXT);
-            out.fingerCurls[1] = ComputeCurl(joints,
-                XR_HAND_JOINT_INDEX_METACARPAL_EXT,
-                XR_HAND_JOINT_INDEX_PROXIMAL_EXT,
-                XR_HAND_JOINT_INDEX_INTERMEDIATE_EXT,
-                XR_HAND_JOINT_INDEX_DISTAL_EXT,
-                XR_HAND_JOINT_INDEX_TIP_EXT);
-            out.fingerCurls[2] = ComputeCurl(joints,
-                XR_HAND_JOINT_MIDDLE_METACARPAL_EXT,
-                XR_HAND_JOINT_MIDDLE_PROXIMAL_EXT,
-                XR_HAND_JOINT_MIDDLE_INTERMEDIATE_EXT,
-                XR_HAND_JOINT_MIDDLE_DISTAL_EXT,
-                XR_HAND_JOINT_MIDDLE_TIP_EXT);
-            out.fingerCurls[3] = ComputeCurl(joints,
-                XR_HAND_JOINT_RING_METACARPAL_EXT,
-                XR_HAND_JOINT_RING_PROXIMAL_EXT,
-                XR_HAND_JOINT_RING_INTERMEDIATE_EXT,
-                XR_HAND_JOINT_RING_DISTAL_EXT,
-                XR_HAND_JOINT_RING_TIP_EXT);
-            out.fingerCurls[4] = ComputeCurl(joints,
-                XR_HAND_JOINT_LITTLE_METACARPAL_EXT,
-                XR_HAND_JOINT_LITTLE_PROXIMAL_EXT,
-                XR_HAND_JOINT_LITTLE_INTERMEDIATE_EXT,
-                XR_HAND_JOINT_LITTLE_DISTAL_EXT,
-                XR_HAND_JOINT_LITTLE_TIP_EXT);
+            float bend[5];
+            for (int f = 0; f < 5; ++f)
+            {
+                bend[f] = finger_curls::Bend(at, f);
+                out.fingerCurls[f] = finger_curls::FromBend(bend[f], f);
+            }
+            if (say)
+                log.Print("Finger tracking %s: bends %.2f %.2f %.2f %.2f %.2f curls %.2f %.2f %.2f %.2f %.2f", hand ? "right" : "left",
+                    bend[0], bend[1], bend[2], bend[3], bend[4],
+                    out.fingerCurls[0], out.fingerCurls[1], out.fingerCurls[2], out.fingerCurls[3], out.fingerCurls[4]);
         }
     }
 
@@ -6525,7 +6462,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         {
             m_FlipSubmitYOption = options.flipSubmitY;
             m_SwapProjectionEyesOption = options.swapProjectionEyes;
-            m_WantHandTracking = options.enableHandTracking;
+            m_HandTrackingMode = options.handTracking;
             m_Bridge.Open(options.mappingName, m_Log);
             m_ParentPid = options.parentPid;
             m_ParentProcess = OpenParentProcess(options.parentPid);
@@ -6550,6 +6487,10 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 return Fail(18, "OpenXR Vulkan session creation failed");
             if (!CreateSwapchains())
                 return Fail(19, "OpenXR Vulkan swapchain creation failed");
+            if (CreateLoadingLetters())
+                m_InputBridge.AddFeature(L4D2VR_OPENXR_INPUT_FEATURE_LOADING_LETTERS);
+            else   // not worth failing for: the game then paints the word on its own picture
+                m_Log.Print("[Loading] no floating letters");
 
             Options runtimeOptions = options;
             runtimeOptions.swapProjectionEyes = m_SwapProjectionEyes ? 1 : 0;
@@ -6686,7 +6627,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
             std::vector<const char*> enabledExtensions;
             enabledExtensions.push_back(XR_KHR_VULKAN_ENABLE_EXTENSION_NAME);
-            if (hasHandTracking && m_WantHandTracking)
+            if (hasHandTracking && m_HandTrackingMode != 0)
             {
                 enabledExtensions.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
                 m_HandTrackingExtensionEnabled = true;
@@ -6705,6 +6646,13 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 m_Log.Print("%s is not supported by the active runtime", XR_KHR_VISIBILITY_MASK_EXTENSION_NAME);
             }
             AppendInteractionProfileExtensions(extensions, enabledExtensions, m_Log);
+            bool hasMotionRange = false;
+            for (const XrExtensionProperties& extension : extensions)
+                hasMotionRange |= m_HandTrackingExtensionEnabled
+                    && std::strcmp(extension.extensionName, XR_EXT_HAND_JOINTS_MOTION_RANGE_EXTENSION_NAME) == 0;
+            if (hasMotionRange)
+                enabledExtensions.push_back(XR_EXT_HAND_JOINTS_MOTION_RANGE_EXTENSION_NAME);
+            m_InputBridge.SetHandTracking(m_HandTrackingMode, hasMotionRange);
             if (hasEyeGaze)
                 enabledExtensions.push_back(XR_EXT_EYE_GAZE_INTERACTION_EXTENSION_NAME);
             m_InputBridge.SetEyeGazeEnabled(hasEyeGaze);
@@ -9257,6 +9205,144 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             return Succeeded(m_Log, "xrReleaseSwapchainImage(overlay)", xrResult);
         }
 
+        // One image with the LOADING letters in each colour of their stack (loading_letters.h), filled once.
+        bool CreateLoadingLetters()
+        {
+            namespace ll = loading_letters;
+            const VkFormat format = m_SelectedSwapchainFormat;
+            const bool rgba = format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_R8G8B8A8_UNORM;
+            if (!rgba && format != VK_FORMAT_B8G8R8A8_SRGB && format != VK_FORMAT_B8G8R8A8_UNORM)
+                return false;
+            std::vector<uint8_t> pixels;
+            PFN_vkCmdCopyBufferToImage copy = nullptr;
+            if (!ll::Paint(pixels, rgba) || !LoadVkDevice("vkCmdCopyBufferToImage", copy))
+                return false;
+
+            VulkanEyeSwapchain& sc = m_LoadingLetters;
+            sc.width = ll::kTexW;
+            sc.height = ll::kRowH * ll::kRows;
+            sc.format = format;
+            XrSwapchainCreateInfo info{ XR_TYPE_SWAPCHAIN_CREATE_INFO };
+            info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+            info.format = static_cast<int64_t>(format);
+            info.sampleCount = info.faceCount = info.arraySize = info.mipCount = 1;
+            info.width = sc.width;
+            info.height = sc.height;
+            if (!Succeeded(m_Log, "xrCreateSwapchain(loading letters)", m_Xr.xrCreateSwapchain(m_Session, &info, &sc.handle)))
+            {
+                sc.handle = XR_NULL_HANDLE;
+                return false;
+            }
+            uint32_t count = 0;
+            bool ok = XR_SUCCEEDED(m_Xr.xrEnumerateSwapchainImages(sc.handle, 0, &count, nullptr)) && count > 0;
+            if (ok)
+            {
+                sc.images.assign(count, XrSwapchainImageVulkanKHR{ XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR });
+                ok = XR_SUCCEEDED(m_Xr.xrEnumerateSwapchainImages(sc.handle, count, &count,
+                    reinterpret_cast<XrSwapchainImageBaseHeader*>(sc.images.data())));
+            }
+
+            VkBuffer buffer = VK_NULL_HANDLE;
+            VkDeviceMemory memory = VK_NULL_HANDLE;
+            VkCommandBuffer commands = VK_NULL_HANDLE;
+            if (ok)
+            {
+                VkBufferCreateInfo bufferInfo{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+                bufferInfo.size = pixels.size();
+                bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+                bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+                ok = m_Vk.vkCreateBuffer(m_VkDevice, &bufferInfo, nullptr, &buffer) == VK_SUCCESS;
+            }
+            if (ok)
+            {
+                VkMemoryRequirements need{};
+                m_Vk.vkGetBufferMemoryRequirements(m_VkDevice, buffer, &need);
+                VkMemoryAllocateInfo alloc{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+                alloc.allocationSize = need.size;
+                void* to = nullptr;
+                ok = FindExactMemoryType(need.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, alloc.memoryTypeIndex)
+                    && m_Vk.vkAllocateMemory(m_VkDevice, &alloc, nullptr, &memory) == VK_SUCCESS
+                    && m_Vk.vkBindBufferMemory(m_VkDevice, buffer, memory, 0) == VK_SUCCESS
+                    && m_Vk.vkMapMemory(m_VkDevice, memory, 0, VK_WHOLE_SIZE, 0, &to) == VK_SUCCESS && to;
+                if (ok)
+                {
+                    std::memcpy(to, pixels.data(), pixels.size());
+                    m_Vk.vkUnmapMemory(m_VkDevice, memory);
+                }
+            }
+            if (ok)
+            {
+                VkCommandBufferAllocateInfo alloc{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+                alloc.commandPool = m_CommandPool;
+                alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+                alloc.commandBufferCount = 1;
+                ok = m_Vk.vkAllocateCommandBuffers(m_VkDevice, &alloc, &commands) == VK_SUCCESS;
+            }
+            uint32_t index = 0;
+            XrSwapchainImageAcquireInfo acquire{ XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+            XrSwapchainImageWaitInfo wait{ XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
+            wait.timeout = 2000000000ll;
+            if (ok && Succeeded(m_Log, "xrAcquireSwapchainImage(loading letters)", m_Xr.xrAcquireSwapchainImage(sc.handle, &acquire, &index)))
+            {
+                ok = index < sc.images.size() && m_Xr.xrWaitSwapchainImage(sc.handle, &wait) == XR_SUCCESS;
+                const VkCommandBuffer before = m_CommandBuffer;
+                m_CommandBuffer = commands;
+                VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+                begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                ok = ok && m_Vk.vkBeginCommandBuffer(commands, &begin) == VK_SUCCESS;
+                if (ok)
+                {
+                    const VkImage image = sc.images[index].image;
+                    CmdTransitionImage(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        0, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                    VkBufferImageCopy region{};
+                    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                    region.imageSubresource.layerCount = 1;
+                    region.imageExtent = { sc.width, sc.height, 1 };
+                    copy(commands, buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                    CmdTransitionImage(image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+                    VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+                    submit.commandBufferCount = 1;
+                    submit.pCommandBuffers = &commands;
+                    ok = m_Vk.vkEndCommandBuffer(commands) == VK_SUCCESS
+                        && m_Vk.vkQueueSubmit(m_GraphicsQueue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS && WaitGraphicsQueueIdle();
+                }
+                m_CommandBuffer = before;
+                XrSwapchainImageReleaseInfo release{ XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+                ok = Succeeded(m_Log, "xrReleaseSwapchainImage(loading letters)", m_Xr.xrReleaseSwapchainImage(sc.handle, &release)) && ok;
+            }
+            else
+                ok = false;
+            if (buffer != VK_NULL_HANDLE)
+                m_Vk.vkDestroyBuffer(m_VkDevice, buffer, nullptr);
+            if (memory != VK_NULL_HANDLE)
+                m_Vk.vkFreeMemory(m_VkDevice, memory, nullptr);
+            if (!ok)
+                DestroyEyeSwapchain(sc);
+            m_Log.Print("[Loading] floating letters %s", ok ? "ready" : "failed");
+            return ok;
+        }
+
+        // While the game says it loads, and after that until its first new picture is here.
+        bool WantLoadingLetters(uint32_t frameGeneration)
+        {
+            if (m_LoadingLetters.handle == XR_NULL_HANDLE)
+                return false;
+            const ULONGLONG now = GetTickCount64();
+            const uint32_t word = m_Bridge.ReadHelperReadWaitWord();
+            if ((word & 0xC0000000u) == 0xC0000000u)
+            {
+                m_LoadingUntilMs = now + 1500;
+                m_LoadingGeneration = frameGeneration;
+                return true;
+            }
+            if (m_LoadingUntilMs != 0 && (now >= m_LoadingUntilMs || frameGeneration != m_LoadingGeneration))
+                m_LoadingUntilMs = 0;
+            return m_LoadingUntilMs != 0;
+        }
+
         struct OverlayAnchor
         {
             float yaw = 0.0f;
@@ -11481,6 +11567,41 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                     }
                 }
 
+                // In-game load: the letters in place of whatever panels there were. Not over a flat menu picture.
+                if (const bool want = WantLoadingLetters(lastSubmittedSharedTextureFrameGeneration);
+                    want && frameState.shouldRender && layerReady && !addedMono2dQuad && locatedViews.size() >= 2)
+                {
+                    namespace ll = loading_letters;
+                    const double nowMs = QpcNowMs();
+                    const XrVector3f& a = locatedViews[0].pose.position;
+                    const XrVector3f& b = locatedViews[1].pose.position;
+                    if (!m_LoadingPlace.shown)
+                        m_Log.Print("[Loading] letters shown");
+                    m_LoadingPlace.Update({ (a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f },
+                        locatedViews[0].pose.orientation, static_cast<float>((nowMs - m_LoadingPlaceMs) * 0.001));
+                    m_LoadingPlaceMs = nowMs;
+                    static_assert(ll::kSlices <= kMaxOpenXrOverlayLayers, "room for the letters");
+                    for (uint32_t i = 0; i < ll::kSlices; ++i)
+                    {
+                        XrCompositionLayerQuad& q = overlayLayers[i];
+                        q = XrCompositionLayerQuad{ XR_TYPE_COMPOSITION_LAYER_QUAD };
+                        q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+                        q.space = m_AppSpace;
+                        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                        q.subImage.swapchain = m_LoadingLetters.handle;
+                        q.subImage.imageRect.offset = { 0, static_cast<int32_t>(ll::Place::Row(i) * ll::kRowH) };
+                        q.subImage.imageRect.extent = { static_cast<int32_t>(ll::kTexW), static_cast<int32_t>(ll::kRowH) };
+                        q.pose = m_LoadingPlace.Slice(i);
+                        q.size = { ll::kWidthM, ll::kHeightM };
+                    }
+                    overlayLayerCount = ll::kSlices;
+                }
+                else if (!want && m_LoadingPlace.shown)
+                {
+                    m_LoadingPlace = {};
+                    m_Log.Print("[Loading] letters gone");
+                }
+
                 XrCompositionLayerProjection layer{ XR_TYPE_COMPOSITION_LAYER_PROJECTION };
                 layer.space = m_AppSpace;
                 layer.viewCount = 2;
@@ -11676,6 +11797,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 DestroyImportedGameEye(overlay);
             for (VulkanEyeSwapchain& overlaySwapchain : m_OverlaySwapchains)
                 DestroyOverlaySwapchain(overlaySwapchain);
+            DestroyEyeSwapchain(m_LoadingLetters);
             for (VulkanEyeSwapchain& eye : m_Eyes)
             {
                 DestroySwapchainRenderTargets(eye);
@@ -11743,6 +11865,11 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         XrSession m_Session = XR_NULL_HANDLE;
         XrSpace m_AppSpace = XR_NULL_HANDLE;
         XrSpace m_OverlayViewSpace = XR_NULL_HANDLE;
+        VulkanEyeSwapchain m_LoadingLetters{};
+        loading_letters::Place m_LoadingPlace{};
+        double m_LoadingPlaceMs = 0.0;
+        ULONGLONG m_LoadingUntilMs = 0;
+        uint32_t m_LoadingGeneration = 0;
         XrSpace m_StageSpace = XR_NULL_HANDLE;
         uint32_t m_StageLocateFrame = 0;
         int m_StageLoggedValid = -1;
@@ -11826,7 +11953,7 @@ float4 main(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         OpenXrInputBridge m_InputBridge;
         bool m_SessionRunning = false;
         bool m_HandTrackingExtensionEnabled = false;
-        bool m_WantHandTracking = false;
+        uint32_t m_HandTrackingMode = 1;
         bool m_VisibilityMaskExtensionEnabled = false;
         bool m_VisibilityMaskDirty = false;
         bool m_VisibilityMaskLogged = false;
@@ -11956,7 +12083,7 @@ int wmain(int argc, wchar_t** argv)
         ForceMonoProjectionEyeName(options.forceMonoProjectionView),
         options.forceMonoProjectionView);
     log.Print("OpenXR quad overlays: %s", options.disableQuadOverlays ? "disabled" : "enabled");
-    log.Print("OpenXR EXT_hand_tracking: %s", options.enableHandTracking ? "enabled" : "disabled");
+    log.Print("OpenXR EXT_hand_tracking: %s", options.handTracking == 0 ? "never" : options.handTracking == 1 ? "Index and Steam Frame controllers" : "all controllers");
     log.Print("OpenXR submit Y-flip option: %s", FlipSubmitYOptionName(options.flipSubmitY));
 
     OpenXrVulkanSubmitProbe probe(log);

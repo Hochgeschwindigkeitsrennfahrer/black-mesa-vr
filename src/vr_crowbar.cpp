@@ -208,6 +208,18 @@ bool VR::ComputePhysicalCrowbarPose(Vector& origin, QAngle& angles, Vector& topP
         if (!m_ControllerPoseValid)
             return false;
         body = BodyOrigin();
+        if (m_FreeBar.active)
+        {
+            const FreeBar& b = m_FreeBar;
+            if (!b.held[b.lead]) return false;
+            // Where the hands have it, as below: the drawn one stops at what a swing is to hit.
+            origin = b.wantCentre;
+            shaftStart = b.wantCentre - b.wantAxis*12.25f;
+            topPos = b.wantCentre + b.wantAxis*12.25f;
+            topFwd = b.wantAxis;
+            QAngle::VectorAngles(b.wantFace,b.wantAxis,angles);
+            return true;
+        }
         phys = m_PhysicalRightTrackingValid;
         handTracking = phys ? m_PhysicalRightPosAbs : m_RightControllerPosAbs;
         handAng = phys ? m_PhysicalRightAngAbs : m_RightControllerAngAbs;
@@ -301,6 +313,13 @@ bool VR::CrowbarClawWorld(Vector& base, Vector& tip) const
     QAngle ctrlAng{};
     {
         std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        if (m_FreeBar.active)
+        {
+            const FreeBar& b = m_FreeBar;
+            base = b.wantCentre + b.wantAxis*11.5f + b.wantFace*0.5f;
+            tip = b.wantCentre + b.wantAxis*11.f + b.wantFace*3.7f;
+            return b.held[b.lead];
+        }
         if (m_DrawnCrowbarMs == 0 || GetTickCount() - m_DrawnCrowbarMs >= 1000)
             return false;
         hb = m_DrawnCrowbarHookBaseLocal;
@@ -506,6 +525,494 @@ void VR::CancelMeleeForWeaponSwitch()
     m_CrowbarNextAttackMs = nowMs + static_cast<DWORD>(CrowbarRefireSec() * 1000.f);
 }
 
+bool VR::FreeCrowbarOn() const
+{
+    return bmvr::g_FreeCrowbar >= 1.5f || (bmvr::g_FreeCrowbar >= 0.5f && m_ControllerFamily == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME);
+}
+
+bool VR::FreeBarAway() const
+{
+    return FreeBarActive() && !FreeBarInHand(bmvr::g_LeftHanded ? 0 : 1);
+}
+
+bool VR::BarGrabFree(int h) const
+{
+    const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+    return !m_ItemAtHand[s].load() && !m_GripGrab[h] && !HandHoldsProp(h==0) && !m_ValvePin[h].valid && !m_LadderPin[h].valid;
+}
+
+// The gun hand's holster zone that takes the crowbar: its own, or a Dynamic one when it has none. -1 = none there.
+int VR::BarSlotAt(const Vector& pos) const
+{
+    constexpr int kCrowbar = 0;   // bmvr::GestureWeaponParts
+    bool home = false;
+    for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
+        home = home || static_cast<int>(std::lround(bmvr::g_GestureRight[z])) == kCrowbar;
+    for (int z = 0; z < bmvr::kGestureWeaponZoneCount; ++z)
+    {
+        const int set = static_cast<int>(std::lround(bmvr::g_GestureRight[z]));
+        if ((set == kCrowbar || (set == bmvr::kGestureDynamic && !home)) && PointInSlotZone(pos, z, false, 0.03f))
+            return z;
+    }
+    return -1;
+}
+
+// The trigger on the crowbar that is lit: it comes to that hand, as an item does. A hand that has the crowbar uses nothing else.
+void VR::TakeBarOnTrigger(bool& leftUse, bool& rightUse)
+{
+    static bool s_was[2], s_lock[2];
+    bool* use[2] = { &leftUse, &rightUse };
+    for (int h = 0; h < 2; ++h)
+    {
+        const bool pressed = *use[h], edge = pressed && !s_was[h];
+        s_was[h] = pressed;
+        s_lock[h] = s_lock[h] && pressed;
+        const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+        // Lit until just before the press counts: the squeeze moves the aim.
+        const bool lit = m_BarLit[s].load() || (!m_PickupTarget[s].load() && m_BarLitMs[s].load()
+            && GetTickCount() - m_BarLitMs[s].load() <= 250);
+        if (edge && lit && FreeBarActive() && !FreeBarInHand(0) && !FreeBarInHand(1))
+        {
+            s_lock[h] = true;
+            m_BarPull.store(h + 1);
+            Buzz(bmvr::haptics::Ev::Hover, h == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
+        }
+        if (s_lock[h] || FreeBarInHand(h))
+            *use[h] = false;
+    }
+}
+
+bool VR::BarWins(int h, const Vector& pos, const Vector& aim, const Vector& sight, float other, bool prop, bool& lit, float& nearness, float& gap)
+{
+    lit = false;
+    gap = 1e9f;
+    Vector centre, axis;
+    bool loose;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        const FreeBar& b = m_FreeBar;
+        const bool main = h == (bmvr::g_LeftHanded ? 0 : 1);
+        if (!FreeCrowbarOn() || !ViewmodelIsCrowbar() || GunOutOfSight() || !m_HasHeldWeapon || b.fly >= 0 || b.held[h]
+            || (!b.active && (main || b.axis.LengthSqr() < 0.5f)))
+            return false;
+        loose = b.active && !b.held[0] && !b.held[1];
+        centre = b.centre;
+        axis = b.axis;
+    }
+    // The constants of the items' own choice (UpdatePickupTargets).
+    constexpr float kTouch = 5.f, kThick = 1.5f, kRay = 2.f, kCone = 0.16f, kAimed = 10.f;
+    gap = (pos - centre - axis * std::clamp((pos - centre).Dot(axis), -12.25f, 12.25f)).Length();
+    const int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+    const float keep = m_BarLit[s].load() ? 1.1f : 1.f;
+    const float reach = PickupReach();
+    const float touch = gap < (kTouch + 0.5f) * keep ? gap * 0.01f : 1e9f;
+    float score = touch;
+    Vector at = centre + axis * std::clamp((pos - centre).Dot(axis), -12.25f, 12.25f);
+    if (!loose)
+        score -= score < 1.f ? kAimed : 0.f;   // on what the other hand has: that one is meant
+    else
+        for (int i = -6; i <= 6; ++i)
+        {
+            const Vector p = centre + axis * (i * 2.04f), d = p - pos;
+            const float along = d.Dot(aim), perp = (d - aim * along).Length(), dist = d.Length();
+            if (along <= 0.f || (touch > 1.f && !bmvr::g_FreeCrowbarPull) || dist > (reach + kThick) * keep)
+                continue;
+            const float allowed = (kThick + kRay + along * kCone) * keep;
+            if (perp > allowed)
+                continue;
+            const float v = std::min(perp / allowed + dist / reach * 0.5f, touch) * (keep > 1.f ? 0.7f : 1.f) - (!prop && perp <= kThick + kRay * keep ? kAimed : 0.f);
+            if (v < score)
+            {
+                score = v;
+                at = p;
+            }
+        }
+    if (score > 1e8f || score >= other || !BarInSight(sight, at))
+        return false;
+    lit = loose;
+    nearness = std::clamp(1.f - gap / reach, 0.f, 1.f);
+    return true;
+}
+
+// A single rigid shaft. Coordinates are Source units from its midpoint, positive toward the hook.
+// The engine item stays in inventory. Holstering ends this local simulation.
+// Freshly drawn it is the game's own weapon in the gun hand, drawn, posed and swung as without any of this (not active). The
+// simulation takes over where it is then seen, when the other hand takes hold of it.
+// In one hand it stays like any other weapon, squeezed or not (user 2027-01-01: whether it stayed was a guess). Only two hands
+// drop it, by opening together. One hand letting go at a holster puts it away.
+void VR::StepFreeBar(const Vector& body)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    FreeBar& b = m_FreeBar;
+    const DWORD now = GetTickCount();
+    const bool valid[2] = {m_LeftControllerTrackingValid, m_PhysicalRightTrackingValid};
+    const int main = bmvr::g_LeftHanded ? 0 : 1;
+    // Always followed, so the squeeze that drew it is none on the crowbar itself.
+    bool pressed[2]{};
+    for (int h=0; h<2; ++h)
+    {
+        if (!valid[h]) continue;
+        const bool closed = PhysicalGripValue(h) > (b.down[h] ? 0.32f : 0.60f);
+        pressed[h] = closed && !b.down[h];
+        b.down[h] = closed;
+    }
+    auto inHand = [&]() {   // back to the drawn weapon
+        FreeBar clean;
+        clean.down[0] = b.down[0];
+        clean.down[1] = b.down[1];
+        clean.bone = b.bone;
+        clean.sinceMs = clean.tick = now;
+        b = clean;
+        m_FreeBarMask.store(0);
+        m_BarPull.store(0);
+        m_BarStow.store(0);
+        m_BarRecall.store(false);
+    };
+    // The game puts its weapon away while a hand carries something: a crowbar not in the gun hand stays where it is meanwhile.
+    const bool putAway = m_EmptyHands || (m_GunHolsteredForCarry && !(b.active && !b.held[main]));
+    if (!FreeCrowbarOn() || !ViewmodelIsCrowbar() || putAway || !m_HasHeldWeapon || !m_Game || m_VrPhase == VrPhase::Loading
+        || (b.active && b.epoch != m_LoadEpoch))
+    {
+        inHand();
+        return;
+    }
+    if (MenuGameplayBlocked() || m_WeaponMenuOpen || !m_ControllerPoseValid || body.LengthSqr() < 1.f) return;
+    if ((!b.active && !valid[main]) || (b.held[0] && !valid[0]) || (b.held[1] && !valid[1]))
+    {
+        m_CrowbarLastMotionCheckMs = 0;
+        return;
+    }
+    if (m_BarRecall.exchange(false) && b.active && !b.held[0] && !b.held[1])
+    {
+        inHand();
+        Game::logMsg("Free crowbar: back in the gun hand from its holster");
+        return;
+    }
+    Vector f[2], r[2], u[2], p[2];
+    for (int h = 0; h < 2; ++h)
+    {
+        QAngle::AngleVectors(h ? m_PhysicalRightAngAbs : m_LeftControllerAngAbs, &f[h], &r[h], &u[h]);
+        p[h] = ControllerTrackingToWorld(body, h ? m_PhysicalRightPosAbs : m_LeftControllerPosAbs);
+    }
+    auto local = [&](Vector v, int h) { return Vector(v.Dot(f[h]), v.Dot(r[h]), v.Dot(u[h])); };
+    auto world = [&](Vector v, int h) { return f[h]*v.x + r[h]*v.y + u[h]*v.z; };
+    auto remember = [&]() {
+        b.localAxis = local(b.axis, b.lead);
+        b.localFace = local(b.face, b.lead);
+    };
+    const float dt = std::min(0.05f, (now - b.tick) * 0.001f);
+    b.tick = now;
+    bool changed = false;
+    // As drawn, in that hand (the other hand: mirrored).
+    auto holdPose = [&](int h, Vector& centre, Vector& axis, Vector& face) {
+        auto side = [&](Vector v) { if (h != main) v.y = -v.y; return world(v, h); };
+        centre = p[h] + side(m_BarHold.centre);
+        axis = side(m_BarHold.axis);
+        face = side(m_BarHold.face);
+        VectorNormalize(axis);
+        face -= axis*axis.Dot(face);
+        VectorNormalize(face);
+    };
+    // Hand h holds the bar where it is now, at the place nearest to the hand.
+    auto takeAsIs = [&](int h) {
+        b.at[h] = std::clamp((p[h]-b.centre).Dot(b.axis), -10.f, 9.f);
+        b.off[h] = local(b.centre + b.axis*b.at[h] - p[h], h);
+        b.held[h] = true;
+        b.lead = h;
+        remember();
+    };
+    auto letGo = [&](int h) {   // true: into the holster instead, or still waiting for that
+        if (b.stowMs)
+        {
+            if (now - b.stowMs < 400) return true;
+            m_BarStow.store(0);
+            b.stowMs = 0;
+            return false;
+        }
+        const int zone = bmvr::g_FreeCrowbarStow ? BarSlotAt(h ? m_PhysicalRightPosAbs : m_LeftControllerPosAbs) : -1;
+        if (zone < 0) return false;
+        m_BarStow.store(zone + 1);
+        b.stowMs = now ? now : 1;
+        return true;
+    };
+    if (pressed[0] || pressed[1])
+    {
+        b.stowMs = 0;
+        m_BarStow.store(0);
+    }
+    if (!b.active)
+    {
+        const Vector prev = b.centre;
+        const bool had = b.axis.LengthSqr() > 0.5f;
+        // Where it was last drawn, in the gun controller's frame (NoteDrawnCrowbarBone: columns x, y, z = along the bar, origin).
+        const bool drawn = m_DrawnCrowbarMs != 0 && now - m_DrawnCrowbarMs < 300 && now - b.sinceMs > 100
+            && std::fabs(m_DrawnCrowbarBone[2].LengthSqr() - 1.f) < 0.2f;
+        if (drawn)
+        {
+            Vector cf, cr, cu;
+            QAngle::AngleVectors(GunTrackAngRaw(), &cf, &cr, &cu);
+            auto out = [&](const Vector& v) { return cf*v.x + cr*v.y + cu*v.z; };
+            b.axis = out(m_DrawnCrowbarBone[2]);
+            b.face = out(m_DrawnCrowbarBone[1]) * -1.f;
+            b.centre = ControllerTrackingToWorld(body, GunTrackPosRaw()) + out(m_DrawnCrowbarBone[3]) - b.face*1.5f;
+            VectorNormalize(b.axis);
+            // Settled, and not in a swing: how it is held, for a crowbar that comes back to a hand.
+            if (now - b.sinceMs > 1500 && !m_GunWallTouching && now > m_MeleeAttackUntilMs + 1000)
+            {
+                const BarHold seen{ local(b.centre - p[main], main), local(b.axis, main), local(b.face, main) };
+                if (seen.centre.Length() < 15.f)
+                    m_BarHold = seen;
+            }
+        }
+        else
+            holdPose(main, b.centre, b.axis, b.face);
+        if (had && dt > 0.f)
+        {
+            Vector v = (b.centre-prev)*(1.f/dt);
+            const float speed = v.Length();
+            if (speed > 350.f) v = v*(350.f/speed);
+            b.velocity = b.velocity + (v-b.velocity)*std::min(1.f,dt*24.f);
+        }
+        // Not the squeeze that drew it: the weapon can be there before that one was seen here.
+        b.gripped = b.gripped || (pressed[main] && now - b.sinceMs > 200);
+        if (b.gripped && !b.down[main] && !letGo(main))
+            b.gripped = false;
+        const int o = 1-main;
+        const float at = std::clamp((p[o]-b.centre).Dot(b.axis), -10.f, 9.f);
+        const bool taken = pressed[o] && BarGrabFree(o) && (p[o] - b.centre - b.axis*at).Length() <= 5.5f;
+        if (!taken)
+            return;
+        b.epoch = m_LoadEpoch;
+        b.active = changed = true;
+        takeAsIs(main);
+        b.sticky[main] = !b.down[main];
+    }
+    int pull = m_BarPull.exchange(0);
+    // The grip at a crowbar no hand has is the same as the trigger on it: it settles into the normal hold and stays in that
+    // hand when it opens (user 2027-01-01, both hands alike).
+    for (int h=0; h<2 && !pull; ++h)
+        if (!changed && pressed[h] && !b.held[0] && !b.held[1] && BarGrabFree(h)
+            && (p[h] - b.centre - b.axis*std::clamp((p[h]-b.centre).Dot(b.axis), -10.f, 9.f)).Length() <= 5.5f)
+            pull = h+1;
+    if (pull && !b.held[0] && !b.held[1] && b.fly < 0 && valid[pull-1])
+    {
+        b.fly = pull-1;
+        b.flyMs = now;
+        b.flyCentre = b.centre;
+        b.flyAxis = b.axis;
+        b.flyFace = b.face;
+        b.flyDur = static_cast<DWORD>(std::min(350.f, 120.f + 90.f*(p[b.fly]-b.centre).Length()/39.37f));
+        b.velocity = Vector{};
+    }
+    if (b.fly >= 0)
+    {
+        const int h = b.fly;
+        if (!valid[h])
+            b.fly = -1;
+        else
+        {
+            const float t = std::min(1.f, static_cast<float>(now-b.flyMs)/static_cast<float>(b.flyDur));
+            const float k = t*t*(3.f-2.f*t);
+            Vector centre, axis, face;
+            holdPose(h, centre, axis, face);
+            b.centre = b.flyCentre + (centre-b.flyCentre)*k;
+            b.axis = b.flyAxis + (axis-b.flyAxis)*k;
+            b.face = b.flyFace + (face-b.flyFace)*k;
+            if (VectorNormalize(b.axis) < 0.05f) b.axis = axis;
+            b.face -= b.axis*b.axis.Dot(b.face);
+            if (VectorNormalize(b.face) < 0.05f) b.face = CrossProduct(b.axis, std::fabs(b.axis.z)<0.8f ? Vector(0,0,1) : Vector(1,0,0));
+            VectorNormalize(b.face);
+            b.pin[0].valid = b.pin[1].valid = false;
+            if (t < 1.f)
+            {
+                m_FreeBarMask.store(4u | (1u << h));
+                return;
+            }
+            Game::logMsg("Free crowbar: came to the %s hand", h ? "right" : "left");
+            if (h == main)
+            {
+                inHand();
+                return;
+            }
+            b.fly = -1;
+            takeAsIs(h);
+            b.sticky[h] = changed = true;
+            b.cameMs = now;
+        }
+    }
+    for (int h=0; h<2; ++h)
+    {
+        // Not a squeeze that belongs to the pickup itself (the gun hand: gripped, above).
+        if (pressed[h] && !(h != main && b.sticky[h] && b.cameMs && now - b.cameMs < 200)) b.sticky[h] = false;
+        if (!b.held[h] || b.down[h] || b.sticky[h] || !valid[h]) continue;
+        if (!b.held[1-h])
+        {
+            if (letGo(h)) continue;
+            if (!b.partMs || now - b.partMs > 250)
+            {
+                b.sticky[h] = true;
+                continue;
+            }
+        }
+        b.partMs = b.held[1-h] ? (now ? now : 1) : 0;
+        b.held[h] = false;
+        b.off[h] = Vector{};
+        changed = true;
+        if (b.held[1-h])
+        {
+            b.lead = 1-h;
+            remember();
+        }
+    }
+    for (int h=0; h<2; ++h)
+    {
+        if (!pressed[h] || b.held[h] || !BarGrabFree(h)) continue;
+        const Vector d = p[h] - b.centre;
+        const float at = std::clamp(d.Dot(b.axis), -10.f, 9.f);
+        if ((d - b.axis*at).Length() > 5.5f) continue;
+        const int o = 1-h;
+        const bool handOver = b.held[o] && b.sticky[o] && !b.down[o];   // that hand is open: it goes to this one
+        if (b.held[o] && !handOver && std::fabs(at-b.at[o]) < 2.8f) continue;
+        b.at[h] = at;
+        b.off[h] = Vector{};
+        b.held[h] = true;
+        changed = true;
+        b.partMs = 0;
+        b.sticky[o] = false;
+        if (handOver)
+            b.held[o] = false;
+        if (!b.held[o])
+        {
+            b.lead = h;
+            remember();
+        }
+    }
+    const int lead = b.lead, other = 1-lead;
+    const Vector hand[2] = {p[0] + world(b.off[0],0), p[1] + world(b.off[1],1)};
+    if (b.velocity.LengthSqr() > 20.f*20.f) b.movedMs = now;
+    if (b.held[lead])
+    {
+        // Only where the hands want it. Where it is drawn: UpdateFreeBarWallBlock, this same frame.
+        const Vector prev = b.wantCentre;
+        b.wantAxis = world(b.localAxis, lead);
+        b.wantFace = world(b.localFace, lead);
+        if (b.held[other])
+        {
+            Vector line = (hand[other] - hand[lead]) * (b.at[other] > b.at[lead] ? 1.f : -1.f);
+            if (VectorNormalize(line) > 2.f) b.wantAxis = line;
+        }
+        b.wantCentre = hand[lead] - b.wantAxis*b.at[lead];
+        if (b.held[other])
+            b.wantCentre = (b.wantCentre + hand[other] - b.wantAxis*b.at[other])*0.5f;
+        b.wantFace -= b.wantAxis*b.wantAxis.Dot(b.wantFace);
+        if (VectorNormalize(b.wantFace) < 0.01f)
+        {
+            b.wantFace = CrossProduct(b.wantAxis, std::fabs(b.wantAxis.z)<0.8f ? Vector(0,0,1) : Vector(1,0,0));
+            VectorNormalize(b.wantFace);
+        }
+        b.regrip |= changed;
+        if (changed) b.velocity = Vector{};
+        else if (dt > 0.f)
+        {
+            Vector v = (b.wantCentre-prev)*(1.f/dt);
+            const float speed = v.Length();
+            if (speed > 350.f) v = v*(350.f/speed);
+            b.velocity = b.velocity + (v-b.velocity)*std::min(1.f,dt*24.f);
+        }
+    }
+    else if (dt > 0.f && m_Game->m_EngineTrace && m_Game->m_EngineClient)
+    {
+        // Sweep both ends and the centre. Gravity tips a shaft resting on just one end.
+        CTraceFilterSkipSelf filter(m_Game->GetClientEntity(m_Game->m_EngineClient->GetLocalPlayer()), 0);
+        b.velocity.z -= 600.f*dt;
+        Vector delta = b.velocity*dt;
+        float best = 1.f;
+        Vector normal{};
+        for (float x : {-12.f,0.f,12.f})
+        {
+            const Vector a = b.centre + b.axis*x;
+            Ray_t ray;
+            ray.Init(a,a+delta,Vector(-1,-1,-1),Vector(1,1,1));
+            CGameTrace tr{};
+            tr.fraction = 1.f;
+            TraceRayProps(ray,MASK_SHOT_HULL,&filter,&tr);
+            if (tr.allsolid || tr.startsolid) continue;
+            if (tr.fraction < best) { best = tr.fraction; normal = tr.plane.normal; }
+        }
+        b.centre += delta*best;
+        if (best < 1.f)
+        {
+            b.velocity = (b.velocity - normal*b.velocity.Dot(normal))*0.70f;
+            if (normal.z > 0.6f)
+            {
+                Vector flat = b.axis - normal*b.axis.Dot(normal);
+                if (VectorNormalize(flat) < 0.01f) flat = b.face;
+                b.axis += (flat-b.axis)*std::min(1.f,dt*14.f);
+                VectorNormalize(b.axis);
+            }
+        }
+    }
+    DrawFreeBarAt(b.centre, b.axis, b.face);
+    m_FreeBarMask.store(4u | (b.held[0] ? 1u : 0u) | (b.held[1] ? 2u : 0u));
+    if (changed)
+    {
+        m_CrowbarLastMotionCheckMs = 0;
+        m_CrowbarPrevStrikeValid = false;
+        m_MeleeAttackUntilMs = 0;
+        Game::logMsg("Free crowbar: left=%d right=%d grips=%.1f/%.1f", b.held[0], b.held[1], b.at[0], b.at[1]);
+    }
+}
+
+// The bar as drawn, and the hands on it.
+void VR::DrawFreeBarAt(const Vector& centre, const Vector& axis, const Vector& face)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    FreeBar& b = m_FreeBar;
+    b.centre = centre;
+    b.axis = axis;
+    b.face = face - axis*axis.Dot(face);
+    if (VectorNormalize(b.face) < 0.01f)
+    {
+        b.face = CrossProduct(b.axis, std::fabs(b.axis.z)<0.8f ? Vector(0,0,1) : Vector(1,0,0));
+        VectorNormalize(b.face);
+    }
+    for (int h=0; h<2; ++h)
+    {
+        LadderPin& pin = b.pin[h];
+        pin.valid = pin.hasAxis = b.held[h];
+        pin.axis = b.axis;
+        pin.world = pin.rung = b.centre + b.axis*b.at[h];
+        pin.out = b.face;
+    }
+}
+
+// Bone to world, 3x4 rows. The shaft is at y=1.5, the hook points toward -Y.
+void VR::BarBone(float* m) const
+{
+    const FreeBar& b = m_FreeBar;
+    const Vector y = b.face * -1.f, x = CrossProduct(y,b.axis);
+    const Vector cols[] = {x,y,b.axis,b.centre-y*1.5f};
+    for (int c=0;c<4;++c)
+    {
+        m[c]=cols[c].x; m[c+4]=cols[c].y; m[c+8]=cols[c].z;
+    }
+}
+
+bool VR::PoseFreeBar(float* bones, int count, int bar)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+    auto& b = m_FreeBar;
+    b.bone = bar;
+    if (!b.active || bar < 0 || bar >= count) return false;
+    // Only crowbar_new carries the rigid mesh.
+    float pose[12];
+    BarBone(pose);
+    for (int i=0;i<count;++i)
+        for (int k=0;k<12;++k)
+            bones[i*12+k] = i==bar || k%4==3 ? pose[k] : 0.f;
+    return true;
+}
+
 void VR::UpdateCrowbarMelee()
 {
     BMVR_PROF("vr UpdateCrowbarMelee");
@@ -523,7 +1030,7 @@ void VR::UpdateCrowbarMelee()
     // Same crowbar/wrench test as IsCrowbarWeaponModel, classified once in
     // NoteViewmodelModel; the old per-frame std::string copy of the model
     // path under m_ControllerMutex heap-allocated every Present.
-    if (!ViewmodelIsCrowbar() || GunOutOfSight())
+    if (!ViewmodelIsCrowbar() || GunOutOfSight() || (m_FreeBar.active && !m_FreeBar.held[m_FreeBar.lead]))
     {
         m_MeleeNewSwing = true;
         m_MeleeHitEntity = nullptr;
@@ -805,13 +1312,14 @@ void VR::UpdateCrowbarMelee()
     {
         const float t = std::clamp((velocityIps - kSwingThresholdIps) / 400.f, 0.f, 1.f);
         const float msScale = 0.7f + 0.3f * t;
-        Buzz(bmvr::haptics::Ev::CrowbarHit, GunHandRole(), 1.f, msScale, bmvr::g_CrowbarHitHz);
+        const auto impactHand = m_FreeBar.active ? (m_FreeBar.lead ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand) : GunHandRole();
+        Buzz(bmvr::haptics::Ev::CrowbarHit, impactHand, 1.f, msScale, bmvr::g_CrowbarHitHz);
         if (bmvr::g_CrowbarRing)
         {
             const DWORD hitMs = static_cast<DWORD>(bmvr::haptics::Get(bmvr::haptics::Ev::CrowbarHit).ms * msScale);
-            BuzzLater(hitMs + 5, bmvr::haptics::Ev::CrowbarRing, GunHandRole(), 1.f);
-            BuzzLater(hitMs + 40, bmvr::haptics::Ev::CrowbarRing, GunHandRole(), 0.6f);
-            BuzzLater(hitMs + 75, bmvr::haptics::Ev::CrowbarRing, GunHandRole(), 0.35f);
+            BuzzLater(hitMs + 5, bmvr::haptics::Ev::CrowbarRing, impactHand, 1.f);
+            BuzzLater(hitMs + 40, bmvr::haptics::Ev::CrowbarRing, impactHand, 0.6f);
+            BuzzLater(hitMs + 75, bmvr::haptics::Ev::CrowbarRing, impactHand, 0.35f);
         }
         m_CrowbarHitHapticMs = nowMs ? nowMs : 1;
     }
@@ -922,19 +1430,16 @@ void VR::SampleThrowHand()
     Vector body = BodyOrigin();
     if (body.LengthSqr() <= 1.f)
         return;
-    // Satchel (VrSatchelHands): the left hand throws. Physical carry: the
-    // carrying hand, released by its grip (CarryThrowRelease), not the trigger.
-    const int carryHand = m_CarryThrowHand.load(std::memory_order_acquire);
-    const bool leftHand = carryHand >= 0 ? carryHand == 1 : m_ThrowFromLeft.load(std::memory_order_relaxed);
+    const bool leftHand = m_ThrowFromLeft.load(std::memory_order_relaxed);
     Vector hand = leftHand ? GetLeftControllerAbsPos(body) : GetRightControllerAbsPos(body);
     SampleThrowLook(body);
     const double now = ThrowNowSec();
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
     // The gun hand held at a wall (UpdateThrowableHandBlock): the throw
     // leaves from the hand as drawn, not from the controller past the wall.
-    if (carryHand < 0 && leftHand == bmvr::g_LeftHanded)
+    if (leftHand == bmvr::g_LeftHanded)
         hand += ControllerTrackingToWorld(body, GunTrackPos()) - ControllerTrackingToWorld(body, GunTrackPosRaw());
-    const bool attack = carryHand < 0 && (m_HeldButtons.load(std::memory_order_acquire) & IN_ATTACK) != 0;
+    const bool attack = (m_HeldButtons.load(std::memory_order_acquire) & IN_ATTACK) != 0;
     if (!m_ThrowAttackHeld && attack)
         m_ThrowPressT = now;   // pin pulled
     if (m_ThrowAttackHeld && !attack && now >= m_ThrowReleaseLockUntil)
@@ -946,30 +1451,6 @@ void VR::SampleThrowHand()
     m_ThrowHandWorld = hand;
     m_ThrowBodyWorld = body;
     m_ThrowHandValid = true;
-}
-
-void VR::CarryThrowBegin(bool left)
-{
-    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    m_CarryThrowHand.store(left ? 1 : 0, std::memory_order_release);
-    m_ThrowAttackHeld = false;
-    m_ThrowPressT = ThrowNowSec();
-    m_ThrowReleaseT = 0.0;
-}
-
-void VR::CarryThrowRelease()
-{
-    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    if (m_CarryThrowHand.load(std::memory_order_acquire) < 0)
-        return;
-    m_ThrowReleaseT = ThrowNowSec();
-    m_ThrowReleaseOffset = m_ThrowHandWorld - m_ThrowBodyWorld;
-}
-
-void VR::CarryThrowEnd()
-{
-    std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    m_CarryThrowHand.store(-1, std::memory_order_release);
 }
 
 bool VR::TryGetThrowOrigin(Vector& out)

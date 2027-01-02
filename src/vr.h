@@ -1742,18 +1742,11 @@ public:
     bool m_ZoneTakesGrip[2]{};             // by role ([0] off hand): in a gesture zone whose grip does something now
     // A weapon in the gun hand, to be seen and used. A prop in the other hand leaves it out (vr_carry_weapon.h); the gun
     // hand takes props with empty hands only.
-    bool GunInHand() const { return m_HasHeldWeapon && !GunOutOfSight(); }
+    bool GunInHand() const { return m_HasHeldWeapon && !GunOutOfSight() && !FreeBarAway(); }
     // The gun hand's aim is the command's while the other hand carries: nothing of the carry goes by those angles.
     bool CarryLeavesAimToGun() const;
     std::atomic<bool> m_OffGripSpent{ false };   // the off hand's grip closed round a prop: no grip on the gun until let go
-    // A flare's throw uses the grenade estimator (TryGetThrowVelocity)
-    // on the carrying hand: Begin at the grab (samples that hand, pin pulled),
-    // Release at the grip open, End after the throw.
     static float ThrowSpeedScale();
-    void CarryThrowBegin(bool left);
-    void CarryThrowRelease();
-    void CarryThrowEnd();
-    std::atomic<int> m_CarryThrowHand{ -1 };   // -1 none, 0 right, 1 left (physical)
     bool CarryHandPose(bool left, Vector& origin, QAngle& angles, bool wanted = false) const;   // wanted: as the prop is to follow it, not held up by what that is against
     // Any other prop carried in that hand (the glove closes round it, vr_prop_grip_game.h).
     bool CarryPropInHand(bool physicalLeft) const;
@@ -2503,6 +2496,8 @@ public:
     // turns about the hand so it stays on this side of walls, also on swings
     // that would pass a wall between two frames. Called by UpdateGunWallBlock.
     void UpdateCrowbarWallBlock(float dt);
+    // The crowbar held by both hands or by the off hand (StepFreeBar): solid the same way, pushes props the same way.
+    void UpdateFreeBarWallBlock(float dt);
     // Grenade / tripmine / satchel / snark in the gun hand: the hand box
     // only, out as the gun shift. Called by UpdateGunWallBlock.
     void UpdateThrowableHandBlock(const Vector& body, float dt);
@@ -2512,7 +2507,7 @@ public:
     // goes where the hand is (user 2026-12-13: it went on the wall above the
     // hand). Per frame; invalid without a wall in reach.
     void UpdateTripmineAim(const Vector& body);
-    void GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt, float strain = 0.f);
+    void GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt, float strain = 0.f, unsigned hands = 0);   // hands: bits, physical; 0 = the gun hand
     // Hands and weapons vs physics props (vr_prop_push.cpp, after HL2VR's
     // physical hands: a hand driven to the controller that shoves what it
     // meets, slowed by heavy things). Hands, guns and the crowbar stop at
@@ -2675,6 +2670,7 @@ public:
         // The end of a cable in an unseen box (PropGrip::CableIn): only the bone with that end is lit, not the whole cable
         // (user 2026-12-28).
         bool end = false;
+        int onlyBone = -1;          // only this bone's triangles: the crowbar without the arms of its model
         float toBox[12]{};          // world to box, 3x4 rows
         float boxLo[3]{}, boxHi[3]{};
         float nearness = 0.f;
@@ -3453,6 +3449,13 @@ public:
     // knuckles, as thick as the hand); false when no fresh sample.
     bool DrawnHandJoints(const Vector& cf, const Vector& cr, const Vector& cu, Vector* out) const;   // 16, on that basis
     bool AddHandPart(const Vector& cf, const Vector& cr, const Vector& cu, struct WeaponSweepShape& shape, bool fist = false) const;
+    bool PoseFreeBar(float* bones, int count, int bar);
+    bool FreeBarInHand(int h) const { return (m_FreeBarMask.load() & (1u << h)) != 0; }
+    bool FreeBarActive() const { return m_FreeBarMask.load() != 0; }
+    bool FreeCrowbarOn() const;    // the setting, for this controller
+    bool FreeBarAway() const;      // the crowbar is out, but not in the gun hand: lying somewhere or in the other hand
+    bool GunHandBare() const { return m_EmptyHands || !m_HasHeldWeapon || FreeBarAway(); }
+    void TakeBarOnTrigger(bool& leftUse, bool& rightUse);
     void NoteDrawnCrowbarBar(const Vector& startLocal, const Vector& tipLocal, const Vector& buttLocal,
         const Vector& hookBaseLocal, const Vector& hookTipLocal);
     void NoteDrawnCrowbarBone(const Vector (&bone)[4]);
@@ -3588,6 +3591,8 @@ public:
     int PlaybackEye();                                             // eye of the draw being played back (0 = none)
     IDirect3DBaseTexture9* EyeRtSubstitute(IDirect3DBaseTexture9* texture);
     IDirect3DBaseTexture9* SceneCubemap() const { return m_SceneCubemap; }
+    // This hand's fingers come from the controller's finger sensors (0 = physical left).
+    bool FingersTracked(int hand) const;
     bool GetFingerCurls(vr::VRActionHandle_t skeletonAction, float outCurls[5]) const;
 
 private:
@@ -3622,6 +3627,7 @@ private:
     // as flat Black Mesa shows its small LOADING box. Painted on the eyes
     // published during the load's forced Presents; cleared when it ends.
     bool m_LoadingCardShown = false;
+    bool m_LoadingLetters = false;   // this load: shown by the helper
     bool m_LoadingCardForcePublish = false;
     // engine scr_drawloading byte, from IVEngineClient slot 29
     // (IsDrawingLoadingImage = mov al,[abs]; ret). nullptr = not found yet,
@@ -3851,6 +3857,7 @@ private:
     float m_TwoHandGrabGx = 0.f;
     float m_TwoHandGrabGy = 0.f;
     float m_TwoHandGrabGz = 0.f;
+    Vector m_TwoHandAimOff{ 0.f, 0.f, 0.f };   // MP5: the hand beside the grip spot when it took hold (gun axes)
     Vector m_TwoHandDrawPos{};
     QAngle m_TwoHandDrawAng{};
     bool m_TwoHandDrawValid = false;
@@ -3936,6 +3943,49 @@ private:
     bool m_MeleeNewSwing = true;
     void* m_MeleeHitEntity = nullptr;
     Vector m_MeleeTraceOrigin{};
+    std::atomic<unsigned> m_FreeBarMask{0};   // bit 2 equipped, bits 0/1 hands
+    struct FreeBar {
+        unsigned epoch = 0;
+        // active: simulated here. Otherwise the crowbar is drawn in the gun hand as the game's own weapon.
+        bool active = false, down[2]{}, held[2]{};
+        bool sticky[2]{};          // held with an open hand
+        bool gripped = false;      // not active: the gun hand's grip was squeezed since the crowbar is in it
+        DWORD partMs = 0;          // one of two hands opened then: the other one opening with it drops the bar
+        int lead = 1, bone = -1;
+        float at[2]{};
+        Vector off[2]{};           // from the hand to its place on the bar, in the hand's frame
+        int fly = -1;              // on its way to that hand
+        DWORD flyMs = 0, flyDur = 0, stowMs = 0, sinceMs = 0, movedMs = 0, cameMs = 0;
+        Vector flyCentre{}, flyAxis{}, flyFace{};
+        Vector centre{}, axis{}, face{}, localAxis{}, localFace{}, velocity{};   // centre, axis, face: as drawn
+        // Where the hands have it, past what it is held at (UpdateFreeBarWallBlock): hits, doors and pushes go by this one,
+        // as the drawn weapon's go by the controller.
+        Vector wantCentre{}, wantAxis{}, wantFace{};
+        bool regrip = true;        // other hands on it since the last solid step
+        DWORD tick = 0;
+        LadderPin pin[2]{};
+    } m_FreeBar;
+    // The crowbar as the gun hand holds it when drawn, in that hand's frame (forward, right, up): the last settled one seen,
+    // and before that one measured in the headset log (2026-12-31).
+    struct BarHold { Vector centre{ 4.15f, -0.1f, 2.f }, axis{ 0.405f, -0.106f, 0.908f }, face{ 0.9f, 0.f, -0.4f }; } m_BarHold;
+    std::atomic<bool> m_BarLit[2]{};       // by role, as m_PickupTarget: the lying crowbar is what the trigger takes
+    std::atomic<bool> m_ItemAtHand[2]{};   // by role: an item or prop nearer to the hand than the crowbar, the grip takes that
+    std::atomic<bool> m_BarNear[2]{};      // by physical hand: the crowbar is what the grip takes
+    std::atomic<DWORD> m_BarLitMs[2]{};
+    std::atomic<int> m_BarPull{ 0 };       // physical hand + 1 that called it
+    std::atomic<int> m_BarStow{ 0 };       // zone + 1 it was let go of in
+    std::atomic<bool> m_BarRecall{ false };
+    int BarSlotAt(const Vector& pos) const;
+    bool BarGrabFree(int h) const;   // that hand's squeeze may go to the crowbar
+    bool BarInSight(const Vector& from, const Vector& to) const;
+    // Which hand the crowbar is for (score of what else it is at, 1e9 = nothing): true = the crowbar, not that. Aimed at it goes
+    // first like an item, but not before a prop (prop): one lying on or next to the crowbar could not be pointed at.
+    bool BarWins(int h, const Vector& pos, const Vector& aim, const Vector& sight, float other, bool prop, bool& lit, float& nearness, float& gap);
+    void StepFreeBar(const Vector& body);
+    void DrawFreeBarAt(const Vector& centre, const Vector& axis, const Vector& face);
+    bool m_SolidPoseFreeBar = false;   // m_SolidPose* is the free crowbar's (about its hold, not the controller)
+    void BarBone(float* m) const;
+    const LadderPin& CurrentBarPin(int h) const { return m_FreeBar.active ? m_FreeBar.pin[h] : m_BarPin[h]; }
     MeleeContact m_MeleeContact{};
     Vector m_DrawnCrowbarStartLocal{};
     Vector m_DrawnCrowbarTipLocal{};

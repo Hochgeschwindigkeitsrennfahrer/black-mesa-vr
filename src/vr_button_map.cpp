@@ -218,7 +218,7 @@ namespace bmvr
         const bool knuckles = family == L4D2VR_OPENXR_CONTROLLER_FAMILY_KNUCKLES;
         // Steam Frame = the Touch layout: right A/B as on Touch, left D-pad
         // down / up where Touch has X / Y (the helper's AddFrameFaceButtonBindings).
-        // Bumpers, right X/Y and D-pad left/right start free.
+        // Right X toggles the flashlight. Bumpers, right Y and D-pad left/right start free.
         const bool frame = family == L4D2VR_OPENXR_CONTROLLER_FAMILY_FRAME;
         const bool faces = family == L4D2VR_OPENXR_CONTROLLER_FAMILY_TOUCH || knuckles || frame;
         // Fixed since 2026-11-18. The old switches that changed these defaults
@@ -260,7 +260,8 @@ namespace bmvr
             switch (input)
             {
             case BindInput::Trigger: s.press = BindAction::Fire; break;
-            case BindInput::Grip: s.press = BindAction::Flashlight; break;
+            case BindInput::Grip: if (!frame) s.press = BindAction::Flashlight; break;
+            case BindInput::Face3: if (frame) s.press = BindAction::Flashlight; break;
             case BindInput::Face1: if (faces) s.press = BindAction::Reload; break;
             case BindInput::Face2: if (faces) s.press = BindAction::AltFire; break;
             // Click: bare hands <-> last weapon; held: the weapon menu

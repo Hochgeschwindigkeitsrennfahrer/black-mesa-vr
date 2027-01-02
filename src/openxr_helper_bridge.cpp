@@ -237,8 +237,11 @@ OpenXrHelperLaunchConfig L4D2VR_ReadOpenXrHelperLaunchConfig()
         config.swapGameEyeOrigins = ParseBool(value, config.swapGameEyeOrigins);
     if (const std::string value = get("OpenXRHelperDisableQuadOverlays"); !value.empty())
         config.disableQuadOverlays = ParseBool(value, config.disableQuadOverlays);
+    // Finger tracking: the helper reads it on Index and Steam Frame controllers also while the setting is off (it can be
+    // turned on in the game), on the others only with "All controllers". This key overrides: false = never ask the runtime.
+    config.handTracking = bmvr::g_FingerTracking > 1.5f ? 2 : 1;
     if (const std::string value = get("OpenXRHelperHandTracking"); !value.empty())
-        config.enableHandTracking = ParseBool(value, config.enableHandTracking);
+        config.handTracking = ParseBool(value, true) ? 2 : 0;
     if (const std::string value = get("OpenXRHelperSubmitTestFrames"); !value.empty())
         config.submitTestFrames = ParseUint(value, config.submitTestFrames, 0, 1000000);
     if (const std::string value = get("OpenXRHelperWaitReadySeconds"); !value.empty())
@@ -385,7 +388,7 @@ bool L4D2VR_StartOpenXrHelper(const OpenXrHelperLaunchConfig& config)
         << L" --force-mono-projection-view " << config.forceMonoProjectionView
         << L" --flip-submit-y " << config.flipSubmitY
         << L" --disable-quad-overlays " << (config.disableQuadOverlays ? 1 : 0)
-        << L" --enable-hand-tracking " << (config.enableHandTracking ? 1 : 0)
+        << L" --enable-hand-tracking " << config.handTracking
         << L" --log " << QuoteArg(helperLog);
 
     std::wstring commandLineText = commandLine.str();
@@ -563,13 +566,30 @@ bool L4D2VR_ReadOpenXrHelperSubmittedFrames(uint32_t& submittedFrames)
     return true;
 }
 
+bool L4D2VR_OpenXrHelperHasLoadingLetters()
+{
+    std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
+    return g_OpenXrBridgeState && (g_OpenXrBridgeState->inputState.featureFlags & L4D2VR_OPENXR_INPUT_FEATURE_LOADING_LETTERS) != 0;
+}
+
+void L4D2VR_SetOpenXrHelperLoading(bool on)
+{
+    std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
+    L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
+    if (!state)
+        return;
+    const uint32_t v = 0x80000000u | (on ? state->helperReadWaitUs | 0x40000000u : state->helperReadWaitUs & ~0x40000000u);
+    std::atomic_thread_fence(std::memory_order_release);
+    state->helperReadWaitUs = v;
+}
+
 void L4D2VR_PublishOpenXrHelperReadWait(uint32_t capUs, bool stopBeforePickup, uint32_t phaseMode, uint32_t smoothingMode)
 {
     std::lock_guard<std::mutex> lock(g_OpenXrBridgeStateMutex);
     L4D2VROpenXrBridgeState* state = g_OpenXrBridgeState;
     if (!state)
         return;
-    const uint32_t v = 0x80000000u | (capUs > 0xFFFFu ? 0xFFFFu : capUs)
+    const uint32_t v = 0x80000000u | (state->helperReadWaitUs & 0x40000000u) | (capUs > 0xFFFFu ? 0xFFFFu : capUs)
         | (stopBeforePickup ? 0x10000u : 0u) | ((phaseMode & 3u) << 17)
         | (bmvr::GestureHasAction(bmvr::kGestureSaveFrames) ? 0x80000u : 0u)
         | ((g_SaveFramesSeq.load(std::memory_order_relaxed) & 0xFFu) << 20)

@@ -6882,7 +6882,18 @@ void VR::PhysicalValveStep()
         // Only a gun in the hand: put away it still has a pose at the controller. Pushing a door open with that
         // hand its muzzle was through the door, counted as behind it, and drew it shut again (user 2026-12-22).
         const bool crowbar = ViewmodelIsCrowbar();
-        if (GunInHand() && !crowbar && GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
+        if (crowbar && FreeBarActive())
+        {
+            // In both hands or the off hand: its ends and middle, as the hands have it.
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            const FreeBar& b = m_FreeBar;
+            for (int k = 0; k < 3 && b.active && b.held[b.lead]; ++k)
+            {
+                pts[2 + k] = b.wantCentre + b.wantAxis * (12.25f * (k - 1));
+                ptValid[2 + k] = true;
+            }
+        }
+        else if (GunInHand() && !crowbar && GunFrameNow(go, gf, gr, gu) && TryGetVrMuzzleWorld(muzzle) && (muzzle - go).LengthSqr() < 60.f * 60.f)
         {
             // The gun as the controller holds it, not as drawn: the gun
             // collision stops (lowers) the drawn gun at the door's face, so
@@ -6972,6 +6983,8 @@ void VR::PhysicalValveStep()
         if (m_TwoHandActive)
             barHand[1 - gunHand] = false;
     }
+    for (int h = 0; h < 2; ++h)
+        barHand[h] = barHand[h] && !FreeBarInHand(h);
     constexpr float kBarGunMs = 1.2f;      // m/s into the bar, against the body: a strike
     constexpr double kBarGunSec = 0.3;     // off the door this long: strike it again
     static double s_barGunT = -1e9;

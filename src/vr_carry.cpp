@@ -9,8 +9,7 @@
 //    the player stands on the prop in the hand and is launched / dragged;
 //  - it is drawn at the hand's latest pose while the server prop follows (VR::CarryDrawPoseOf);
 //  - the prop gets the game's own pickup and drop calls (vr_pickup_signal.cpp): maps listen to them;
-//  - let go it leaves at the hand's speed plus the player's; a slow hand is a plain drop. A flare keeps the grenade estimate
-//    and tumbles end over end.
+//  - let go it leaves at the hand's speed plus the player's; a slow hand is a plain drop. A flare tumbles end over end.
 // Approach after HL2VR (CVRPlayerPickupController::Init / GetObjectOffsetInHandSpace, CVRHandMotionController::DetachEntity,
 // CVRPlayerHand::ShouldClientOverrideControllerPosition). BM's fields are read by name from the server datamaps.
 #include "vr_w_mp5_mag.h"
@@ -50,8 +49,8 @@ namespace
     constexpr float kHandOverReach = 10.f;   // free hand this close to the carried prop's box: Use takes it over
     constexpr float kThrowMinSpeed = 60.f;   // hand slower than this at the release: a plain drop (u/s)
     constexpr float kThrowJoule = 260.f;     // most energy of a throw ("Throw speed by prop weight")
-    constexpr float kThrowMaxSpeed = 500.f;  // ~13 m/s; flares: the grenade estimator's cap
-    constexpr float kFlareSpinDeg = 540.f;   // thrown flare: end over end (local y, deg/s)
+    constexpr float kThrowMaxSpeed = 500.f;  // ~13 m/s
+    constexpr float kFlareSpinDeg = 240.f;   // thrown flare: end over end (local y, deg/s)
 
     // 3x3 rotation, columns forward / left / up (Source AngleMatrix).
     struct Mat3
@@ -996,7 +995,7 @@ namespace
         CrateWatch& cw = g_CWs[hold.left ? 0 : 1];
         Vector v = hv;
         const float s = v.Length();
-        if (!hold.flare && s > kThrowMaxSpeed)
+        if (s > kThrowMaxSpeed)
             v = v * (kThrowMaxSpeed / s);
         // Heavier props leave slower (an arm's push, not a fixed speed).
         float mass = -1.f, weightScale = 1.f, slowed = 1.f;
@@ -1502,8 +1501,6 @@ void VR::PhysicalCarryHandOver(bool left, const FingerFit::M34* as, const PropGr
         c.localRot = MulT(handRot, rot);
     }
     std::swap(g_STs[0], g_STs[1]);
-    if (c.flare)
-        CarryThrowBegin(left);
     PublishShared(from);
     PublishShared(to);
     HeldSlotMoved(to);
@@ -1708,13 +1705,12 @@ bool VR::CarryTake(bool left, int index, bool tell, bool gun)
     const int group = BeginHold(m_Game, T);
     if (!gun)
         SmashBegin(m_Game, T, true);
-    if (T.flare)
-        CarryThrowBegin(left);
     ClearLetGoProp(index);
     PublishShared(which);
     g_W.jumpLines = 0;
+    // Keep live flares eligible for the same contact effects as a released prop.
     if (!gun)
-        VrPhys::SetPlayerHeld(phys, true);
+        VrPhys::SetPlayerHeld(phys, !T.flare);
     T.told = told || (tell && PickupSignal::Taken(prop, player));
     char name[64];
     ReadName(prop, g_PropF.name, name, sizeof name);
@@ -1882,8 +1878,6 @@ void VR::CarryLetGo(void* player, int which, const Vector* speed, const char* wh
         }
     }
     T.active = false;
-    if (T.flare)
-        CarryThrowEnd();
     LogCarryStats("held", T.index, T.total);
     Game::logMsg("Physical carry: released entity %d by the %s hand (%s), hand speed %.0f u/s: %s", T.index, T.left ? "left" : "right", why,
         speed ? speed->Length() : 0.f, gone ? "gone" : how);

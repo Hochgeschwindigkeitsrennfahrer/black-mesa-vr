@@ -33,6 +33,7 @@
 //   move <x> <y> / turn <x> <y>  sticks
 //   gripback <back> <down>      the gun (right) hand's grip pose this far (metres) behind / below its aim pose, along the
 //                                controller's axes; default 0 0 = one point. PSVR2: about 0.10 0
+//   fingers <left|right> <thumb> <index> <middle> <ring> <little>   tracked finger curls 0..1 (finger sensors)
 //   poserate <hz>                pose updates per second (default 120; ~45 = game at half rate)
 //   throw <id> <dx> <dy> <dz> <seconds> <release>  right hand moves from its pose by
 //                                (dx dy dz) metres over <seconds> (smooth start/stop,
@@ -125,6 +126,8 @@ namespace
         int poseLagEvery = 0;
         float poseLagMs = 0.f;
         RawPose raw[kRawCount];
+        bool fingersOn[2] = {};
+        float fingers[2][5] = {};
         bool gazeSet = false;
         float gazeYaw = 0.f, gazePitch = 0.f;
         int gazeTracked = 1;
@@ -323,6 +326,15 @@ namespace
                 int tr = 1;
                 if (ss >> tr)
                     fresh.gazeTracked = tr;
+            }
+            else if (key == "fingers")
+            {
+                std::string hand;
+                ss >> hand;
+                const int h = hand == "right" ? 1 : 0;
+                fresh.fingersOn[h] = true;
+                for (float& c : fresh.fingers[h])
+                    ss >> c;
             }
             else if (key == "pressraw")
             {
@@ -656,6 +668,10 @@ namespace
             std::snprintf(in.systemName, sizeof(in.systemName), "%s", script.systemName.c_str());
             for (int h = 0; h < 2; ++h)
             {
+                L4D2VROpenXrHandTrackingDesc& ht = in.handTracking[h];
+                ht.valid = ht.active = script.fingersOn[h] ? 1u : 0u;
+                ht.jointCount = script.fingersOn[h] ? L4D2VR_OPENXR_HAND_JOINT_COUNT : 0u;
+                std::memcpy(ht.fingerCurls, script.fingers[h], sizeof(ht.fingerCurls));
                 L4D2VROpenXrRawHandDesc& r = in.rawHands[h];
                 r = {};
                 if (!script.rawOn)

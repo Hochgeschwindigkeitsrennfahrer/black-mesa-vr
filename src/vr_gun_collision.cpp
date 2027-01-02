@@ -2301,7 +2301,7 @@ void VR::UpdateFreeHandsSolid()
         pos[1] = m_PhysicalRightPosAbs;
         ang[0] = m_LeftControllerAngAbs;
         ang[1] = m_PhysicalRightAngAbs;
-        gunHeld = m_HasHeldWeapon && !GunOutOfSight();   // put away for a carry: a free hand
+        gunHeld = GunInHand();   // put away for a carry: a free hand
         twoHand = m_TwoHandActive;
         pinned[0] = m_LadderPin[0].valid && bmvr::LaddersByHand();
         pinned[1] = m_LadderPin[1].valid && bmvr::LaddersByHand();
@@ -3004,10 +3004,24 @@ void VR::UpdateGunWallBlock()
         m_SolidPoseValid = false;
     };
 
+    const bool freeBar = ViewmodelIsCrowbar() && m_FreeBar.active;
+    if (m_SolidPoseFreeBar && !freeBar)
+    {
+        m_SolidPoseFreeBar = false;   // its pose is about another point
+        reset();
+    }
     if (ViewmodelIsCrowbar())
     {
         m_PushHandPrev[2].n = 0;
-        UpdateCrowbarWallBlock(dt);
+        if (freeBar)
+        {
+            m_CrowbarWallPrevValid = false;
+            if (!m_SolidPoseFreeBar)
+                reset();
+            UpdateFreeBarWallBlock(dt);
+        }
+        else
+            UpdateCrowbarWallBlock(dt);
         return;
     }
     m_CrowbarWallPrevValid = false;
@@ -3503,8 +3517,14 @@ void VR::UpdateGunWallBlock()
 // The gun hand at a surface (crowbar, throwables): a knock on contact scaled
 // by hand speed, light ticks while it is pushed further in / slides. Reads
 // m_GunWallTouching as last frame's contact: call before it is updated.
-void VR::GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt, float strain)
+void VR::GunHandContactHaptics(bool touching, float depth, const Vector& grip, float dt, float strain, unsigned hands)
 {
+    auto buzz = [&](bmvr::haptics::Ev ev, float amp, float len, float hz = 0.f) {
+        const unsigned on = hands ? hands : GunHandIsLeft() ? 1u : 2u;
+        for (int h = 0; h < 2; ++h)
+            if (on >> h & 1u)
+                Buzz(ev, h ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand, amp, len, hz);
+    };
     const DWORD now = GetTickCount();
     float speed = 0.f;
     if (m_GunWallPrevGrip.LengthSqr() > 1.f && dt > 0.f)
@@ -3519,7 +3539,7 @@ void VR::GunHandContactHaptics(bool touching, float depth, const Vector& grip, f
             // A bump is a bump, gun or crowbar (user 2026-12-14): the same as a gun's
             // (at most 0.6, under the weakest crowbar hit, 0.75).
             if (m_CrowbarHitHapticMs == 0 || now - m_CrowbarHitHapticMs > 150)
-                Buzz(bmvr::haptics::Ev::GunKnock, GunHandRole(), knock, 0.75f + 0.25f * knock);
+                buzz(bmvr::haptics::Ev::GunKnock, knock, 0.75f + 0.25f * knock);
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }
@@ -3530,7 +3550,7 @@ void VR::GunHandContactHaptics(bool touching, float depth, const Vector& grip, f
             if ((now - m_GunWallLastPulseMs >= kScrapeMinMs && fabsf(depth - m_GunWallLastPulseDepth) >= kStrainStepHu)
                 || (strain > kStrainAlways && now - m_GunWallLastPulseMs >= kScrapeMinMs / 2))
             {
-                Buzz(bmvr::haptics::Ev::GunScrape, GunHandRole(), 1.f + 3.f * strain, 1.f + strain, 200.f - 110.f * strain);
+                buzz(bmvr::haptics::Ev::GunScrape, 1.f + 3.f * strain, 1.f + strain, 200.f - 110.f * strain);
                 m_GunWallLastPulseMs = now;
                 m_GunWallLastPulseDepth = depth;
             }
@@ -3538,7 +3558,7 @@ void VR::GunHandContactHaptics(bool touching, float depth, const Vector& grip, f
         else if (touching && m_GunWallTouching && now - m_GunWallLastPulseMs >= kScrapeMinMs
             && (fabsf(depth - m_GunWallLastPulseDepth) >= kScrapeStepHu || speed > 60.f))
         {
-            Buzz(bmvr::haptics::Ev::GunScrape, GunHandRole());
+            buzz(bmvr::haptics::Ev::GunScrape, 1.f, 1.f);
             m_GunWallLastPulseMs = now;
             m_GunWallLastPulseDepth = depth;
         }
@@ -3623,6 +3643,150 @@ void VR::UpdateThrowableHandBlock(const Vector& body, float dt)
     m_GunLowerShift = pull;
     m_GunWallTouching = touching;
     m_SolidPoseValid = false;
+}
+
+// The crowbar held by both hands or the off hand, as UpdateCrowbarWallBlock: one solid piece that stops, slides, catches and
+// pushes props. About the leading hand's place on the bar instead of the gun controller (user 2027-01-01: held in both hands
+// it did not always act on the world: only its two ends were kept back, along the bar, and no prop or door felt it).
+void VR::UpdateFreeBarWallBlock(float dt)
+{
+    Vector body{};
+    FreeBar b;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        body = BodyOrigin();
+        b = m_FreeBar;
+        m_FreeBar.regrip = false;
+    }
+    auto loose = [&]() {
+        m_SolidPoseFreeBar = false;
+        m_SolidPoseValid = false;
+        m_PushGunPrevValid = false;
+        m_GunWallTouching = false;
+    };
+    if (!b.held[b.lead])
+    {
+        loose();   // it lies, falls or is on its way to a hand
+        return;
+    }
+    if (GunOutOfSight() || m_WeaponMenuOpen || IsMenuUp() || MenuGameplayBlocked() || body.LengthSqr() <= 1.f)
+    {
+        loose();   // stays where it is meanwhile
+        return;
+    }
+    if (!bmvr::g_WeaponCollision || !m_IsVREnabled || !m_ControllerPoseValid || !m_Game || !m_Game->m_EngineTrace)
+    {
+        loose();
+        DrawFreeBarAt(b.wantCentre, b.wantAxis, b.wantFace);
+        return;
+    }
+    const float scale = m_VRScale > 1.f ? m_VRScale : 39.37f;
+    const float at = b.at[b.lead];
+    const Vector tDir = b.wantAxis;
+    const Vector pivot = b.wantCentre + tDir * at;
+    WeaponSweepShape shape;
+    {
+        // The mesh's own parts (BarBone's frame; x = kCrowbarX along the bone's x).
+        const Vector y = b.wantFace * -1.f, x = CrossProduct(y, tDir);
+        auto pt = [&](float py, float pz) { return x * kCrowbarX + y * (py - 1.5f) + tDir * (pz - at); };
+        for (const CrowbarPart& part : kCrowbarParts)
+        {
+            shape.a[shape.n] = pt(part.ay, part.az);
+            shape.b[shape.n] = pt(part.by, part.bz);
+            shape.half[shape.n] = part.r;
+            if (part.hook)
+                shape.hookMask |= 1u << shape.n;
+            ++shape.n;
+        }
+        // The fists round it.
+        for (int h = 0; h < 2; ++h)
+            if (b.held[h])
+            {
+                shape.a[shape.n] = tDir * (b.at[h] - at - 1.2f);
+                shape.b[shape.n] = tDir * (b.at[h] - at + 1.2f);
+                shape.half[shape.n++] = 0.9f;
+            }
+        shape.fromModel = true;
+    }
+    {
+        // For broken windows (vr_glass_smash.cpp): from the leading hand's controller.
+        Vector hand{};
+        {
+            std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+            hand = ControllerTrackingToWorld(body, b.lead ? m_PhysicalRightPosAbs : m_LeftControllerPosAbs);
+        }
+        std::lock_guard<std::mutex> lock(m_GunSmashLock);
+        m_GunSmashParts.ms = GetTickCount64();
+        m_GunSmashParts.pivot = hand;
+        m_GunSmashParts.shape = shape;
+        for (int i = 0; i < shape.n; ++i)
+        {
+            m_GunSmashParts.shape.a[i] += pivot - hand;
+            m_GunSmashParts.shape.b[i] += pivot - hand;
+        }
+    }
+    if (!m_SolidPoseFreeBar || b.regrip)
+    {
+        // Other hands on it: on from where it is drawn, no jump through what it rests on.
+        m_SolidPoseFreeBar = true;
+        m_SolidPoseP = b.centre + b.axis * at;
+        m_SolidPoseD = b.axis;
+        m_SolidPoseN = Vector{};
+        m_SolidPoseValid = true;
+        m_SolidPoseHeld = m_SolidPoseHooked = false;
+        m_SolidPoseGlide = 0;
+        m_SolidPoseProp = nullptr;
+        m_PushGunPrevValid = false;
+    }
+    const Vector chest = ShoulderPoint(body, b.lead == 0, scale);
+    const auto role = b.lead ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
+    Vector drawnP{}, drawnD{}, normal{};
+    m_WallTraceCount = 0;
+    bool held = false;
+    const HeldPropScope heldProp(this, b.lead == 0);
+    {
+        PropsSolidScope solidProps(this);
+        CarrySolidPoseWithProp();
+        SolidPoseWithHeldProp(tDir, shape);
+        held = SolidPoseStep(tDir, shape, pivot, tDir, chest, scale, drawnP, drawnD, normal);
+    }
+    Vector axis = CrossProduct(tDir, drawnD);
+    float turn = acosf(std::clamp(tDir.Dot(drawnD), -1.f, 1.f)) * 57.29578f;
+    if (VectorNormalize(axis) < 0.001f)
+        turn = 0.f;
+    if (held)
+    {
+        HeldWeaponPose hp;
+        hp.p = drawnP;
+        hp.axis = axis;
+        hp.deg = turn;
+        hp.n = normal;
+        hp.target = pivot;
+        PushPropsWithShape(shape, pivot, 2, role, &hp);
+    }
+    else
+        PushPropsWithShape(shape, pivot, 2, role, nullptr);
+    DrawFreeBarAt(drawnP - drawnD * at, drawnD, turn != 0.f ? VectorRotate(b.wantFace, axis, turn) : b.wantFace);
+
+    const unsigned hands = (b.held[0] ? 1u : 0u) | (b.held[1] ? 2u : 0u);
+    const float pull = (drawnP - pivot).Length();
+    const bool touching = held && (!m_SearchLate || m_GunWallTouching || normal.LengthSqr() > 0.25f);
+    GunHandContactHaptics(touching, pull, pivot, dt,
+        touching && m_SolidPoseHooked ? std::clamp(pull / (kCaughtPullM * scale), 0.01f, 1.f) : 0.f, hands);
+    if (m_SolidPoseLetGo)
+        Buzz(bmvr::haptics::Ev::GunKnock, role);
+    if (touching && !m_GunWallTouching)
+    {
+        static DWORD s_logMs;
+        const DWORD now = GetTickCount();
+        if (now - s_logMs > 2000)
+        {
+            s_logMs = now;
+            Game::logMsg("Free crowbar contact: hands=%u turn=%.0fdeg pull=%.1fHU normal=%.2f,%.2f,%.2f traces=%d",
+                hands, turn, pull, normal.x, normal.y, normal.z, m_WallTraceCount);
+        }
+    }
+    m_GunWallTouching = touching;
 }
 
 void VR::UpdateCrowbarWallBlock(float dt)
