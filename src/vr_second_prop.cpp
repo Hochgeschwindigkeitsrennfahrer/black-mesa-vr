@@ -459,13 +459,8 @@ void VR::UpdateHeldProp(int h, bool pressed)
         return;   // both hands are on it: vr_heavy_props.cpp
     }
     const double now = Now();
-    const bool flare = m_CarryThrowHand.load(std::memory_order_acquire) == (h == 0 ? 1 : 0);   // thrown as a grenade is
     if (!pressed && s.openT <= 0.0)
-    {
         s.openT = now;
-        if (flare)
-            CarryThrowRelease();
-    }
     const bool open = s.openT > 0.0;
     if (open && now - s.openT < kFitAfterSec)
         return;
@@ -499,8 +494,8 @@ void VR::UpdateHeldProp(int h, bool pressed)
             Game::logMsg("Put away: entity %d let go outside the pouch, %s hand %.0f cm ahead, %.0f to the gun side, %.0f up from the eyes", index,
                 h == 0 ? "left" : "right", along * 100.f, lateral * 100.f, height * 100.f);
         }
-        swung = flare ? TryGetThrowVelocity(v, false) : HandVelocity(h, v);
-        if (!flare)
+        swung = HandVelocity(h, v);
+        if (swung)
             v = v * ThrowSpeedScale();
     }
     CarryLetGo(PlayerOf(m_Game), h, swung ? &v : nullptr, itself ? "put away by itself" : put ? "put away" : open ? "grip opened" : "switched off");
