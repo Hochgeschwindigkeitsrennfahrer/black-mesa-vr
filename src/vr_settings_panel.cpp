@@ -1799,12 +1799,21 @@ namespace
                 cardFor(part, menu ? (ps ? "Create" : "Menu") : (pad ? "Pad" : "Stick")).lines.push_back(line);
             }
         }
-        // What the grip grabs besides its mapped action (gesture zones, ladders,
-        // the support hand): fixed lines, so a "Nothing" grip is not misread.
+        // What a button grabs besides its mapped action: fixed lines, so a "Nothing" grip is not misread.
+        // Grip: what the hand is at, the support hand, gesture zones. Use (the trigger): the same but ladders, and
+        // what is pointed at. The gun hand grabs props and items with bare hands only, where Fire is its Use.
+        auto list = [](std::initializer_list<std::pair<bool, const char*>> parts) {
+            std::string out;
+            for (const auto& p : parts)
+                if (p.first)
+                    out += (out.empty() ? "" : ", ") + std::string(p.second);
+            if (!out.empty())
+                out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+            return out;
+        };
+        const bool items = bmvr::PickupGrabOn();
         for (Card& c : cards)
         {
-            if (c.part != bmvr::ctlmodel::kGrip)
-                continue;
             auto fixedLine = [&](const char* caption, const std::string& text) {
                 CardLine ln;
                 ln.caption = caption;
@@ -1815,11 +1824,37 @@ namespace
             // Roles: the off hand (left, or right with the gun in the left hand)
             // steadies the gun and has the action zones, the gun hand the weapon zones.
             const bool offHand = hand == (bmvr::g_LeftHanded ? 1 : 0);
-            std::string grab = offHand ? "Gun with two hands" : "";
-            if (bmvr::LaddersByHand())
-                grab += grab.empty() ? "Ladders" : ", ladders";
-            if (!grab.empty())
-                fixedLine("Grab", grab);
+            bool use = false, fire = false;
+            for (const CardLine& ln : c.lines)
+                if (!ln.fixed && ln.row >= 0)
+                {
+                    const bmvr::BindAction a = BindRowAction(rows[ln.row]);
+                    use |= a == bmvr::BindAction::Use;
+                    fire |= a == bmvr::BindAction::Fire;
+                }
+            if (use)
+            {
+                // Rows on Both keep Use as the game's own there (TriggerGrabs, vr_valves.cpp).
+                fixedLine("Grab", list({ { true, "props" }, { items, "items" }, { bmvr::HandOnlyMode(bmvr::g_ValvesBy), "valves" },
+                    { bmvr::HandOnlyMode(bmvr::g_LeversBy), "levers" }, { bmvr::HandOnlyMode(bmvr::g_DoorsBy), "doors" } }));
+                fixedLine("Pull", items ? "Props and items you point at" : "Props you point at");
+            }
+            if (fire && !offHand)
+                fixedLine("Bare hands", items ? "Use, grab, pull props and items" : "Use, grab, pull props");
+            if (c.part != bmvr::ctlmodel::kGrip)
+                continue;
+            if (offHand)
+                fixedLine("Hold", "Gun with two hands");
+            // A gun in the hand is put away for these, unless "Gun hand on ladders" asks for an empty hand.
+            const std::string handles = list({ { offHand, "props" }, { offHand && items, "items" }, { bmvr::LaddersByHand(), "ladders" },
+                { bmvr::ValvesByHand(), "valves" }, { bmvr::LeversByHand(), "levers" }, { bmvr::DoorsByHand(), "doors" } });
+            const bool needsEmpty = !offHand && std::lround(bmvr::g_LadderGunHand) == 1;
+            if (!handles.empty() && !needsEmpty)
+                fixedLine("Grab", handles);
+            if (!offHand)
+                fixedLine("Bare hands", list({ { true, "props" }, { items, "items" }, { needsEmpty && bmvr::LaddersByHand(), "ladders" },
+                    { needsEmpty && bmvr::ValvesByHand(), "valves" }, { needsEmpty && bmvr::LeversByHand(), "levers" },
+                    { needsEmpty && bmvr::DoorsByHand(), "doors" } }));
             // Grab zones of this hand: left = actions, right = weapons.
             std::string zones;
             auto addZone = [&](int z, const char* what) {
@@ -1905,6 +1940,38 @@ namespace
                     }
             if (!swapped)
                 break;
+        }
+        // A line that runs over another button's dot reads as that button's: swap neighbours where that clears it.
+        auto clashes = [&]() {
+            int n = 0;
+            for (size_t i = 0; i < cards.size(); ++i)
+                for (size_t j = 0; j < cards.size(); ++j)
+                {
+                    if (i == j)
+                        continue;
+                    const float y0 = static_cast<float>(cards[i].y0 + kCardHeadPx / 2);
+                    const float dx = cards[i].ax - elbowX, dy = cards[i].ay - y0;
+                    const float px = cards[j].ax - elbowX, py = cards[j].ay - y0;
+                    const float len2 = (std::max)(1.f, dx * dx + dy * dy);
+                    const float t = std::clamp((px * dx + py * dy) / len2, 0.f, 1.f);
+                    n += std::hypot(px - t * dx, py - t * dy) < 16.f ? 1 : 0;
+                    n += i < j && crosses(cards[i], cards[j]) ? 1 : 0;
+                }
+            return n;
+        };
+        int bad = clashes();
+        for (size_t i = 0; bad > 0 && i + 1 < cards.size(); ++i)
+        {
+            std::swap(cards[i], cards[i + 1]);
+            stack();
+            const int now = clashes();
+            if (now < bad)
+                bad = now;
+            else
+            {
+                std::swap(cards[i], cards[i + 1]);
+                stack();
+            }
         }
         return cards;
     }
