@@ -270,6 +270,9 @@ namespace bmvr
     bool g_TwoHandGripToggle = false;
     bool g_FingerTouch = true;        // user 2026-12-26
     bool g_WeaponCollision = true;    // player row (beta), on by default (user 2026-12-08)
+    float g_FreeCrowbar = 1.f;
+    bool g_FreeCrowbarPull = true;
+    bool g_FreeCrowbarStow = true;
     std::atomic<float> g_MoveCmd[2]{};
     float g_PickupMode = 0.f;         // player row and setup page: 0 by hand (default, user 2026-12-29), 1 walk over, 2 both
     bool g_PickupGlow = true;         // developer row: health, ammo and guns light up too (only with g_PickupCarryGlow)
@@ -1677,6 +1680,12 @@ namespace bmvr
                 g_FingerTouch = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "WeaponCollision") == 0)
                 g_WeaponCollision = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FreeCrowbar") == 0)
+                g_FreeCrowbar = std::clamp(static_cast<float>(std::atof(val)), 0.f, 2.f);
+            else if (std::strcmp(n, "FreeCrowbarPull") == 0)
+                g_FreeCrowbarPull = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
+            else if (std::strcmp(n, "FreeCrowbarStow") == 0)
+                g_FreeCrowbarStow = (std::strcmp(val, "true") == 0 || std::strcmp(val, "1") == 0);
             else if (std::strcmp(n, "PickupMode") == 0)
             {
                 const int v = atoi(val);

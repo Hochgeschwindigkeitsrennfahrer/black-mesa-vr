@@ -184,7 +184,7 @@ bool VR::ItemInOtherHand(int h) const
     PropBox box;
     const InHands hands = HandsNow();
     return m_Game && bmvr::HeldItemsOn() && S.slot[1 - h].item && !m_OnGun && hands.by[1 - h] == InHands::By::Held && !hands.Full(h)
-        && ((h == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon)
+        && ((h == 0) != bmvr::g_LeftHanded || GunHandBare()) && !FreeBarInHand(h)
         && HeavyHandRoom(h, room) && ServerPropBox(m_Game->ServerEntityByIndex(hands.index[1 - h]), box)
         && Gap(HeavyToWorld(room).Origin(), box) <= kGripReach;
 }
@@ -322,7 +322,7 @@ void VR::UpdateHeldGun(bool (&use)[2], const bool (&pressed)[2], const bool (&wa
     NoteHeldGunPull(gun);
     // The gun hand only without a weapon in it.
     const bool free = !HeldIn(other).index && !m_StashPull && !m_StashWait
-        && ((other == 0) != bmvr::g_LeftHanded || m_EmptyHands || !m_HasHeldWeapon);
+        && ((other == 0) != bmvr::g_LeftHanded || GunHandBare()) && !FreeBarInHand(other);
     const bool there = free && HandAtGunMagazine(other);
     if (there && !m_AtGunMag)
         Buzz(bmvr::haptics::Ev::Hover, other == 0 ? vr::TrackedControllerRole_LeftHand : vr::TrackedControllerRole_RightHand);
@@ -404,13 +404,16 @@ void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
             && !m_ZoneTakesGrip[off ? 0 : 1] && !m_WeaponMenuOpen && !m_SettingsOpen
             && (off ? !TwoHandGripSqueezed() && !m_SupportNearGun.load(std::memory_order_acquire) && !MagReload::OffHandSqueezeIsGuns()
                     && MagReload::g_State.load(std::memory_order_relaxed) != MagReload::kInHand && !SatchelHandsActive()
-                : m_EmptyHands || !m_HasHeldWeapon);
-        if (!free)
+                : GunHandBare()) && !FreeBarInHand(h);
+        // The crowbar there is what this squeeze takes (StepFreeBar), or it holds it: nothing else with the same squeeze.
+        const bool bar = m_BarNear[h].load() || FreeBarInHand(h)
+            || (!off && FreeCrowbarOn() && ViewmodelIsCrowbar() && GunInHand());
+        if (!free || bar)
             s_at[h] = false;
         else if (!m_GripGrab[h] && !trigger && (edge || now - s_lookT[h] > kLookSec))
         {
             s_lookT[h] = now;
-            s_at[h] = !HandHoldsProp(h == 0) && PropAtHand(h);
+            s_at[h] = !bar && !HandHoldsProp(h == 0) && PropAtHand(h);
         }
         if (trigEdge)
         {
@@ -426,7 +429,7 @@ void VR::UpdateGripGrab(bool& leftUse, bool& rightUse, bool handsOwned)
             if (s_logs++ < 40)
                 Game::logMsg("Grip grab: %s hand%s", h == 0 ? "left" : "right", trigger ? ", with the trigger" : "");
         }
-        m_GripAtProp[h].store(m_GripGrab[h] || (free && (trigger ? same : s_at[h])), std::memory_order_release);
+        m_GripAtProp[h].store(m_GripGrab[h] || bar || (free && (trigger ? same : s_at[h])), std::memory_order_release);
         if (m_GripGrab[h])
             *use[h] = true;
     }

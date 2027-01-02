@@ -978,6 +978,11 @@ bool VR::PlayerDead() const
     return player && IntField(player, DataMapOf(player), "m_iHealth", 1) <= 0;
 }
 
+bool VR::BarInSight(const Vector& from, const Vector& to) const
+{
+    return Sees(m_Game, from, to, nullptr, to, 3.f);
+}
+
 void VR::UpdatePickupTargets(const Vector& body)
 {
     BMVR_PROF("vr UpdatePickupTargets");
@@ -1018,8 +1023,8 @@ void VR::UpdatePickupTargets(const Vector& body)
         carryOk = (carryOk && !holding && !m_GrabUseEntityHeld);
         for (int s = 0; s < 2; ++s)
             carryFor[s] = carryOk || HandMayTakeSecond((s == 0) != bmvr::g_LeftHanded ? 0 : 1);   // or one in the other hand only
-        eligible[0] = base && valid[0] && !TwoHandGripSqueezed() && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
-        eligible[1] = base && valid[1] && (m_EmptyHands || !m_HasHeldWeapon) && !(holding && m_GrabHandLeft == bmvr::g_LeftHanded);
+        eligible[0] = playing && valid[0] && !FreeBarInHand(bmvr::g_LeftHanded ? 1 : 0) && !TwoHandGripSqueezed() && !satchel && !(holding && m_GrabHandLeft != bmvr::g_LeftHanded);
+        eligible[1] = playing && valid[1] && GunHandBare() && !(holding && m_GrabHandLeft == bmvr::g_LeftHanded);
     }
     for (int s = 0; s < 2; ++s)
     {
@@ -1035,6 +1040,7 @@ void VR::UpdatePickupTargets(const Vector& body)
     int target[2]{}, refused[2]{}, tooFar[2]{};
     bool carry[2]{};
     float nearness[2]{}, farBy[2]{};
+    bool barLit[2]{}, barNear[2]{}, itemAt[2]{};
     char passed[2][96]{};   // for the log: items that were better and why not
     for (int s = 0; s < 2; ++s)
     {
@@ -1049,7 +1055,10 @@ void VR::UpdatePickupTargets(const Vector& body)
         // Touching what the other hand carries: that one is meant, to join in or take it over. Any further off, what is lit
         // is what comes (user 2026-12-27: a hand 25 cm away, pointed at another prop, took hold of the carried one).
         if (HandOnHeldProp(hand, prev ? 2.5f : 3.5f))
+        {
+            itemAt[s] = true;
             continue;
+        }
         struct Scored
         {
             const PickupCand* c;
@@ -1123,7 +1132,8 @@ void VR::UpdatePickupTargets(const Vector& body)
         const int nb = std::min(static_cast<int>(best.size()), 8);
         std::partial_sort(best.begin(), best.begin() + nb, best.end(), [](const Scored& a, const Scored& b) { return a.score < b.score; });
         // The best one the hand can see (no wall between): at most eight traces, and one or two for the hand itself.
-        const Vector sight = nb ? SightStart(m_Game, head, pos[s]) : pos[s];
+        const Vector sight = nb || FreeBarActive() ? SightStart(m_Game, head, pos[s]) : pos[s];
+        float chosen = 1e9f, chosenGap = 1e9f;
         auto pass = [&](int index, const char* why) {
             const size_t n = std::strlen(passed[s]);
             std::snprintf(passed[s] + n, sizeof(passed[s]) - n, "%s%d %s", n ? ", " : "; before it: ", index, why);
@@ -1177,10 +1187,34 @@ void VR::UpdatePickupTargets(const Vector& body)
                 }
             }
             target[s] = c.index;
+            chosen = best[i].score;
+            chosenGap = std::max(best[i].dist - c.radius, 0.f);
             carry[s] = c.carry;
             nearness[s] = std::clamp(1.f - std::max(best[i].dist - c.radius, 0.f) / (c.carry ? kCarryReach : reach), 0.f, 1.f);
             break;
         }
+        // The crowbar that was let go of is one more thing here, and a press takes one thing: this or that, never both.
+        float barGap = 1e9f, barShown = 0.f;
+        const bool barWins = BarWins(hand, pos[s], f, sight, chosen, target[s] && carry[s], barLit[s], barShown, barGap);
+        itemAt[s] = target[s] && chosenGap < barGap && chosenGap <= HeavyProps::kGripReach;
+        barNear[s] = barGap <= 5.5f && !itemAt[s];
+        if (barWins)
+        {
+            target[s] = refused[s] = tooFar[s] = 0;
+            carry[s] = false;
+            nearness[s] = barShown;
+        }
+    }
+    for (int s = 0; s < 2; ++s)
+    {
+        m_ItemAtHand[s].store(itemAt[s]);
+        m_BarNear[(s == 0) != bmvr::g_LeftHanded ? 0 : 1].store(barNear[s]);
+        if (barLit[s] && !m_BarLit[s].load())
+            if (static int s_logs = 0; s_logs++ < 20)
+                Game::logMsg("Free crowbar: lit for the %s hand", s == 0 ? "off" : "gun");
+        m_BarLit[s].store(barLit[s]);
+        if (barLit[s])
+            m_BarLitMs[s].store(now);
     }
     // Both hands on one: either can take it, it is only drawn once. (It was the off hand's alone: the other hand's press
     // did nothing on a prop that was lit, user 2026-12-27.)
@@ -1387,6 +1421,29 @@ void VR::UpdatePickupTargets(const Vector& body)
                 Game::logMsg("Jammed crowbar: lit (entity %d)", bar);
         }
     }
+    // The crowbar lying about: its own model where it is drawn, without the arms. Not while it still falls.
+    constexpr int kBarGlow = -7;   // no entity
+    bool barGone = true;
+    if (const int s = barLit[1] && (!barLit[0] || nearness[1] > nearness[0]) ? 1 : 0; FreeBarActive())
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        const FreeBar& b = m_FreeBar;
+        barGone = !b.active || b.held[0] || b.held[1] || b.fly >= 0;
+        PickupGlow& g = glow[s];
+        if (barLit[s] && !barGone && now - b.movedMs > 150 && b.bone >= 0 && b.bone < PickupGlow::kBones
+            && !m_LastViewmodelModel.empty() && m_LastViewmodelModel.size() < sizeof(g.model))
+        {
+            g = PickupGlow{};
+            BarBone(g.bone[b.bone]);
+            std::memcpy(g.world, g.bone[b.bone], sizeof(g.world));
+            g.bones = PickupGlow::kBones;
+            g.onlyBone = b.bone;
+            std::snprintf(g.model, sizeof(g.model), "%s", m_LastViewmodelModel.c_str());
+            g.active = true;
+            g.index = kBarGlow;
+            g.nearness = nearness[s];
+        }
+    }
     std::lock_guard<std::mutex> lock(m_PickupMutex);
     for (int s = 0; s < 2; ++s)
     {
@@ -1406,7 +1463,7 @@ void VR::UpdatePickupTargets(const Vector& body)
             // game's Use and left its glow on the floor (user 2026-12-27).
             const bool inHand = hands.Has(cur.index) || std::find(std::begin(holds), std::end(holds), cur.index) != std::end(holds);
             cur.active = false;
-            cur.offMs = cur.carry || inHand || hide[s] || m_PickupFlight[s].state != PickupFlight::kNone ? 0 : now;
+            cur.offMs = cur.carry || inHand || (cur.index == kBarGlow && barGone) || hide[s] || m_PickupFlight[s].state != PickupFlight::kNone ? 0 : now;
         }
     }
     static int s_last[2] = { -1, -1 };
@@ -1466,6 +1523,8 @@ int VR::RefusedForPress(int h)
         return 0;
     if (g_LastLit[s].load(std::memory_order_relaxed) && GetTickCount() - g_LastLitMs[s].load(std::memory_order_relaxed) <= kLitGraceMs)
         return 0;   // the squeeze moved the aim off something that can be taken
+    if (const DWORD lit = m_BarLitMs[s].load(); lit && GetTickCount() - lit <= kLitGraceMs)
+        return 0;   // the crowbar takes this press (StepFreeBar)
     const int aim = HandAimEntityIndex(h == 0, nullptr);
     int caps = 0;
     if (aim && aim != index && ServerUseCaps(m_Game->ServerEntityByIndex(aim), caps) && (caps & 0x70)   // any kind of Use
@@ -1823,6 +1882,8 @@ void VR::StandInServerTick(void* player, double now)
 bool VR::StashOnUsePress(int h)
 {
     int s = (h == 0) != bmvr::g_LeftHanded ? 0 : 1;
+    if (FreeBarInHand(h))
+        return false;
     int index = m_PickupTarget[s].load(std::memory_order_acquire);
     const int red = index ? 0 : RefusedForPress(h);
     if (red)
@@ -1830,7 +1891,7 @@ bool VR::StashOnUsePress(int h)
     else if (!bmvr::StashOn())
         return false;
     // Lit for the other hand only: the hand that presses gets it (user 2026-12-26: it flew to the other one and was used).
-    if (!index && (s == 0 || m_EmptyHands || !m_HasHeldWeapon) && !HandsNow().Full(h))
+    if (!index && (s == 0 || GunHandBare()) && !HandsNow().Full(h))
     {
         s = 1 - s;
         index = m_PickupTarget[s].load(std::memory_order_acquire);
@@ -2578,7 +2639,7 @@ bool VR::GunHandFree() const
     if (!(m_EmptyHands || !m_HasHeldWeapon) || m_OnGun || m_LadderActive.load(std::memory_order_relaxed) || PlayerDead())
         return false;
     std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
-    return !HandsNow().Full(hand) && !m_ValvePin[hand].valid && !m_BarPin[hand].valid
+    return !FreeBarInHand(hand) && !HandsNow().Full(hand) && !m_ValvePin[hand].valid && !m_BarPin[hand].valid
         && !(m_GrabUseEntityHeld && m_GrabHandLeft == bmvr::g_LeftHanded);
 }
 

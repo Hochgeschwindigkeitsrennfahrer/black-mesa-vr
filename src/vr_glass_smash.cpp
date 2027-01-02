@@ -205,6 +205,14 @@ void VR::GlassSmashStep(void* player)
                 s_near.push_back(i);
     }
     const bool blocked = s_near.empty() || IsMenuUp() || m_WeaponMenuOpen;
+    // The crowbar in both hands or the off hand: with the hand its parts are measured from (UpdateFreeBarWallBlock).
+    int freeBarHand = -1;
+    if (FreeBarActive())
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ControllerMutex);
+        if (m_FreeBar.held[m_FreeBar.lead])
+            freeBarHand = m_FreeBar.lead;
+    }
     for (int h = 0; h < 2; ++h)
     {
         Hand& hand = s_hand[h];
@@ -218,7 +226,7 @@ void VR::GlassSmashStep(void* player)
             hand.n = 15;
         }
         hand.s[hand.n++] = Sample{ now, pos[h] };
-        const bool gun = h == gunHand && GunInHand();
+        const bool gun = FreeBarActive() ? h == freeBarHand : h == gunHand && GunInHand();
         const bool crowbar = gun && crowbarOut;
         if (blocked || hand.n < 3 || !(bmvr::SmashOn() || crowbar))
             continue;

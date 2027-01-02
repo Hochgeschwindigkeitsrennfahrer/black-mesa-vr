@@ -518,6 +518,11 @@ namespace bmvr
     // the crowbar stops and pivots about the hand instead of swinging through.
     extern bool g_FingerTouch;   // a free hand's fingers bend on what they touch (vr_finger_touch.h)
     extern bool g_WeaponCollision;
+    // The crowbar held in either hand or both, dropped and picked up (VR::StepFreeBar): 0 off, 1 Index and Steam Frame, 2 every controller.
+    extern float g_FreeCrowbar;
+    bool FreeCrowbar(uint32_t controllerFamily);
+    extern bool g_FreeCrowbarPull;    // lying out of reach it lights up and the trigger calls it
+    extern bool g_FreeCrowbarStow;    // let go of at its holster it is put away, not dropped
     // How items are picked up (vr_pickup.cpp; user 2026-12-23): 0 by hand (the item a Use hand points at in reach glows,
     // Use makes it fly to the hand and it stays there until it is put away, ammo at the ammo pouch, health kits and
     // batteries at the chest; ammo comes out of lying guns; walking over items does not take them), 1 walk over (the
